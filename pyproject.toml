@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mlbodytracking"
+version = "0.0.1"
+description = "GPU-accelerated markerless full-body tracking for VRChat from a single webcam"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "TBD" }
+dependencies = [
+    "opencv-python>=4.8",
+    "numpy",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+mlbodytracking = "mlbodytracking.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

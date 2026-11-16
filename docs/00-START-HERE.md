@@ -6,13 +6,14 @@ the reading order below. Everything needed to continue is in this repo.
 
 ## Project status
 
-**Phase: research complete → design/implementation next.** No code yet.
+**Phase: research complete; implementation scaffolded and running.**
 
 - ✅ Concept proven on real hardware via the ju1ce prototype (see History below)
 - ✅ Landscape / models / runtimes / protocols researched (2026-11-16, see `research/`)
 - ✅ Key stack decisions made and recorded (see Decision log below)
-- ⬜ Pipeline implementation (capture → pose → mapping → filter → OSC)
-- ⬜ Calibration flow + UI
+- ✅ v0 scaffold: camera capture (DSHOW-first) + web preview server — `python -m mlbodytracking`
+- ⬜ Pipeline: pose inference (RTMW3D ONNX) → 6-tracker mapping → filter → OSC
+- ⬜ Calibration flow + full web UI
 - ⬜ Benchmarks vs prototype
 - ⬜ Phase 2: OpenVR virtual-tracker driver, elbows, IMU/ToF fusion
 
@@ -95,12 +96,14 @@ Full operational runbook of the prototype chain: `X:\Games\VRCHAT_TOOLS\BodyTrac
 
 ## Roadmap / next steps (for the next session)
 
-1. Scaffold Python package (`src/`), pin deps (`pyproject.toml`): onnxruntime-gpu,
-   opencv-python, numpy, scipy, python-osc, fastapi/flask (web UI).
-2. Capture module: DirectShow-first camera abstraction (remember the MSMF gotcha),
-   frame timestamps from the start (OSC has none — latency compensation is ours).
-3. Pose module: RTMW3D via ONNX (reference impl: [rtmlib](https://github.com/Tau-J/rtmlib),
-   Apache-2.0, mmcv-free); person selection = largest bbox (single-user assumption).
+1. ✅ Scaffold Python package: src-layout, editable install, `python -m mlbodytracking`
+   serves camera preview at `http://127.0.0.1:8100/` (fastapi+uvicorn; deps pinned in pyproject).
+2. ✅ Capture module: DirectShow-first camera abstraction (MSMF gotcha handled),
+   auto-reconnect, grab timestamps from the start (OSC has none — latency
+   compensation is ours).
+3. **NEXT** — Pose module: RTMW3D via ONNX (reference impl: [rtmlib](https://github.com/Tau-J/rtmlib),
+   Apache-2.0, mmcv-free); person selection = largest bbox (single-user assumption);
+   add onnxruntime-gpu dep; draw skeleton into the web preview.
 4. Skeleton mapping: 133 COCO-WholeBody keypoints → 6 tracker positions+rotations
    (joint triads like ju1ce's `get_rot_mediapipe`, see `research/…-ju1ce-internals.md`).
 5. Anchoring: hip-relative 3D → world via head-tracker anchor + camera mount

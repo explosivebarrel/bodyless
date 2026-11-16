@@ -20,6 +20,7 @@ dist/
 # Local state / configs / captures
 params.p
 saved_params.json
+config.json
 *.local.*
 *.local/
 captures/

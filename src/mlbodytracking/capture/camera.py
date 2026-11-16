@@ -1,0 +1,95 @@
+"""Camera capture.
+
+DirectShow-first on Windows: the default MSMF backend returns zero frames from
+OBS Virtual Camera (debugging history in docs/00-START-HERE.md). Every frame is
+timestamped at grab time — the OSC output has no timestamps of its own, so
+latency compensation starts here (docs/04, docs/05).
+"""
+
+import os
+import threading
+import time
+from collections import deque
+
+import cv2
+
+
+class Camera:
+    """Background camera reader with automatic reconnect.
+
+    The thread continuously grabs frames; `latest()` returns the most recent
+    one. If the camera dies (OBS virtual cam stopped, USB unplug) the thread
+    retries opening every `reconnect_s` seconds instead of crashing the app.
+    """
+
+    def __init__(self, index: int = 0, width: int = 1280, height: int = 720,
+                 dshow: bool = True, reconnect_s: float = 2.0):
+        self.index = index
+        self.width = width
+        self.height = height
+        self._backend = cv2.CAP_DSHOW if (dshow and os.name == "nt") else cv2.CAP_ANY
+        self._reconnect_s = reconnect_s
+
+        self._cap: cv2.VideoCapture | None = None
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._frame = None
+        self._ts = 0.0
+        self._grab_ts: deque[float] = deque(maxlen=60)
+        self._thread = threading.Thread(target=self._loop, name="camera", daemon=True)
+        self._thread.start()
+
+    def _open(self) -> bool:
+        cap = cv2.VideoCapture(self.index, self._backend)
+        if not cap.isOpened():
+            cap.release()
+            return False
+        if self.width:
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+        if self.height:
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+        self._cap = cap
+        return True
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            if self._cap is None:
+                if not self._open():
+                    time.sleep(self._reconnect_s)
+                    continue
+            ok, frame = self._cap.read()
+            if not ok:
+                self._cap.release()
+                self._cap = None
+                continue
+            now = time.time()
+            with self._lock:
+                self._frame = frame
+                self._ts = now
+            self._grab_ts.append(now)
+
+    def latest(self) -> tuple:
+        """(frame_copy, grab_timestamp) or (None, 0.0) before the first frame."""
+        with self._lock:
+            if self._frame is None:
+                return None, 0.0
+            return self._frame.copy(), self._ts
+
+    @property
+    def opened(self) -> bool:
+        return self._cap is not None
+
+    @property
+    def fps(self) -> float:
+        ts = list(self._grab_ts)
+        if len(ts) < 2:
+            return 0.0
+        span = ts[-1] - ts[0]
+        return (len(ts) - 1) / span if span > 0 else 0.0
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=3)
+        if self._cap is not None:
+            self._cap.release()
+            self._cap = None

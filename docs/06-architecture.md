@@ -22,31 +22,20 @@ mutable dicts across threads (explicit anti-pattern from ju1ce, see research).
 ## Module layout
 
 ```
-src/mlbodytracking/
-├── __init__.py
-├── main.py            # entry: config load, wiring, lifecycle
-├── config.py          # pydantic/typed config; persisted; no magic numbers
-├── capture/
-│   ├── camera.py      # abstraction: index/URL, CAP_DSHOW forced on win32
-│   └── phonecam.md-notes → docs only (scrcpy+OBS chain is external)
-├── pose/
-│   ├── detector.py    # person box (largest = user)
-│   ├── rtmw3d.py      # ONNX session, SimCC decode (vendored from rtmlib math)
-│   └── skeleton.py    # 133 kpt → tracker set (positions + rotation triads)
-├── solve/
-│   ├── anchor.py      # hip-relative → world (camera mount + head anchor)
-│   ├── floor.py       # floor-plane constraint, foot contact detect (ZUPT gate)
-│   └── calib.py       # tilt/scale/yaw calibration math (unit-tested)
-├── filter/
-│   └── one_euro.py    # position; rotation slerp with adaptive alpha
-├── output/
-│   ├── osc.py         # VRChat OSC trackers sender (05 conventions)
-│   └── (phase 2) openvr_bridge.md design note
-├── ui/
-│   ├── webapp.py      # fastapi/flask: preview mjpeg, controls, calibration
-│   └── static/
-└── bench/
-    └── pipeline.py    # stage timing harness (04 budget table)
+src/mlbodytracking/          # ✅ scaffolded
+├── __main__.py              # `python -m mlbodytracking`
+├── main.py                  # entry: config load, wiring, lifecycle
+├── config.py                # typed config, json persistence
+├── capture/camera.py        # ✅ Camera: DSHOW-first thread, auto-reconnect, timestamps
+├── server/app.py            # ✅ FastAPI: MJPEG preview + /api/status
+├── pose/                    # next: detector.py, rtmw3d.py, skeleton.py
+├── solve/                   # later: anchor.py, floor.py, calib.py
+├── filter/                  # later: one_euro.py
+└── output/                  # later: osc.py (+ phase-2 openvr bridge)
+scripts/find_camera.py       # ✅ enumerate working camera indices
+tests/test_capture.py        # ✅ hardware smoke test (skips when cam offline)
+web/                         # later: pretty frontend (vite+ts), same HTTP/WS API
+bench/                       # later: stage timing harness (04 budget table)
 ```
 
 ## Skeleton mapping (draft, from COCO-WholeBody indices)
