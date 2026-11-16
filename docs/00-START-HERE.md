@@ -12,10 +12,19 @@ the reading order below. Everything needed to continue is in this repo.
 - ✅ Landscape / models / runtimes / protocols researched (2026-11-16, see `research/`)
 - ✅ Key stack decisions made and recorded (see Decision log below)
 - ✅ v0 scaffold: camera capture (DSHOW-first) + web preview server — `python -m mlbodytracking`
-- ✅ Pipeline: RTMW3D CUDA (19–21 ms/frame) → 6-tracker solve → OSC output.
-  Verified end-to-end with a mock OSC receiver (699 bundles, all 13 addresses);
-  **in-game VRChat validation is pending the user putting on the headset**
-- ⬜ Filtering (One Euro), calibration flow (yaw/tilt/scale), full web UI sliders
+- ✅ Pipeline: RTMW3D CUDA (19–32 ms/frame) → 6-tracker solve → One Euro
+  filter → OSC output. Verified end-to-end with a mock OSC receiver
+- ✅ Depth stabilization: median-9 + shoulder-width plausibility gate +
+  slew limit 1.2 m/s (turning/raising arms no longer throws trackers)
+- ✅ Anti-lean: torso vector median-5 + pitch clamp ~24° (no Michael Jackson)
+- ✅ Web UI: skeleton edges on isometric view, calibration buttons
+  (scale/yaw/reset), height input, mirror checkbox, OSC test pattern,
+  telemetry charts + JSONL recording
+- ⬜ Persist calibration (scale/yaw) into config.json across restarts
+- ⬜ One Euro parameter sliders in web UI
+- ⬜ In-game VRChat validation: left/right identity mapping re-tested after
+  flip_x revert; Tracker: System -> Auto-center -> Calibrate
+- ⬜ Phase 2: OpenVR virtual-tracker driver, elbows, IMU/ToF fusion
 - ⬜ Benchmarks vs prototype
 - ⬜ Phase 2: OpenVR virtual-tracker driver, elbows, IMU/ToF fusion
 
