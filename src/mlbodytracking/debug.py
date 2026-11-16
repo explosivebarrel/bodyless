@@ -80,6 +80,7 @@ class TestPattern:
     feet/knees follow below. If VRChat shows this motion, the OSC chain works
     and any remaining issue is in the solve stage.
     """
+    __test__ = False
 
     def __init__(self, duration_s: float = 10.0, hip_height_m: float = 1.0):
         self.duration_s = duration_s

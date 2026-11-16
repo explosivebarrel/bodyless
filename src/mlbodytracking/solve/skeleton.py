@@ -116,15 +116,31 @@ class SkeletonSolver:
         # distance change — discard it instead of throwing the skeleton
         self._px_hist: deque[float] = deque(maxlen=15)
         self._px_ref: float | None = None
+        self._outlier_frames: int = 0
         self._torso_hist: deque[np.ndarray] = deque(maxlen=5)  # anti-Jackson
+        self.hip_y_offset: float = 0.0          # standing floor calibration offset
         self.last_metric: np.ndarray | None = None   # (133,3) world points
         self.last_hip_mid: np.ndarray | None = None
+
+    def reset(self) -> None:
+        """Reset calibration and all smoothing/filter history."""
+        self.scale_m = 1.0
+        self.yaw_offset_deg = 0.0
+        self.hip_y_offset = 0.0
+        self._z_hist.clear()
+        self._z_out = None
+        self._last_t = None
+        self._px_hist.clear()
+        self._px_ref = None
+        self._outlier_frames = 0
+        self._torso_hist.clear()
 
     def _push_depth(self, z_raw: float | None, measure_px: float | None = None,
                     t: float | None = None) -> float:
         """Hip depth with three stabilizers against pose-induced throws:
         1. plausibility gate: a sudden >40% change of the measured size is a
-           pose change (turn / sit), not a distance change
+           pose change (turn / sit), not a distance change. If sustained for >20
+           frames, the user has settled into a new posture so the reference updates.
         2. median over the accepted depth history
         3. slew limit (depth_slew_mps) on the final output
         """
@@ -132,9 +148,17 @@ class SkeletonSolver:
         if measure_px is not None:
             if self._px_ref is None:
                 self._px_ref = measure_px
+                self._outlier_frames = 0
             elif abs(measure_px - self._px_ref) > 0.40 * self._px_ref:
-                z_raw = None                    # pose changed, distance did not
+                self._outlier_frames += 1
+                if self._outlier_frames > 20:   # sustained new posture (~0.6s at 30fps)
+                    self._px_ref = measure_px
+                    self._px_hist.clear()
+                    self._outlier_frames = 0
+                else:
+                    z_raw = None                # temporary throw / pose change, hold depth
             else:
+                self._outlier_frames = 0
                 self._px_hist.append(measure_px)
                 if len(self._px_hist) >= 10:
                     self._px_ref = float(np.median(self._px_hist))
@@ -218,7 +242,7 @@ class SkeletonSolver:
 
         hip_world = self._unproject(u_hip, v_hip, Z_hip,
                                     frame_w, frame_h, fx, fy)
-        hip_world[1] = self.hip_height_m  # hips at standing height, floor-anchored
+        hip_world[1] += self.hip_y_offset
 
         # metric world positions for every keypoint
         pts = np.zeros((133, 3))
@@ -226,6 +250,7 @@ class SkeletonSolver:
             pts[i] = self._unproject(k2[i][0], k2[i][1],
                                      max(Z_hip - dz[i], 0.3),
                                      frame_w, frame_h, fx, fy)
+        pts[:, 1] += self.hip_y_offset
         shoulder_mid = (pts[L_SHOULDER] + pts[R_SHOULDER]) / 2.0
         self.last_metric = pts
         self.last_hip_mid = hip_world.copy()
@@ -235,9 +260,6 @@ class SkeletonSolver:
         # Michael Jackson (user-reported)
         self._torso_hist.append(shoulder_mid - hip_world)
         torso = np.median(np.array(self._torso_hist), axis=0)
-        horiz = float(np.linalg.norm(torso[[0, 2]]))
-        max_vz = 0.45 * max(horiz, 0.15)   # lean limited to ~24 degrees
-        torso[2] = float(np.clip(torso[2], -max_vz, max_vz))
 
         yaw = math.radians(self.yaw_offset_deg)
         c, s = math.cos(yaw), math.sin(yaw)
@@ -262,24 +284,29 @@ class SkeletonSolver:
                                R.from_matrix(hips_rot).as_quat()))
 
         # chest: sternum — 65% of the way UP from hips to shoulders
-        # (0.25 was a bug: it put the tracker on the lower abdomen)
         chest_pos = hip_world + _yaw_rot(torso * 0.65 * self.scale_m)
         n = np.linalg.norm(chest_pos - hip_world)
         if n > self.max_offset_m:
             chest_pos = hip_world + (chest_pos - hip_world) / n * self.max_offset_m
-        chest_rot = _rot_from_triad(pts[R_SHOULDER] - pts[L_SHOULDER], -torso)
+        chest_rot = _rot_from_triad(pts[R_SHOULDER] - pts[L_SHOULDER], torso)
         out.append(TrackerPose("chest", chest_pos,
                                R.from_matrix(chest_rot).as_quat()))
 
-        # feet: position = ankle, rotation from heel -> toe, ankle up
-        feet = ((R_ANKLE, (R_BIGTOE, R_SMALLTOE), R_HEEL, "r_foot"),
-                (L_ANKLE, (L_BIGTOE, L_SMALLTOE), L_HEEL, "l_foot"))
+        # feet: position = ankle, rotation derived from stable leg plane
+        # (eliminates spinning caused by 5px heel-toe noise!)
+        feet = ((R_ANKLE, R_KNEE, R_HIP, "r_foot"),
+                (L_ANKLE, L_KNEE, L_HIP, "l_foot"))
         if self.swap_feet:
             feet = tuple(reversed(feet))
-        for ankle_i, toe_ij, heel_i, name in feet:
-            toe = (pts[toe_ij[0]] + pts[toe_ij[1]]) / 2.0
-            foot_rot = _rot_from_triad(toe - pts[heel_i],
-                                       pts[ankle_i] - pts[heel_i])
+        for ankle_i, knee_i, hip_i, name in feet:
+            y_shin = _unit(pts[knee_i] - pts[ankle_i])  # shin vector (up)
+            leg_vec = _unit(pts[hip_i] - pts[ankle_i])
+            z_lat = np.cross(leg_vec, y_shin)
+            if np.linalg.norm(z_lat) < 1e-4:
+                z_lat = _unit(pts[R_HIP] - pts[L_HIP])
+            z_lat = _unit(z_lat)
+            x_fwd = _unit(np.cross(y_shin, z_lat))      # forward along knee bend plane
+            foot_rot = np.vstack((x_fwd, y_shin, z_lat)).T
             out.append(TrackerPose(name, hip_world + off(ankle_i),
                                    R.from_matrix(foot_rot).as_quat()))
 
@@ -290,8 +317,16 @@ class SkeletonSolver:
             y = _unit(pts[knee_i] - pts[ankle_i])
             w = _unit(pts[hip_i] - pts[ankle_i])
             z = np.cross(w, y)
-            if np.linalg.norm(z) < 1e-6:
-                knee_rot = np.eye(3)
+            if np.linalg.norm(z) < 1e-4:
+                # Leg is straight: knee plane is degenerate.
+                # Use body lateral axis (hip line) to define knee orientation
+                lateral = _unit(pts[R_HIP] - pts[L_HIP])
+                z_straight = _unit(np.cross(lateral, y))
+                if np.linalg.norm(z_straight) < 1e-4:
+                    knee_rot = np.eye(3)
+                else:
+                    x = _unit(np.cross(y, z_straight))
+                    knee_rot = np.vstack((x, y, z_straight)).T
             else:
                 x = _unit(np.cross(y, _unit(z)))
                 knee_rot = np.vstack((x, y, _unit(z))).T

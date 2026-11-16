@@ -2,6 +2,8 @@
 
 import json
 import logging
+import os
+import shutil
 from dataclasses import asdict, dataclass, field
 
 log = logging.getLogger(__name__)
@@ -51,7 +53,7 @@ class SolveConfig:
     swap_feet: bool = False
     max_offset_m: float = 1.5       # clamp runaway tracker offsets (extrapolated 2D)
     max_depth_delta_m: float = 1.0  # clamp z outliers vs hip
-    min_mean_score: float = 0.35    # below this, don't send trackers (gate)
+    min_mean_score: float = 0.15    # hard floor on body_score: below this, hold trackers
     scale_m: float = 1.0            # calibration multiplier on offsets
     user_height_m: float = 1.75     # shoulder prior + standing scale calibration
     invert_z: bool = False          # flip if skeleton moves opposite to you
@@ -88,8 +90,7 @@ class AnthroConfig:
 
 @dataclass
 class DebugConfig:
-    enabled: bool = False         # per-frame telemetry ring + /api/debug views
-    jsonl: bool = False           # also append records to debug/telemetry.jsonl
+    jsonl: bool = False           # append records to debug/telemetry.jsonl from startup
     pattern_seconds: float = 10.0
 
 
@@ -100,19 +101,40 @@ class ServerConfig:
 
 
 @dataclass
+class SteamVRConfig:
+    enabled: bool = True
+    pipe_name: str = r"\\.\pipe\ApriltagPipeIn"
+    latency: float = 0.04
+    hmd_to_neck_offset: list = field(default_factory=lambda: [0.0, -0.10, -0.08])
+    scale: float = 1.0
+    yaw_deg: float = 0.0
+
+
+@dataclass
 class AppConfig:
     camera: CameraConfig = field(default_factory=CameraConfig)
     pose: PoseConfig = field(default_factory=PoseConfig)
     solve: SolveConfig = field(default_factory=SolveConfig)
     osc: OSCConfig = field(default_factory=OSCConfig)
+    steamvr: SteamVRConfig = field(default_factory=SteamVRConfig)
     filt: FilterConfig = field(default_factory=FilterConfig)
     anthro: AnthroConfig = field(default_factory=AnthroConfig)
     debug: DebugConfig = field(default_factory=DebugConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
 
+    # `_path` (non-field instance attribute, set in __post_init__): the file
+    # this instance was loaded from. Endpoint saves MUST go there — a
+    # CWD-relative default made pytest runs overwrite the real config.json
+    # with test data (regression: the calibrated anthropometry was wiped
+    # this way twice).
+
+    def __post_init__(self) -> None:
+        self._path = CONFIG_FILE
+
     @classmethod
     def load(cls, path: str = CONFIG_FILE) -> "AppConfig":
         cfg = cls()
+        cfg._path = path
         try:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
@@ -130,6 +152,7 @@ class AppConfig:
             cfg.pose = merge("pose", cfg.pose)
             cfg.solve = merge("solve", cfg.solve)
             cfg.osc = merge("osc", cfg.osc)
+            cfg.steamvr = merge("steamvr", cfg.steamvr)
             cfg.filt = merge("filt", cfg.filt)
             cfg.anthro = merge("anthro", cfg.anthro)
             cfg.debug = merge("debug", cfg.debug)
@@ -142,6 +165,14 @@ class AppConfig:
             cfg.save(path)
         return cfg
 
-    def save(self, path: str = CONFIG_FILE) -> None:
-        with open(path, "w", encoding="utf-8") as f:
+    def save(self, path: str | None = None) -> None:
+        """Atomic write: dump to tmp, keep the previous file as .bak, replace.
+        save() is called from both the pose thread and web endpoints; a plain
+        in-place write could leave a half-written file on a collision. With no
+        explicit path, saves go back to the file the instance was loaded from."""
+        path = path or self._path
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
             json.dump(asdict(self), f, indent=2)
+        if os.path.exists(path):
+            shutil.copy2(path, path + ".bak")
+        os.replace(path + ".tmp", path)

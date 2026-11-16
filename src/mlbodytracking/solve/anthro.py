@@ -69,13 +69,22 @@ def measure_from_tpose(pts: np.ndarray, user_height_m: float) -> dict:
                       + _dist(pts[22], _mid(pts[20], pts[21]))) / 2.0),
     }
 
-    ankle_y = (pts[15][1] + pts[16][1]) / 2.0
-    nose_over_shoulder = pts[0][1] - shoulder_mid[1]
-    sum_to_shoulder = ankle_y + seg["shin"] + seg["thigh"] + seg["torso_len"]
-    h_implied = sum_to_shoulder / (1.0 - HEAD_OVER_SHOULDER)
+    # In standard biomechanics (Drillis-Contini):
+    # shoulder line sits at 0.818*H, ankle joint sits at ~0.039*H.
+    # The anatomical span from ankle to shoulder (shin + thigh + torso) is 0.779*H.
+    measured_span = seg["shin"] + seg["thigh"] + seg["torso_len"]
+    h_implied = measured_span / 0.779
     scale = user_height_m / h_implied if h_implied > 0.3 else 1.0
 
+    nose_over_shoulder = pts[0][1] - shoulder_mid[1]
     segments = {k: round(v * scale, 4) for k, v in seg.items()}
+
+    # Sanity guard: torso_len must remain within plausible human bounds
+    # (22%..36% of user height) so noisy detections cannot poison depth estimation.
+    min_torso = round(0.22 * user_height_m, 4)
+    max_torso = round(0.36 * user_height_m, 4)
+    segments["torso_len"] = float(np.clip(segments["torso_len"], min_torso, max_torso))
+
     return {"segments": segments, "scale": round(scale, 4),
             "h_implied_m": round(h_implied, 3),
             "nose_over_shoulder_m": round(float(nose_over_shoulder), 3)}

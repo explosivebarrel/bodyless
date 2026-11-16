@@ -1,0 +1,190 @@
+"""Unit tests for FastAPI endpoints in mlbodytracking.server.app."""
+
+import json
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from mlbodytracking.config import AppConfig
+from mlbodytracking.output.osc import OSCTrackerSender
+from mlbodytracking.server.app import create_app
+from mlbodytracking.solve.skeleton import SkeletonSolver
+
+
+class MockCamera:
+    def __init__(self):
+        self.index = 0
+        self.width = 1280
+        self.height = 720
+        self.mirror_input = False
+        self.opened = True
+        self.fps = 30.0
+
+    def actual_size(self):
+        return (self.width, self.height)
+
+    def apply_resolution(self, w, h):
+        self.width = w
+        self.height = h
+
+    def meta(self):
+        return (self.width, self.height), 1.0
+
+    def latest(self):
+        return None, 0.0
+
+
+@pytest.fixture
+def app_client(tmp_path):
+    cfg_file = str(tmp_path / "config.json")
+    cfg = AppConfig.load(cfg_file)
+
+    camera = MockCamera()
+    solver = SkeletonSolver()
+    sender = OSCTrackerSender("127.0.0.1", 9000)
+    runtime = {
+        "config": cfg,
+        "solver": solver,
+        "sender": sender,
+        "filters": None,
+        "camera": camera,
+        "pattern": None,
+        "telemetry": None,
+        "anthro_collect": None,
+        "anthro_result": None,
+    }
+
+    app = create_app(camera, cfg.camera, pose_worker=None, solver=solver, runtime=runtime)
+    client = TestClient(app)
+    return client, runtime, camera
+
+
+def test_mirror_endpoint(app_client):
+    client, runtime, camera = app_client
+    res = client.post("/api/config/mirror?enable=true")
+    assert res.status_code == 200
+    assert res.json()["mirror_input"] is True
+    assert camera.mirror_input is True
+    assert runtime["config"].camera.mirror_input is True
+
+
+def test_reload_config_endpoint(app_client):
+    client, runtime, _ = app_client
+    res = client.post("/api/config/reload")
+    assert res.status_code == 200
+    data = res.json()
+    assert "reloaded" in data
+    assert "osc" in data["reloaded"]
+
+
+def test_anthro_measure_and_get_lifecycle(app_client):
+    client, runtime, _ = app_client
+    # Start measurement
+    res = client.post("/api/anthro/measure")
+    assert res.status_code == 200
+    assert res.json()["measuring"] is True
+
+    # Immediately poll /api/anthro before frames arrive (must not throw KeyError)
+    res_get = client.get("/api/anthro")
+    assert res_get.status_code == 200
+    data = res_get.json()
+    assert data["measuring"] is True
+    assert data["frames"] == 0
+
+
+def test_config_anthro_updates_both_and_rejects_nan(app_client):
+    client, runtime, _ = app_client
+    # Valid height
+    res = client.post("/api/config/anthro?height=1.82")
+    assert res.status_code == 200
+    assert runtime["config"].solve.user_height_m == 1.82
+    assert runtime["config"].anthro.user_height_m == 1.82
+    assert runtime["solver"].user_height_m == 1.82
+
+    # NaN height
+    res_nan = client.post("/api/config/anthro?height=nan")
+    assert res_nan.status_code == 400
+
+
+def test_steamvr_status_and_calibrate_endpoint(app_client):
+    client, runtime, _ = app_client
+    # Status contains steamvr field
+    res = client.get("/api/status")
+    assert res.status_code == 200
+    assert "steamvr" in res.json()
+
+    # Calibrate without steamvr initialized
+    res_cal = client.post("/api/steamvr/calibrate")
+    assert res_cal.status_code == 400
+
+    # Mock steamvr driver and solver last_metric
+    from tests.test_steamvr import MockPipeDriver
+    driver = MockPipeDriver()
+    driver.cmd_responses["getdevicepose 0"] = [
+        "devicepose", "0", "0",
+        "0.0", "1.75", "0.0",
+        "1.0", "0.0", "0.0", "0.0"
+    ]
+    runtime["steamvr"] = driver
+    pts = np.zeros((133, 3), dtype=np.float32)
+    pts[0] = [0.0, 1.65, 2.0]
+    pts[15] = [-0.15, 0.05, 2.0]
+    pts[16] = [0.15, 0.05, 2.0]
+    runtime["solver"].last_metric = pts
+
+    res_cal_ok = client.post("/api/steamvr/calibrate")
+    assert res_cal_ok.status_code == 200
+    assert res_cal_ok.json()["success"] is True
+
+    # Check status reflects steamvr driver
+    res_status = client.get("/api/status")
+    assert res_status.json()["steamvr"]["enabled"] is True
+    assert res_status.json()["steamvr"]["calibrated"] is True
+
+
+
+def test_calibration_endpoints(app_client):
+    client, runtime, _ = app_client
+    # Reset calibration
+    res_reset = client.post("/api/calib/reset")
+    assert res_reset.status_code == 200
+    assert res_reset.json()["scale_m"] == 1.0
+
+
+def test_ws_status_parity_with_rest(app_client):
+    """/ws/status must carry the same fields as /api/status: the frontend
+    types both as one `Status` (regression: WS used to omit camera/debug and
+    most solve keys, so the UI showed fake 'camera CLOSED' and yaw undefined)."""
+    client, _, _ = app_client
+    rest = client.get("/api/status").json()
+    with client.websocket_connect("/ws/status") as ws:
+        ws_payload = ws.receive_json()
+    for key in ("version", "uptime_s", "camera", "pose", "solve", "debug",
+                "steamvr"):
+        assert key in ws_payload, f"/ws/status is missing '{key}'"
+    for key in ("index", "opened", "fps", "width", "height",
+                "last_frame_age_s", "mirror"):
+        assert key in ws_payload["camera"]
+    for key in ("scale_m", "yaw_offset_deg", "user_height_m", "depth_mode"):
+        assert key in ws_payload["solve"]
+
+
+def test_anthro_height_endpoint_requires_value(app_client):
+    """A bare POST used to silently reset the height to 1.75 and persist it."""
+    client, runtime, _ = app_client
+    res = client.post("/api/config/anthro")
+    assert res.status_code == 400
+    assert runtime["config"].solve.user_height_m == 1.75  # unchanged default
+
+
+def test_saves_go_to_loaded_config_path(app_client, tmp_path):
+    """Endpoints must save to the config file the app was loaded from, never
+    to the CWD (regression: pytest runs overwrote the real config.json with
+    test data — the calibrated anthropometry was wiped twice this way)."""
+    client, _, _ = app_client
+    res = client.post("/api/config/anthro?height=1.9")
+    assert res.status_code == 200
+    saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert saved["solve"]["user_height_m"] == 1.9
+    assert "_path" not in saved  # internal attribute must not leak into JSON

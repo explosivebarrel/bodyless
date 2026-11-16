@@ -35,8 +35,8 @@ def main() -> None:
     # the frame hook reads them through `runtime`, so /api/config/reload can
     # swap them without touching the running thread
     runtime = {"config": config, "solver": None, "sender": None,
-               "filters": None, "camera": camera, "pattern": None,
-               "telemetry": None, "anthro_collect": None,
+               "steamvr": None, "filters": None, "camera": camera,
+               "pattern": None, "telemetry": None, "anthro_collect": None,
                "anthro_result": None}
     if config.pose.enabled:
         if os.path.exists(config.pose.model_path):
@@ -47,126 +47,142 @@ def main() -> None:
                                    device=config.pose.device,
                                    kpt_thr=config.pose.kpt_thr)
 
-                # solve + filter + OSC ride on the pose thread (docs/06 pipeline)
+                # solve + filter + OSC/SteamVR ride on the pose thread
                 frame_hook = None
-                if config.osc.enabled:
-                    from mlbodytracking.debug import Telemetry, TestPattern
-                    from mlbodytracking.filter.one_euro import TrackerFilterSet
-                    from mlbodytracking.output.osc import OSCTrackerSender
-                    from mlbodytracking.solve.skeleton import SkeletonSolver, TrackerPose
-                    solver = SkeletonSolver(
-                        fov_deg=config.solve.fov_deg,
-                        depth_mode=config.solve.depth_mode,
-                        camera_height_m=config.solve.camera_height_m,
-                        camera_pitch_deg=config.solve.camera_pitch_deg,
-                        hip_depth_m=config.solve.hip_depth_m,
-                        hip_height_m=config.solve.hip_height_m,
-                        yaw_offset_deg=config.solve.yaw_offset_deg,
-                        swap_feet=config.solve.swap_feet,
-                        max_offset_m=config.solve.max_offset_m,
-                        max_depth_delta_m=config.solve.max_depth_delta_m,
-                        scale_m=config.solve.scale_m,
-                        user_height_m=config.solve.user_height_m,
-                        invert_z=config.solve.invert_z,
-                        flip_x=config.solve.flip_x,
-                        depth_slew_mps=config.solve.depth_slew_mps,
-                        torso_len_m=config.anthro.segments_m.get("torso_len"))
-                    sender = OSCTrackerSender(config.osc.ip, config.osc.port,
-                                              send_head=config.osc.send_head)
-                    filters = TrackerFilterSet(min_cutoff=config.filt.min_cutoff,
-                                               beta=config.filt.beta,
-                                               rot_base_alpha=config.filt.rot_alpha) \
-                        if config.filt.enabled else None
-                    pattern = TestPattern(duration_s=config.debug.pattern_seconds)
-                    telemetry = Telemetry()
-                    runtime.update({"solver": solver, "sender": sender,
-                                    "filters": filters, "pattern": pattern,
-                                    "telemetry": telemetry})
-                    log.info("osc: sending %s trackers to %s:%s (filter %s)",
-                             6, config.osc.ip, config.osc.port,
+                from mlbodytracking.debug import Telemetry, TestPattern
+                from mlbodytracking.filter.one_euro import TrackerFilterSet
+                from mlbodytracking.output.osc import OSCTrackerSender
+                from mlbodytracking.output.steamvr import SteamVRDriver
+                from mlbodytracking.solve.skeleton import SkeletonSolver, TrackerPose
+
+                solver = SkeletonSolver(
+                    fov_deg=config.solve.fov_deg,
+                    depth_mode=config.solve.depth_mode,
+                    camera_height_m=config.solve.camera_height_m,
+                    camera_pitch_deg=config.solve.camera_pitch_deg,
+                    hip_depth_m=config.solve.hip_depth_m,
+                    hip_height_m=config.solve.hip_height_m,
+                    yaw_offset_deg=config.solve.yaw_offset_deg,
+                    swap_feet=config.solve.swap_feet,
+                    max_offset_m=config.solve.max_offset_m,
+                    max_depth_delta_m=config.solve.max_depth_delta_m,
+                    scale_m=config.solve.scale_m,
+                    user_height_m=config.solve.user_height_m,
+                    invert_z=config.solve.invert_z,
+                    flip_x=config.solve.flip_x,
+                    depth_slew_mps=config.solve.depth_slew_mps,
+                    torso_len_m=config.anthro.segments_m.get("torso_len"))
+
+                sender = OSCTrackerSender(config.osc.ip, config.osc.port,
+                                          send_head=config.osc.send_head) if config.osc.enabled else None
+                steamvr = SteamVRDriver(pipe_name=config.steamvr.pipe_name,
+                                        latency=config.steamvr.latency,
+                                        scale=config.steamvr.scale,
+                                        yaw_deg=config.steamvr.yaw_deg) if config.steamvr.enabled else None
+
+                filters = TrackerFilterSet(min_cutoff=config.filt.min_cutoff,
+                                           beta=config.filt.beta,
+                                           rot_base_alpha=config.filt.rot_alpha) \
+                    if config.filt.enabled else None
+                pattern = TestPattern(duration_s=config.debug.pattern_seconds)
+                telemetry = Telemetry(
+                    jsonl_path="debug/telemetry.jsonl"
+                    if config.debug.jsonl else None)
+                runtime.update({"solver": solver, "sender": sender,
+                                "steamvr": steamvr, "filters": filters,
+                                "pattern": pattern, "telemetry": telemetry})
+                if sender:
+                    log.info("osc: sending 6 trackers to %s:%s (filter %s)",
+                             config.osc.ip, config.osc.port,
                              "on" if filters else "off")
+                if steamvr:
+                    log.info("steamvr: driver pipe %s enabled", config.steamvr.pipe_name)
 
-                    # debug pattern sends from its OWN thread: it must work
-                    # even when the camera chain is offline (that's the whole
-                    # point — verify the OSC chain without the camera)
-                    def _pattern_loop():
-                        names = ("hip", "chest", "r_foot", "l_foot",
-                                 "r_knee", "l_knee")
-                        while True:
-                            if pattern.active():
-                                ptrs = pattern.trackers(names)
-                                tps = [TrackerPose(p["name"],
-                                                   np.array([p["x"], p["y"],
-                                                             p["z"]]),
-                                                   np.array([0.0, 0.0, 0.0, 1.0]))
-                                       for p in ptrs]
+                # debug pattern sends from its OWN thread: it must work
+                # even when the camera chain is offline (that's the whole
+                # point — verify the OSC chain without the camera)
+                def _pattern_loop():
+                    names = ("hip", "chest", "r_foot", "l_foot",
+                             "r_knee", "l_knee")
+                    while True:
+                        if pattern.active():
+                            ptrs = pattern.trackers(names)
+                            tps = [TrackerPose(p["name"],
+                                               np.array([p["x"], p["y"],
+                                                         p["z"]]),
+                                               np.array([0.0, 0.0, 0.0, 1.0]))
+                                   for p in ptrs]
+                            if sender:
                                 sender.send(tps)
-                            time.sleep(0.03)
+                        time.sleep(0.03)
 
-                    threading.Thread(target=_pattern_loop, name="pattern",
-                                     daemon=True).start()
+                threading.Thread(target=_pattern_loop, name="pattern",
+                                 daemon=True).start()
 
-                    def frame_hook(frame, annotated, stats, raw):
-                        if raw.get("keypoints") is None:
-                            stats["gate"] = "no_person"
-                            telemetry.record({"detected": False,
-                                              "gate": "no_person"})
-                            return annotated, stats
-
-                        trackers = solver.solve(raw["keypoints"], raw["kpt2d"],
-                                                raw["frame_w"], raw["frame_h"])
-                        flt = runtime.get("filters")
-                        if flt is not None:
-                            trackers = flt.apply(trackers, time.time())
-                        # hard floor only: really garbage frames are not sent;
-                        # soft quality (body_score) is recorded, not gated —
-                        # gating on the 133-landmark mean froze the trackers
-                        hard_floor = 0.15
-                        body_score = stats.get("body_score") or 0.0
-                        gate = ("hard_floor" if body_score < hard_floor
-                                else "sent")
-                        if gate == "sent":
-                            sender.send(trackers)
-                        stats["gate"] = gate
-                        stats["trackers_sent"] = len(trackers) \
-                            if gate == "sent" else 0
-                        stats["trackers"] = [
-                            {"name": t.name, "x": round(float(t.position[0]), 3),
-                             "y": round(float(t.position[1]), 3),
-                             "z": round(float(t.position[2]), 3)} for t in trackers]
-                        rec = {"body_score": stats.get("body_score"),
-                               "infer_ms": stats.get("infer_ms"),
-                               "gate": gate,
-                               "trackers_sent": stats["trackers_sent"]}
-                        if trackers:
-                            rec.update({"hip_y": round(float(trackers[0].position[1]), 3),
-                                        "hip_z": round(float(trackers[0].position[2]), 3),
-                                        "r_foot_y": round(float(trackers[2].position[1]), 3)})
-                        telemetry.record(rec)
-
-                        # anthropometry: collect metric skeletons for T-pose
-                        collect = runtime.get("anthro_collect")
-                        if collect is not None:
-                            if (stats.get("body_score") or 0) >= 0.4 \
-                                    and solver.last_metric is not None:
-                                collect["frames"].append(solver.last_metric.copy())
-                            collect["frames_n"] = len(collect["frames"])
-                            if (len(collect["frames"]) >= collect["frames_needed"]
-                                    or time.time() - collect["started"] > collect["timeout_s"]):
-                                runtime["anthro_collect"] = None
-                                height = runtime["config"].anthro.user_height_m
-                                res = measure_from_frames(collect["frames"],
-                                                          height)
-                                if "error" not in res:
-                                    segs = res["segments"]
-                                    solver.torso_len_m = segs["torso_len"]
-                                    ac = runtime["config"].anthro
-                                    ac.segments_m = segs
-                                    ac.source = {k: "tpose" for k in segs}
-                                    runtime["config"].save()
-                                    res["saved"] = True
-                                runtime["anthro_result"] = res
+                def frame_hook(frame, annotated, stats, raw):
+                    if raw.get("keypoints") is None:
+                        stats["gate"] = "no_person"
+                        telemetry.record({"detected": False,
+                                          "gate": "no_person"})
                         return annotated, stats
+
+                    trackers = solver.solve(raw["keypoints"], raw["kpt2d"],
+                                            raw["frame_w"], raw["frame_h"])
+                    flt = runtime.get("filters")
+                    if flt is not None:
+                        trackers = flt.apply(trackers, time.time())
+                    # hard floor only: really garbage frames are not sent;
+                    # gating on the 133-landmark mean froze the trackers, the
+                    # body_score floor (14 body joints) is the proven variant
+                    gate = "sent"
+                    if (stats.get("body_score") or 0.0) < config.solve.min_mean_score:
+                        gate = "low_score"
+                    else:
+                        if sender:
+                            sender.send(trackers)
+                        if steamvr and solver.last_metric is not None:
+                            steamvr.update_trackers(solver.last_metric,
+                                                   config.steamvr.hmd_to_neck_offset)
+                    stats["gate"] = gate
+                    stats["trackers_sent"] = len(trackers) if gate == "sent" else 0
+                    stats["steamvr_connected"] = steamvr.connected if steamvr else False
+                    stats["trackers"] = [
+                        {"name": t.name, "x": round(float(t.position[0]), 3),
+                         "y": round(float(t.position[1]), 3),
+                         "z": round(float(t.position[2]), 3)} for t in trackers]
+                    rec = {"body_score": stats.get("body_score"),
+                           "infer_ms": stats.get("infer_ms"),
+                           "gate": gate,
+                           "trackers_sent": stats["trackers_sent"]}
+                    if trackers:
+                        rec.update({"hip_y": round(float(trackers[0].position[1]), 3),
+                                    "hip_z": round(float(trackers[0].position[2]), 3),
+                                    "r_foot_y": round(float(trackers[2].position[1]), 3)})
+                    telemetry.record(rec)
+
+                    # anthropometry: collect metric skeletons for T-pose
+                    collect = runtime.get("anthro_collect")
+                    if collect is not None:
+                        if (stats.get("body_score") or 0) >= 0.4 \
+                                and solver.last_metric is not None:
+                            collect["frames"].append(solver.last_metric.copy())
+                        collect["frames_n"] = len(collect["frames"])
+                        if (len(collect["frames"]) >= collect["frames_needed"]
+                                or time.time() - collect["started"] > collect["timeout_s"]):
+                            runtime["anthro_collect"] = None
+                            height = runtime["config"].anthro.user_height_m
+                            res = measure_from_frames(collect["frames"],
+                                                      height)
+                            if "error" not in res:
+                                segs = res["segments"]
+                                solver.torso_len_m = segs["torso_len"]
+                                ac = runtime["config"].anthro
+                                ac.segments_m = segs
+                                ac.source = {k: "tpose" for k in segs}
+                                runtime["config"].save()
+                                res["saved"] = True
+                            runtime["anthro_result"] = res
+                    return annotated, stats
 
                 pose_worker = PoseWorker(camera, estimator, frame_hook=frame_hook)
                 log.info("pose: enabled, providers=%s", estimator.providers)

@@ -97,6 +97,14 @@ class Camera:
                 return None, 0.0
             return self._frame.copy(), self._ts
 
+    def meta(self) -> tuple:
+        """((width, height), grab_timestamp) without copying the frame —
+        cheap enough to poll at 20 Hz from the status WebSocket."""
+        with self._lock:
+            size = ((self._frame.shape[1], self._frame.shape[0])
+                    if self._frame is not None else None)
+            return size, self._ts
+
     @property
     def opened(self) -> bool:
         return self._cap is not None

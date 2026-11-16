@@ -28,8 +28,12 @@ def calibrate_scale(solver: SkeletonSolver) -> dict:
     expected = LEG_FRACTION_OF_HEIGHT * solver.user_height_m
     factor = expected / leg
     solver.scale_m = float(np.clip(solver.scale_m * factor, 0.3, 3.0))
+    # Align standing hip height to expected hip height
+    current_hip_y = float(hip_mid[1])
+    solver.hip_y_offset += (solver.hip_height_m - current_hip_y)
     return {"leg_m": round(leg, 3), "expected_m": round(expected, 3),
-            "factor": round(factor, 3), "scale_m": round(solver.scale_m, 3)}
+            "factor": round(factor, 3), "scale_m": round(solver.scale_m, 3),
+            "hip_y_offset": round(solver.hip_y_offset, 3)}
 
 
 def calibrate_yaw(solver: SkeletonSolver) -> dict:
@@ -44,6 +48,5 @@ def calibrate_yaw(solver: SkeletonSolver) -> dict:
 
 
 def reset_calibration(solver: SkeletonSolver) -> dict:
-    solver.scale_m = 1.0
-    solver.yaw_offset_deg = 0.0
-    return {"scale_m": 1.0, "yaw_offset_deg": 0.0}
+    solver.reset()
+    return {"scale_m": 1.0, "yaw_offset_deg": 0.0, "hip_y_offset": 0.0}

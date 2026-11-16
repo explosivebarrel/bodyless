@@ -10,15 +10,17 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+import asyncio
+import json
 
 WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
 
 def _no_solver():
     from fastapi.responses import JSONResponse
-    return JSONResponse({"error": "solver not initialized (pose disabled?"},
+    return JSONResponse({"error": "solver not initialized (pose disabled?)"},
                         status_code=400)
 
 
@@ -58,6 +60,23 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         from mlbodytracking.solve.calib import reset_calibration
         return reset_calibration(solver) if solver is not None else _no_solver()
 
+    @app.post("/api/steamvr/calibrate")
+    async def steamvr_calibrate():
+        svr = (runtime or {}).get("steamvr")
+        if svr is None:
+            return JSONResponse({"error": "SteamVR driver not initialized (disabled in config?)"},
+                                status_code=400)
+        solv = (runtime or {}).get("solver") or solver
+        if solv is None or solv.last_metric is None:
+            return JSONResponse({"error": "No person / metric skeleton detected to calibrate from"},
+                                status_code=400)
+        res = svr.calibrate(solv.last_metric, config=runtime["config"].steamvr)
+        if "error" in res:
+            return JSONResponse(res, status_code=503)
+        if "success" in res and res["success"]:
+            runtime["config"].save()
+        return res
+
     @app.post("/api/debug/pattern")
     async def debug_pattern():
         p = (runtime or {}).get("pattern")
@@ -87,7 +106,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         if runtime.get("solver") is None:
             return _no_solver()
         runtime["anthro_collect"] = {"frames": [], "frames_needed": 45,
-                                     "timeout_s": 6.0, "started": time.time()}
+                                     "timeout_s": 6.0, "started": time.time(),
+                                     "frames_n": 0}
         runtime["anthro_result"] = None
         return {"measuring": True, "frames_needed": 45,
                 "hint": "stand in T-pose facing the camera, hold ~1.5 s"}
@@ -101,7 +121,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             "segments_m": ac.segments_m,
             "source": ac.source,
             "measuring": collect is not None,
-            "frames": (collect["frames_n"] if collect is not None else None),
+            "frames": (collect.get("frames_n", 0) if collect is not None else None),
             "result": runtime.get("anthro_result"),
         }
 
@@ -197,6 +217,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
     async def camera_resolution_set(width: int = 0, height: int = 0):
         if width > 0 and height > 0:
             camera.apply_resolution(width, height)
+            camera_cfg.width = width
+            camera_cfg.height = height
             cfg_app = runtime.get("config") if runtime else None
             if cfg_app is not None:
                 cfg_app.camera.width = width
@@ -215,33 +237,43 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         """Horizontal flip of the video input — applies live and persists."""
         camera.mirror_input = enable
         camera_cfg.mirror_input = enable
-        camera_cfg.save()
+        cfg_app = runtime.get("config") if runtime else None
+        if cfg_app is not None:
+            cfg_app.camera.mirror_input = enable
+            cfg_app.save()
         return {"mirror_input": enable, "saved": True}
 
     @app.post("/api/config/anthro")
-    async def config_anthro(height: float = 1.75):
+    async def config_anthro(height: float | None = None):
         """Your real height: feeds the shoulder-width depth prior and the
         standing scale calibration. Applied live, persisted."""
+        import math
+        # no default value on purpose: a bare POST used to silently reset the
+        # height to 1.75 and persist it, wiping the calibrated profile
+        if height is None or math.isnan(height) or height <= 0:
+            return JSONResponse({"error": "invalid height"}, status_code=400)
         h = float(np.clip(height, 1.2, 2.2))
         if runtime is not None and runtime.get("config") is not None:
             runtime["config"].solve.user_height_m = h
+            runtime["config"].anthro.user_height_m = h
             runtime["config"].save()
         if solver is not None:
             solver.user_height_m = h
         return {"user_height_m": h, "saved": True}
 
-    @app.get("/api/status")
-    async def status():
-        frame, ts = camera.latest()
-        payload = {
+    def _status_payload() -> dict:
+        """Single status shape for REST and WebSocket — the frontend types both
+        as one `Status`, so they must never diverge again."""
+        (fw, fh), ts = camera.meta()
+        return {
             "version": "0.0.1",
             "uptime_s": round(time.time() - started, 1),
             "camera": {
                 "index": camera.index,
                 "opened": camera.opened,
                 "fps": round(camera.fps, 1),
-                "width": frame.shape[1] if frame is not None else camera_cfg.width,
-                "height": frame.shape[0] if frame is not None else camera_cfg.height,
+                "width": fw if fw else camera_cfg.width,
+                "height": fh if fh else camera_cfg.height,
                 "last_frame_age_s": round(time.time() - ts, 2) if ts else None,
                 "mirror": camera.mirror_input,
             },
@@ -262,8 +294,22 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 "recording": ((runtime or {}).get("telemetry") is not None
                               and runtime["telemetry"].recording),
             },
+            "steamvr": ({
+                "enabled": True,
+                "connected": runtime["steamvr"].connected,
+                "calibrated": runtime["steamvr"].calibrated,
+                "scale": runtime["steamvr"].scale,
+                "yaw_deg": runtime["steamvr"].yaw_deg,
+            } if (runtime or {}).get("steamvr") is not None else {
+                "enabled": False,
+                "connected": False,
+                "calibrated": False,
+            }),
         }
-        return payload
+
+    @app.get("/api/status")
+    async def status():
+        return _status_payload()
 
     @app.get("/video.mjpeg")
     async def video_mjpeg():
@@ -281,5 +327,16 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                                + buf.tobytes() + b"\r\n")
                 time.sleep(0.02)
         return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+    @app.websocket("/ws/status")
+    async def websocket_status(websocket: WebSocket):
+        await websocket.accept()
+        try:
+            while True:
+                await asyncio.sleep(0.05)  # 20Hz update
+                await websocket.send_json(_status_payload())
+        except WebSocketDisconnect:
+            pass
+
 
     return app
