@@ -41,8 +41,10 @@ class SolveConfig:
     swap_feet: flip if left/right feet come out mirrored (verify in preview).
     """
     fov_deg: float = 113.0
-    hip_depth_m: float = 2.5
-    hip_height_m: float = 1.0
+    camera_height_m: float = 1.2    # camera above the floor (ground anchoring)
+    camera_pitch_deg: float = 0.0   # positive = looking down
+    hip_height_m: float = 1.0       # hips above the floor, standing
+    hip_depth_m: float = 2.5        # fallback when ground anchor degenerates
     yaw_offset_deg: float = 0.0
     swap_feet: bool = False
     max_offset_m: float = 1.5       # clamp runaway tracker offsets (extrapolated 2D)
@@ -50,6 +52,8 @@ class SolveConfig:
     min_mean_score: float = 0.35    # below this, don't send trackers (gate)
     scale_m: float = 1.0            # calibration multiplier on offsets
     user_height_m: float = 1.75     # for standing scale calibration
+    ground_anchor: bool = True      # depth from hip pixel row + floor plane
+    invert_z: bool = False          # flip if skeleton moves opposite to you
 
 
 @dataclass

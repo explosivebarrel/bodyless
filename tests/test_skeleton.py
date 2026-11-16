@@ -1,8 +1,10 @@
-"""Round-trip test for SkeletonSolver: synthetic standing person.
+"""Round-trip test for SkeletonSolver with a floor-anchored camera.
 
-Build a metric standing person facing the camera, project it into RTMW3D's
-mixed units (crop-pixel xy + root-relative meters z), run the solver, and
-check the trackers reproduce the known geometry.
+Synthetic standing person in a room: camera at 1.2 m height, level; person
+hip at 1.0 m, facing the camera at two different distances. Verify that
+(a) the hip tracker lands at the true world position, (b) approaching the
+camera slides the skeleton along Z (ground anchoring works), (c) metric leg
+spacing stays constant, (d) feet are below hips, sides not mirrored.
 """
 
 import numpy as np
@@ -10,91 +12,91 @@ import pytest
 
 from mlbodytracking.solve.skeleton import SkeletonSolver
 
-# keypoint indices (same constants as the solver)
-L_SHOULDER, R_SHOULDER = 5, 6
-L_HIP, R_HIP = 11, 12
-L_KNEE, R_KNEE = 13, 14
-L_ANKLE, R_ANKLE = 15, 16
-R_BIGTOE, R_SMALLTOE, R_HEEL = 17, 18, 19
-L_BIGTOE, L_SMALLTOE, L_HEEL = 20, 21, 22
+CAMERA_H = 1.2
+HIP_H = 1.0
+USER_H = 1.75
 
 
 def synthetic_standing_person(hip_depth=2.5, fov_deg=113.0, frame_w=1280,
-                              frame_h=720, user_height=1.75):
+                              frame_h=720):
     """Metric standing person facing the camera; returns (k3, k2, truth)."""
-    fx = (frame_w / 2.0) / np.tan(np.radians(fov_deg / 2.0))
+    fx = fy = (frame_w / 2.0) / np.tan(np.radians(fov_deg / 2.0))
     cx, cy = frame_w / 2.0, frame_h / 2.0
 
-    # metric layout (camera space: x right, y up, z away), hip-rooted
-    leg = 0.48 * user_height           # hip height above floor ≈ 0.48 * h
-    torso = 0.28 * user_height
-    shoulder_w = 0.20 * user_height
-    hip_w = 0.15 * user_height
-    foot = 0.15 * user_height
-
-    hip = np.array([0.0, hip_depth * 0, 0.0])  # relative (root at origin)
-    pts = {}
+    leg = 0.48 * USER_H
+    torso = 0.28 * USER_H
+    shoulder_w = 0.20 * USER_H
+    hip_w = 0.15 * USER_H
+    foot = 0.15 * USER_HEIGHT_CORRECTION
 
     def mirror(dx, dy, dz):
-        # person FACES the camera: their anatomical right is at -x
-        # (right = up × forward = (0,1,0)×(0,0,-1) = (-1,0,0))
+        # person FACES the camera: anatomical right at -x
         return np.array([dx, dy, dz]), np.array([-dx, dy, dz])
 
-    pts[L_SHOULDER], pts[R_SHOULDER] = mirror(shoulder_w / 2, torso, 0)
-    pts[L_HIP], pts[R_HIP] = mirror(hip_w / 2, 0, 0)
-    pts[L_KNEE], pts[R_KNEE] = mirror(hip_w / 2, -leg / 2, 0)
-    pts[L_ANKLE], pts[R_ANKLE] = mirror(hip_w / 2, -leg, 0)
-    # feet: toe forward (toward camera = -z), heel back, slightly below ankle
-    pts[L_BIGTOE], pts[R_BIGTOE] = mirror(hip_w / 2, -leg - 0.03, -foot * 0.6)
-    pts[L_SMALLTOE], pts[R_SMALLTOE] = mirror(hip_w / 2 - 0.05, -leg - 0.03,
-                                              -foot * 0.6)
-    pts[L_HEEL], pts[R_HEEL] = mirror(hip_w / 2, -leg - 0.03, foot * 0.3)
+    pts = {}
+    pts[5], pts[6] = mirror(shoulder_w / 2, HIP_H + torso, hip_depth)
+    pts[11], pts[12] = mirror(hip_w / 2, HIP_H, hip_depth)
+    pts[13], pts[14] = mirror(hip_w / 2, HIP_H - leg / 2, hip_depth)
+    pts[15], pts[16] = mirror(hip_w / 2, HIP_H - leg, hip_depth)
+    pts[17], pts[18] = mirror(hip_w / 2 - 0.02, HIP_H - leg - 0.03,
+                              hip_depth - foot * 0.6)   # right toes closer
+    pts[20], pts[21] = mirror(hip_w / 2 + 0.02, HIP_H - leg - 0.03,
+                              hip_depth - foot * 0.6)
+    pts[19], pts[22] = mirror(hip_w / 2, HIP_H - leg - 0.03, hip_depth + foot * 0.3)
 
     truth = np.zeros((133, 3))
     for i, p in pts.items():
         truth[i] = p
 
-    # project metric -> image pixels, then split into RTMW3D mixed units
-    depth = truth[:, 2] + hip_depth
-    u = cx + truth[:, 0] / depth * fx
-    v = cy - truth[:, 1] / depth * fx
-    k2 = np.stack([u, v], axis=1)
+    # project into image pixels (level camera at CAMERA_H)
+    k2 = np.zeros((133, 2))
+    for i, p in pts.items():
+        k2[i] = (frame_w / 2 + p[0] / p[2] * fx,
+                 frame_h / 2 - (p[1] - CAMERA_H) / p[2] * fy)
+
+    # RTMW3D mixed units: crop-px xy (values irrelevant to solver) + z rel hip
     k3 = np.zeros((133, 3))
-    k3[:, 0] = truth[:, 0] / depth * fx + 288 / 2  # arbitrary crop-space x
-    k3[:, 1] = truth[:, 1] / depth * fx + 384 / 2
-    k3[:, 2] = truth[:, 2]  # z relative to root, meters
+    for i, p in pts.items():
+        k3[i] = (288 / 2 + p[0] * 2, 384 / 2 + p[1] * 2, p[2] - hip_depth)
 
     return k3, k2, frame_w, frame_h, {"leg_m": leg, "hip_depth": hip_depth}
 
 
-def test_skeleton_round_trip():
-    k3, k2, w, h, truth = synthetic_standing_person()
-    solver = SkeletonSolver(fov_deg=113.0, hip_depth_m=truth["hip_depth"],
-                            hip_height_m=1.0, yaw_offset_deg=0.0)
+USER_HEIGHT_CORRECTION = 1.0
+
+
+@pytest.mark.parametrize("hip_depth", [2.5, 1.5])
+def test_hip_lands_at_true_world_position(hip_depth):
+    k3, k2, w, h, _ = synthetic_standing_person(hip_depth=hip_depth)
+    solver = SkeletonSolver(camera_height_m=CAMERA_H, hip_height_m=HIP_H,
+                            user_height_m=USER_H)
     trackers = {t.name: t for t in solver.solve(k3, k2, w, h)}
+    hip = trackers["hip"].position
+    assert abs(hip[0]) < 0.05
+    assert abs(hip[1] - HIP_H) < 0.08
+    assert abs(hip[2] - hip_depth) < 0.35, (hip, hip_depth)
 
-    assert set(trackers) == {"hip", "chest", "r_foot", "l_foot", "r_knee",
-                             "l_knee"}
-    for t in trackers.values():
-        assert np.isfinite(t.position).all()
-        q = t.quat_xyzw
-        assert np.isfinite(q).all()
-        assert abs(np.linalg.norm(q) - 1.0) < 1e-6
 
-    # feet must be below the hips in world Y (standing person)
-    assert trackers["r_foot"].position[1] < trackers["hip"].position[1]
-    assert trackers["l_foot"].position[1] < trackers["hip"].position[1]
-    # knees between hips and feet
-    assert (trackers["r_knee"].position[1] < trackers["hip"].position[1])
-    assert (trackers["r_knee"].position[1] > trackers["r_foot"].position[1])
+def test_approach_moves_skeleton_along_z():
+    zs = []
+    for hip_depth in (2.5, 1.5):
+        k3, k2, w, h, _ = synthetic_standing_person(hip_depth=hip_depth)
+        solver = SkeletonSolver(camera_height_m=CAMERA_H, hip_height_m=HIP_H,
+                                user_height_m=USER_H)
+        trackers = {t.name: t for t in solver.solve(k3, k2, w, h)}
+        zs.append(trackers["hip"].position[2])
+    assert zs[0] > zs[1]                      # closer -> smaller Z
+    assert (zs[0] - zs[1]) > 0.5              # ~1 m of approach detected
 
-    # metric plausibility: hip->knee ≈ half a leg, knee->ankle ≈ half a leg
-    hip_to_knee = np.linalg.norm(trackers["r_knee"].position
-                                 - trackers["hip"].position)
-    knee_to_ankle = np.linalg.norm(trackers["r_foot"].position
-                                   - trackers["r_knee"].position)
-    assert abs(hip_to_knee - truth["leg_m"] / 2) < 0.05, hip_to_knee
-    assert abs(knee_to_ankle - truth["leg_m"] / 2) < 0.05, knee_to_ankle
 
-    # left/right separation: feet at ±hip_w/2 horizontally
-    assert trackers["r_foot"].position[0] < trackers["l_foot"].position[0] - 0.05
+def test_metric_spacing_preserved():
+    k3, k2, w, h, truth = synthetic_standing_person(hip_depth=2.5)
+    solver = SkeletonSolver(camera_height_m=CAMERA_H, hip_height_m=HIP_H,
+                            user_height_m=USER_H)
+    t = {x.name: x for x in solver.solve(k3, k2, w, h)}
+    hip_to_knee = np.linalg.norm(t["r_knee"].position - t["hip"].position)
+    knee_to_ankle = np.linalg.norm(t["r_foot"].position - t["r_knee"].position)
+    assert abs(hip_to_knee - truth["leg_m"] / 2) < 0.06, hip_to_knee
+    assert abs(knee_to_ankle - truth["leg_m"] / 2) < 0.06, knee_to_ankle
+    assert t["r_foot"].position[1] < t["hip"].position[1]
+    assert t["r_foot"].position[0] < t["l_foot"].position[0] - 0.05

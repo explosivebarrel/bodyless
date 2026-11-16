@@ -2,21 +2,27 @@
 
 RTMW3D output has mixed units (docs/03, rtmlib rtmpose3d.postprocess):
 - x, y in model-crop pixel units, rescaled to original-image pixels (`kpt2d`)
-- z in root-relative meters (±z_range normalization)
+- z in ROOT-RELATIVE meters (depth differences between joints; the absolute
+  distance to the camera is NOT in the model output)
 
-We rebuild a metric skeleton by pinhole-unprojecting the image-space 2D
-keypoints with per-keypoint depth:
+Absolute placement therefore comes from the ground plane (docs/07):
+camera at known height (`camera_height_m`), level or pitched
+(`camera_pitch_deg`), person's hips at known height above the floor
+(`hip_height_m`). The hip pixel row then yields the hip depth every frame:
 
-    Z_kp = hip_depth_m + (z_kp - z_hip)
+    Z_hip = t * d_world.z,  t = (hip_height_m - camera_height_m) / d_world.y
 
-i.e. assuming the hips sit at a configurable distance from the camera. The
-resulting frame is x-right / y-up / z-into-scene — exactly Unity's left-handed
-convention (docs/05), so positions pass to OSC unchanged. Rotations are built
-as proper (det=+1) joint triads following the prototype's get_rot_mediapipe
-math, then emitted as VRChat Euler degrees (Z→X→Y applied order).
+Walking toward/away from the camera moves the hip pixel row -> whole skeleton
+slides along Z. Other keypoints are unprojected with depth Z_hip - dz (their
+root-relative z), forming the metric skeleton used for rotations.
+
+Coordinate frame: x-right, y-up, z-into-scene = Unity left-handed (docs/05),
+positions pass to OSC unchanged; rotations are proper RH joint triads emitted
+as VRChat Euler degrees (Z→X→Y).
 """
 
 import logging
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -59,105 +65,137 @@ def _rot_from_triad(x: np.ndarray, w: np.ndarray) -> np.ndarray:
 
 
 class SkeletonSolver:
-    def __init__(self, fov_deg: float = 113.0, hip_depth_m: float = 2.5,
-                 hip_height_m: float = 1.0, yaw_offset_deg: float = 0.0,
-                 swap_feet: bool = False, max_offset_m: float = 1.5,
-                 max_depth_delta_m: float = 1.0, scale_m: float = 1.0,
-                 user_height_m: float = 1.75):
+    def __init__(self, fov_deg: float = 113.0,
+                 camera_height_m: float = 1.2, camera_pitch_deg: float = 0.0,
+                 hip_height_m: float = 1.0, hip_depth_m: float = 2.5,
+                 yaw_offset_deg: float = 0.0, swap_feet: bool = False,
+                 max_offset_m: float = 1.5, max_depth_delta_m: float = 1.0,
+                 scale_m: float = 1.0, user_height_m: float = 1.75,
+                 ground_anchor: bool = True, invert_z: bool = False):
         self.fov_deg = fov_deg
-        self.hip_depth_m = hip_depth_m
-        self.hip_anchor = np.array([0.0, hip_height_m, 0.0])
+        self.camera_height_m = camera_height_m
+        self.camera_pitch_deg = camera_pitch_deg
+        self.hip_height_m = hip_height_m       # hips above the floor, standing
+        self.hip_depth_m = hip_depth_m         # fallback when ground anchor fails
         self.yaw_offset_deg = yaw_offset_deg
         self.swap_feet = swap_feet
-        # safety clamps: the model extrapolates 2D keypoints outside the frame
-        # when the person is partially visible, and z outliers blow up the
-        # unprojection — without clamps trackers end up tens of meters away
-        self.max_offset_m = max_offset_m
-        self.max_depth_delta_m = max_depth_delta_m
-        # calibration tunables (web UI / snapshot calibration)
-        self.scale_m = scale_m              # multiplier on all offsets
+        self.max_offset_m = max_offset_m       # clamp runaway extrapolation
+        self.max_depth_delta_m = max_depth_delta_m  # clamp z outliers vs hip
+        self.scale_m = scale_m                 # calibration multiplier on offsets
         self.user_height_m = user_height_m
-        self.last_metric: np.ndarray | None = None   # (133,3) metric points
+        self.ground_anchor = ground_anchor
+        self.invert_z = invert_z               # flip if skeleton moves opposite
+        self.last_metric: np.ndarray | None = None   # (133,3) world points
         self.last_hip_mid: np.ndarray | None = None
+
+    # ---- geometry helpers -------------------------------------------------
+
+    def _ray_dir(self, u: float, v: float, frame_w: int, frame_h: int,
+                 fx: float, fy: float) -> np.ndarray:
+        """Camera ray through pixel (u,v), in world axes (handles pitch)."""
+        d = np.array([(u - frame_w / 2.0) / fx,
+                      -(v - frame_h / 2.0) / fy,
+                      1.0])
+        p = math.radians(self.camera_pitch_deg)
+        if p:
+            c, s = math.cos(p), math.sin(p)
+            d = np.array([d[0], d[1] * c - d[2] * s, d[1] * s + d[2] * c])
+        return d
+
+    def _unproject(self, u: float, v: float, depth_z: float,
+                   frame_w: int, frame_h: int, fx: float, fy: float) -> np.ndarray:
+        """World point at given z-depth (into scene) along the pixel ray."""
+        d = self._ray_dir(u, v, frame_w, frame_h, fx, fy)
+        t = depth_z / d[2] if abs(d[2]) > 1e-6 else 0.0
+        return np.array([t * d[0],
+                         self.camera_height_m + t * d[1],
+                         t * d[2]])
+
+    # ---- main entry -------------------------------------------------------
 
     def solve(self, k3: np.ndarray, k2: np.ndarray,
               frame_w: int, frame_h: int) -> list[TrackerPose]:
-        """k3: (133,3) RTMW3D keypoints (crop px xy + meters z);
+        """k3: (133,3) RTMW3D keypoints (crop px xy + root-relative meters z);
         k2: (133,2) original-image pixel coords. Returns 6 trackers."""
-        fx = fy = (frame_w / 2.0) / np.tan(np.radians(self.fov_deg / 2.0))
-        cx, cy = frame_w / 2.0, frame_h / 2.0
+        fx = fy = (frame_w / 2.0) / math.tan(math.radians(self.fov_deg / 2.0))
 
         z_ref = (k3[L_HIP][2] + k3[R_HIP][2]) / 2.0
-        delta_z = np.clip(k3[:, 2] - z_ref, -self.max_depth_delta_m,
-                          self.max_depth_delta_m)
-        depth = self.hip_depth_m + delta_z                     # (133,) meters
-        x_m = (k2[:, 0] - cx) / fx * depth
-        y_m = -(k2[:, 1] - cy) / fy * depth                    # image y down -> up
-        pts = np.stack([x_m, y_m, depth], axis=1)              # (133,3) metric
+        dz = np.clip(k3[:, 2] - z_ref, -self.max_depth_delta_m,
+                     self.max_depth_delta_m)          # + = closer to camera
+        if not self.invert_z:
+            dz = -dz                                  # depth = hip_depth - dz
 
-        hip_mid = (pts[L_HIP] + pts[R_HIP]) / 2.0
+        u_hip = (k2[L_HIP][0] + k2[R_HIP][0]) / 2.0
+        v_hip = (k2[L_HIP][1] + k2[R_HIP][1]) / 2.0
+
+        # hip depth from the ground plane; fallback when degenerate
+        Z_hip = self.hip_depth_m
+        if self.ground_anchor:
+            d = self._ray_dir(u_hip, v_hip, frame_w, frame_h, fx, fy)
+            if d[1] < -1e-4:
+                t = (self.hip_height_m - self.camera_height_m) / d[1]
+                z_g = t * d[2]
+                if 0.3 < z_g < 8.0:
+                    Z_hip = z_g
+
+        hip_world = self._unproject(u_hip, v_hip, Z_hip,
+                                    frame_w, frame_h, fx, fy)
+        hip_world[1] = self.hip_height_m  # hips at standing height, floor-anchored
+
+        # metric world positions for every keypoint
+        pts = np.zeros((133, 3))
+        for i in range(133):
+            pts[i] = self._unproject(k2[i][0], k2[i][1],
+                                     max(Z_hip - dz[i], 0.3),
+                                     frame_w, frame_h, fx, fy)
         shoulder_mid = (pts[L_SHOULDER] + pts[R_SHOULDER]) / 2.0
         self.last_metric = pts
-        self.last_hip_mid = hip_mid.copy()
+        self.last_hip_mid = hip_world.copy()
 
-        if self.yaw_offset_deg:
-            yaw = np.radians(self.yaw_offset_deg)
-            c, s = np.cos(yaw), np.sin(yaw)
-            # rotate offsets around Y: Unity yaw, left-handed
-            pts = hip_mid + np.stack(
-                [c * (pts[:, 0] - hip_mid[0]) + s * (pts[:, 2] - hip_mid[2]),
-                 pts[:, 1] - hip_mid[1],
-                 -s * (pts[:, 0] - hip_mid[0]) + c * (pts[:, 2] - hip_mid[2])],
-                axis=1)
+        yaw = math.radians(self.yaw_offset_deg)
+        c, s = math.cos(yaw), math.sin(yaw)
 
-        def off(i: int, j: int = None, j2: int = None) -> np.ndarray:
-            p = (pts[i] + pts[j]) / 2.0 if j is not None else pts[i]
-            if j2 is not None:
-                p = (p + pts[j2]) / 2.0
-            v = (p - hip_mid) * self.scale_m
+        def off(*idxs: int) -> np.ndarray:
+            p = np.mean([pts[i] for i in idxs], axis=0)
+            v = (p - hip_world) * self.scale_m
             n = np.linalg.norm(v)
-            if n > self.max_offset_m:  # clamp runaway extrapolation
+            if n > self.max_offset_m:
                 v = v / n * self.max_offset_m
-            return v
-
-        r_foot_i, l_foot_i = (R_ANKLE, L_ANKLE) if not self.swap_feet \
-            else (L_ANKLE, R_ANKLE)
-        r_toe_i, l_toe_i = ((R_BIGTOE, R_SMALLTOE), (L_BIGTOE, L_SMALLTOE)) \
-            if not self.swap_feet else ((L_BIGTOE, L_SMALLTOE), (R_BIGTOE, R_SMALLTOE))
-        r_heel_i, l_heel_i = (R_HEEL, L_HEEL) if not self.swap_feet \
-            else (L_HEEL, R_HEEL)
+            return np.array([c * v[0] + s * v[2],
+                             v[1],
+                             -s * v[0] + c * v[2]])
 
         out: list[TrackerPose] = []
 
         # hips
         hips_rot = _rot_from_triad(pts[R_HIP] - pts[L_HIP],
-                                   shoulder_mid - hip_mid)
-        out.append(TrackerPose("hip", self.hip_anchor.copy(),
+                                   shoulder_mid - hip_world)
+        out.append(TrackerPose("hip", hip_world.copy(),
                                R.from_matrix(hips_rot).as_quat()))
 
         # chest: sternum = 25% of the way from shoulders down to hips
-        sternum_off = 0.75 * off(L_SHOULDER, R_SHOULDER)
+        chest_pos = hip_world + off(L_SHOULDER, R_SHOULDER) * 0.25
         chest_rot = _rot_from_triad(pts[R_SHOULDER] - pts[L_SHOULDER],
-                                    hip_mid - shoulder_mid)
-        out.append(TrackerPose("chest", self.hip_anchor + sternum_off,
+                                    hip_world - shoulder_mid)
+        out.append(TrackerPose("chest", chest_pos,
                                R.from_matrix(chest_rot).as_quat()))
 
         # feet: position = ankle, rotation from heel -> toe, ankle up
-        for side, ankle_i, toe_ij, heel_i in (
-                ("r_foot", r_foot_i, r_toe_i, r_heel_i),
-                ("l_foot", l_foot_i, l_toe_i, l_heel_i)):
+        feet = ((R_ANKLE, (R_BIGTOE, R_SMALLTOE), R_HEEL, "r_foot"),
+                (L_ANKLE, (L_BIGTOE, L_SMALLTOE), L_HEEL, "l_foot"))
+        if self.swap_feet:
+            feet = tuple(reversed(feet))
+        for ankle_i, toe_ij, heel_i, name in feet:
             toe = (pts[toe_ij[0]] + pts[toe_ij[1]]) / 2.0
             foot_rot = _rot_from_triad(toe - pts[heel_i],
                                        pts[ankle_i] - pts[heel_i])
-            out.append(TrackerPose(side, self.hip_anchor + off(ankle_i),
+            out.append(TrackerPose(name, hip_world + off(ankle_i),
                                    R.from_matrix(foot_rot).as_quat()))
 
         # knees: position = knee joint, rotation from the leg plane
-        # (prototype get_rot math: y = knee-ankle, z = cross(hip-ankle, y),
-        #  x = cross(y, z); degenerates when the leg is perfectly straight)
-        for side, hip_i, knee_i, ankle_i in (
-                ("r_knee", R_HIP, R_KNEE, R_ANKLE),
-                ("l_knee", L_HIP, L_KNEE, L_ANKLE)):
+        knees = ((R_HIP, R_KNEE, R_ANKLE, "r_knee"),
+                 (L_HIP, L_KNEE, L_ANKLE, "l_knee"))
+        for hip_i, knee_i, ankle_i, name in knees:
             y = _unit(pts[knee_i] - pts[ankle_i])
             w = _unit(pts[hip_i] - pts[ankle_i])
             z = np.cross(w, y)
@@ -166,7 +204,7 @@ class SkeletonSolver:
             else:
                 x = _unit(np.cross(y, _unit(z)))
                 knee_rot = np.vstack((x, y, _unit(z))).T
-            out.append(TrackerPose(side, self.hip_anchor + off(knee_i),
+            out.append(TrackerPose(name, hip_world + off(knee_i),
                                    R.from_matrix(knee_rot).as_quat()))
 
         return out

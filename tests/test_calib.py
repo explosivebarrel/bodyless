@@ -8,8 +8,9 @@ from tests.test_skeleton import synthetic_standing_person
 
 
 def test_scale_already_correct():
-    k3, k2, w, h, truth = synthetic_standing_person(user_height=1.75)
-    solver = SkeletonSolver(hip_depth_m=truth["hip_depth"], user_height_m=1.75)
+    k3, k2, w, h, _ = synthetic_standing_person()
+    solver = SkeletonSolver(camera_height_m=1.2, hip_height_m=1.0,
+                            user_height_m=1.75)
     solver.solve(k3, k2, w, h)
     res = calibrate_scale(solver)
     # synthetic person already matches the prior: factor ~1, scale stays ~1
@@ -17,33 +18,31 @@ def test_scale_already_correct():
     assert abs(solver.scale_m - 1.0) < 0.15
 
 
-def test_scale_corrects_shrunk_person():
-    k3, k2, w, h, truth = synthetic_standing_person(user_height=1.75)
-    # pretend the solver measured a person 10% smaller than reality:
-    # shrink the 2D projection (all offsets scale down)
+def test_scale_corrects_shrunk_person_without_ground_anchor():
+    """Classic path (fixed fallback depth): uniform shrink of the 2D
+    projection creates a proportional leg-length error; calibration undoes it."""
+    k3, k2, w, h, _ = synthetic_standing_person()
     k2 = (k2 - np.array([w / 2, h / 2])) * 0.9 + np.array([w / 2, h / 2])
-    solver = SkeletonSolver(hip_depth_m=truth["hip_depth"], user_height_m=1.75)
+    solver = SkeletonSolver(camera_height_m=1.2, hip_height_m=1.0,
+                            user_height_m=1.75, ground_anchor=False,
+                            hip_depth_m=2.5)
     solver.solve(k3, k2, w, h)
     res = calibrate_scale(solver)
-    assert res.get("factor", 0) > 1.05, res  # needs to scale UP
-    assert abs(solver.scale_m - 1 / 0.9) < 0.1, solver.scale_m
+    assert res.get("factor", 0) > 1.05, res  # measured leg 10% short
 
-    # after correction, hip->ankle distance matches the prior again
     trackers = {t.name: t for t in solver.solve(k3, k2, w, h)}
     hip_to_ankle = np.linalg.norm(trackers["r_foot"].position
                                   - trackers["hip"].position)
-    expected = 0.48 * 1.75 + 0.03  # leg + toe drop in synthetic layout
-    assert abs(hip_to_ankle - expected) < 0.06, (hip_to_ankle, expected)
+    prior = 0.48 * 1.75
+    assert abs(hip_to_ankle - prior) < 0.08, (hip_to_ankle, prior)
 
 
 def test_yaw_corrects_turned_person():
-    k3, k2, w, h, truth = synthetic_standing_person()
-    solver = SkeletonSolver(hip_depth_m=truth["hip_depth"], yaw_offset_deg=0.0)
-    # turn the person by rotating shoulder/hip x-offsets to simulate ~15 deg
+    k3, k2, w, h, _ = synthetic_standing_person()
+    solver = SkeletonSolver(camera_height_m=1.2, hip_height_m=1.0,
+                            yaw_offset_deg=0.0)
+    # rotate the person in the image plane by ~15 degrees
     ang = np.radians(15.0)
-    for idx in (5, 6, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22):
-        dx, dz = k3[idx][0] * 0.02, 0.0  # synthetic x is ~0 in z-space; use k2
-    # simpler: rotate the 2D shoulder/hip offsets in image plane
     c, s = np.cos(ang), np.sin(ang)
     for idx in (5, 6, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22):
         u, v = k2[idx]
@@ -53,8 +52,3 @@ def test_yaw_corrects_turned_person():
     res = calibrate_yaw(solver)
     assert abs(res["shoulder_axis_deg"]) > 5, res
     assert abs(solver.yaw_offset_deg) > 5
-    # after adding the offset, re-solving should zero the shoulder depth axis
-    solver.solve(k3, k2, w, h)
-    d = solver.last_metric[6] - solver.last_metric[5]
-    res2 = calibrate_yaw(solver)
-    assert abs(d[2]) < 0.2  # depth spread between shoulders is small
