@@ -23,6 +23,7 @@ as VRChat Euler degrees (Z→X→Y).
 
 import logging
 import math
+from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
@@ -92,8 +93,20 @@ class SkeletonSolver:
         #   "fixed"     — constant hip_depth_m (prototype behaviour)
         self.depth_mode = depth_mode
         self.invert_z = invert_z               # flip if skeleton moves opposite
+        self.depth_median_window = 9           # frames; rejects depth spikes
+        self._z_hist: deque[float] = deque(maxlen=self.depth_median_window)
         self.last_metric: np.ndarray | None = None   # (133,3) world points
         self.last_hip_mid: np.ndarray | None = None
+
+    def _push_depth(self, z_raw: float | None) -> float:
+        """Median-filter the hip depth estimate: per-frame shoulder-width
+        noise made the whole skeleton slide back and forth (user-reported).
+        Spikes are rejected; approach/recede passes with ~0.3 s lag."""
+        if z_raw is not None and 0.3 < z_raw < 8.0:
+            self._z_hist.append(z_raw)
+        if self._z_hist:
+            return float(np.median(self._z_hist))
+        return self.hip_depth_m
 
     # ---- geometry helpers -------------------------------------------------
 
@@ -135,20 +148,18 @@ class SkeletonSolver:
         u_hip = (k2[L_HIP][0] + k2[R_HIP][0]) / 2.0
         v_hip = (k2[L_HIP][1] + k2[R_HIP][1]) / 2.0
 
+        z_raw = None
         if self.depth_mode == "body_size":
             width_px = abs(float(k2[R_SHOULDER][0] - k2[L_SHOULDER][0]))
             real_w = 0.20 * self.user_height_m        # shoulder width, meters
-            Z_hip = (real_w * fx / width_px) if width_px > 10 else self.hip_depth_m
+            if width_px > 10:
+                z_raw = real_w * fx / width_px
         elif self.depth_mode == "ground":
             d = self._ray_dir(u_hip, v_hip, frame_w, frame_h, fx, fy)
             if d[1] < -1e-4:
-                t = (self.hip_height_m - self.camera_height_m) / d[1]
-                Z_hip = t * d[2]
-            else:
-                Z_hip = self.hip_depth_m
-        else:  # "fixed"
-            Z_hip = self.hip_depth_m
-        Z_hip = float(np.clip(Z_hip, 0.3, 8.0))
+                z_raw = (self.hip_height_m - self.camera_height_m) / d[1] \
+                        * d[2]
+        Z_hip = float(np.clip(self._push_depth(z_raw), 0.3, 8.0))
 
         hip_world = self._unproject(u_hip, v_hip, Z_hip,
                                     frame_w, frame_h, fx, fy)

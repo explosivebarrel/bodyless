@@ -31,6 +31,12 @@ PAGE = """<!doctype html>
 <div id="status">connecting&hellip;</div>
 <div id="row">
  <div>
+  <div style="margin-bottom:6px">Anthropometry <span class="hint">(your real height — used for depth and scale)</span></div>
+  <div style="margin-bottom:8px">
+   height, m: <input id="height" type="number" step="0.01" min="1.2" max="2.2"
+    style="width:60px;background:#222;color:#ddd;border:1px solid #444;border-radius:4px;padding:3px">
+   <button onclick="setHeight()">Set</button>
+  </div>
   <div style="margin-bottom:6px">Calibration <span class="hint">(stand straight, facing camera, whole body in frame)</span></div>
   <button onclick="calib('scale')">Calibrate scale<br>(standing)</button>
   <button onclick="calib('yaw')">Calibrate yaw</button>
@@ -85,6 +91,8 @@ async function poll(){
       `${pose} · scale ${s.solve ? s.solve.scale_m : '?'} · ` +
       `yaw ${s.solve ? s.solve.yaw_offset_deg : '?'}° · uptime ${s.uptime_s.toFixed(0)}s`;
     drawTop(s.pose.trackers || [], s.camera.mirror);
+    const hf = document.getElementById('height');
+    if (document.activeElement !== hf && s.solve) hf.value = s.solve.user_height_m;
   }catch(e){
     if (!down){
       down = true;
@@ -154,9 +162,16 @@ async function reloadCfg(){
   document.getElementById('calibmsg').textContent = JSON.stringify(await r.json());
 }
 function msg(m){ document.getElementById('calibmsg').textContent = m; }
+function msg(m){ document.getElementById('calibmsg').textContent = m; }
 async function setMirror(v){
   await fetch('/api/config/mirror?enable=' + v, {method:'POST'});
   msg('mirror: ' + v);
+}
+async function setHeight(){
+  const h = parseFloat(document.getElementById('height').value);
+  if (!(h > 1.2 && h < 2.2)) { msg('height out of range'); return; }
+  const r = await fetch('/api/config/anthro?height=' + h, {method:'POST'});
+  msg(JSON.stringify(await r.json()));
 }
 async function toggleRec(){
   const on = document.getElementById('recbtn').textContent.includes('off');
@@ -296,6 +311,18 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         camera_cfg.save()
         return {"mirror_input": enable, "saved": True}
 
+    @app.post("/api/config/anthro")
+    async def config_anthro(height: float = 1.75):
+        """Your real height: feeds the shoulder-width depth prior and the
+        standing scale calibration. Applied live, persisted."""
+        h = float(np.clip(height, 1.2, 2.2))
+        if runtime is not None and runtime.get("config") is not None:
+            runtime["config"].solve.user_height_m = h
+            runtime["config"].save()
+        if solver is not None:
+            solver.user_height_m = h
+        return {"user_height_m": h, "saved": True}
+
     @app.get("/api/status")
     async def status():
         frame, ts = camera.latest()
@@ -318,7 +345,9 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                               if pose_worker is not None else None),
             },
             "solve": ({"scale_m": round(solver.scale_m, 3),
-                       "yaw_offset_deg": round(solver.yaw_offset_deg, 1)}
+                       "yaw_offset_deg": round(solver.yaw_offset_deg, 1),
+                       "user_height_m": solver.user_height_m,
+                       "depth_mode": solver.depth_mode}
                       if solver is not None else None),
             "debug": {
                 "pattern_active": ((runtime or {}).get("pattern") is not None
