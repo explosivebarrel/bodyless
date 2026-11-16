@@ -55,6 +55,7 @@ class SolveConfig:
     scale_m: float = 1.0            # calibration multiplier on offsets
     user_height_m: float = 1.75     # shoulder prior + standing scale calibration
     invert_z: bool = False          # flip if skeleton moves opposite to you
+    flip_x: bool = False            # mirror left/right (self-view orientation)
 
 
 @dataclass

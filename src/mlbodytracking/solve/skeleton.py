@@ -72,7 +72,8 @@ class SkeletonSolver:
                  yaw_offset_deg: float = 0.0, swap_feet: bool = False,
                  max_offset_m: float = 1.5, max_depth_delta_m: float = 1.0,
                  scale_m: float = 1.0, user_height_m: float = 1.75,
-                 depth_mode: str = "body_size", invert_z: bool = False):
+                 depth_mode: str = "body_size", invert_z: bool = False,
+                 flip_x: bool = False):
         self.fov_deg = fov_deg
         self.camera_height_m = camera_height_m
         self.camera_pitch_deg = camera_pitch_deg
@@ -93,6 +94,10 @@ class SkeletonSolver:
         #   "fixed"     — constant hip_depth_m (prototype behaviour)
         self.depth_mode = depth_mode
         self.invert_z = invert_z               # flip if skeleton moves opposite
+        # mirror the world across the YZ plane: the canvas becomes a mirror
+        # view (your left = canvas left) and the OSC X axis matches the
+        # VRChat playspace (verify in game: raise left leg -> avatar left leg)
+        self.flip_x = flip_x
         self.depth_median_window = 9           # frames; rejects depth spikes
         self._z_hist: deque[float] = deque(maxlen=self.depth_median_window)
         self.last_metric: np.ndarray | None = None   # (133,3) world points
@@ -230,5 +235,16 @@ class SkeletonSolver:
                 knee_rot = np.vstack((x, y, _unit(z))).T
             out.append(TrackerPose(name, hip_world + off(knee_i),
                                    R.from_matrix(knee_rot).as_quat()))
+
+        if self.flip_x:
+            # mirror positions and rotations across the YZ plane. Rotations
+            # must be conjugated by the reflection matrix (M·R·M stays a
+            # proper rotation); negating quaternion components directly is
+            # the classic left/right-swap bug.
+            M = np.diag([-1.0, 1.0, 1.0])
+            for t in out:
+                t.position = M @ t.position
+                Rm = R.from_quat(t.quat_xyzw).as_matrix()
+                t.quat_xyzw = R.from_matrix(M @ Rm @ M).as_quat()
 
         return out

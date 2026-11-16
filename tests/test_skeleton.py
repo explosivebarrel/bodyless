@@ -89,6 +89,27 @@ def test_approach_moves_skeleton_along_z():
     assert (zs[0] - zs[1]) > 0.5              # ~1 m of approach detected
 
 
+def test_flip_x_mirrors_left_right():
+    """flip_x = mirror view: anatomical left lands on canvas left, rotations
+    stay proper (the classic bug is a naive quaternion negation)."""
+    k3, k2, w, h, _ = synthetic_standing_person(hip_depth=2.5)
+    plain = {t.name: t for t in SkeletonSolver(
+        camera_height_m=1.2, hip_height_m=1.0, user_height_m=1.75
+    ).solve(k3, k2, w, h)}
+    flipped = {t.name: t for t in SkeletonSolver(
+        camera_height_m=1.2, hip_height_m=1.0, user_height_m=1.75,
+        flip_x=True
+    ).solve(k3, k2, w, h)}
+
+    for name in plain:
+        assert abs(flipped[name].position[0] + plain[name].position[0]) < 1e-9
+        assert np.allclose(flipped[name].position[1:], plain[name].position[1:], atol=1e-9)
+        q = flipped[name].quat_xyzw
+        assert abs(np.linalg.norm(q) - 1.0) < 1e-6          # still proper
+    # mirrored: anatomical left now on canvas left
+    assert flipped["l_foot"].position[0] < flipped["r_foot"].position[0]
+
+
 def test_metric_spacing_preserved():
     k3, k2, w, h, truth = synthetic_standing_person(hip_depth=2.5)
     solver = SkeletonSolver(camera_height_m=CAMERA_H, hip_height_m=HIP_H,

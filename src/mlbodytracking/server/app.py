@@ -290,6 +290,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         s.max_offset_m = c.max_offset_m
         s.max_depth_delta_m = c.max_depth_delta_m
         s.invert_z = c.invert_z
+        s.flip_x = c.flip_x
         applied = ["solve"]
         if runtime.get("sender") is not None:
             runtime["sender"].reconnect(cfg.osc.ip, cfg.osc.port)
