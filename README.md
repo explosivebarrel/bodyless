@@ -18,8 +18,13 @@ the prototype pipeline), then rebuilt on a modern stack:
 - **Runtime**: ONNX Runtime CUDA EP on an NVIDIA RTX GPU (~20 ms/frame;
   TensorRT opt-in; DirectML/OpenVINO fallbacks in the same code path)
 - **Output**: 6 trackers (hips, chest, 2 feet, 2 knees) over **VRChat OSC** —
-  zero-install, works on PC and standalone Quest; OpenVR virtual-tracker
-  driver is a phase-2 goal
+  zero-install, works on PC and standalone Quest. A SteamVR-driver path
+  (aprilTag-trackers pipe → deprecated; SlimeVR driver feeder — planned) is
+  the phase-2 goal; the installed SteamVR-side SlimeVR driver is loaded but
+  nothing feeds it yet
+- **Offline testing**: recorded motion clips in `assets/test/actions_footage`
+  replay through the real pipeline with `python scripts/run_footage.py`
+  (stats per clip, optional `--send-osc`) — no camera or phone needed
 - **Depth anchoring**: torso-length measurement + median/plausibility/slew
   stabilizers (pose changes don't throw the skeleton)
 - **Anthropometry**: T-pose measurement with height normalization, manual
@@ -65,9 +70,10 @@ project status, reading order, hardware context, decision log, roadmap.
 
 ## Tests
 
-`python -m pytest tests/` — 45 passing (protocol math, skeleton/depth/
+`python -m pytest tests/` — 58 passing (protocol math, skeleton/depth/
 calibration/anthro round-trips on synthetic skeletons, filter behavior,
-debug infra, camera smoke test that skips when the camera is offline).
+debug + server API infra incl. REST/WS status parity, camera smoke test that
+skips when the camera is offline).
 
 ## Context / related setups
 

@@ -7,7 +7,7 @@ the reading order below. Everything needed to continue is in this repo.
 ## Project status
 
 **Phase: full pipeline implemented and stabilized; in-game validation in progress.**
-19 commits, 45/45 tests, working end-to-end: camera → CUDA pose → 6-trackers
+19 commits, 58/58 tests, working end-to-end: camera → CUDA pose → 6-trackers
 solve → filtered OSC to VRChat, served with a React dashboard.
 
 - ✅ Concept proven on real hardware via the ju1ce prototype (see History below)
@@ -34,7 +34,17 @@ solve → filtered OSC to VRChat, served with a React dashboard.
   (`port.py`), reconnecting frontend, `POST /api/config/reload`
 - ✅ Debug infrastructure: telemetry ring (240 frames) + JSONL recording,
   OSC test pattern (own thread, works without camera), body_score gate
-  (14 body joints, hard floor 0.15)
+  (14 body joints, hard floor 0.15, wired to `solve.min_mean_score`)
+- ✅ Offline footage replay: recorded clips in `assets/test/actions_footage`
+  run through the real pipeline via `scripts/run_footage.py` (per-clip stats,
+  optional `--send-osc`) — regression testing without the phone/OBS chain
+- ⚠️ SteamVR output: the aprilTag-trackers pipe driver (ApriltagPipeIn) is
+  DEPRECATED/uninstalled; `output/steamvr.py` still speaks its protocol and is
+  disabled in config (`steamvr.enabled: false`). The SlimeVR SteamVR driver is
+  installed and loaded (bridge on `\\.\pipe\SlimeVRDriver`), SlimeVR Server
+  listens on UDP 6969 — but nothing feeds it yet: a Python feeder client
+  (handshake → sensorinfo → rotation/position packets, ref SlimeVR-Feeder-App)
+  is the pending implementation step
 - ⬜ Persist calibration (scale/yaw/anthro state) into config.json across restarts
 - ⬜ One Euro parameter sliders in web UI
 - ⬜ **In-game VRChat validation** (user): Tracker: System → Auto-center →
@@ -142,6 +152,17 @@ The project is personal; the target machine and play setup matter for testing:
    133-landmark mean gate froze sends (face/hands dragged it down) — replaced
    by body_score. Remaining: full in-game calibration pass with the new
    stable solve.
+9. SteamVR driver migration (2026-11-17): aprilTag-trackers driver (last
+   release ~4 years old) uninstalled in favor of the SlimeVR SteamVR driver;
+   `steamvr.py` (ApriltagPipeIn protocol) left in the tree but disabled. The
+   missing link — feeding our skeleton to SlimeVR Server over UDP 6969 — is
+   not implemented yet, so SteamVR trackers do not appear; OSC output is the
+   only live path. Same session: /ws/status payload fixed to match /api/status
+   (the React UI used to show fake "camera CLOSED" / undefined yaw), WebSocket
+   reconnection added, body_score gate re-enabled behind
+   `solve.min_mean_score` (a stray config save had also wiped the calibrated
+   anthropometry — restored manually; config saves are now atomic with .bak),
+   recorded-footage replay harness added (`scripts/run_footage.py`).
 
 Full operational runbook of the prototype chain: `X:\Games\VRCHAT_TOOLS\BodyTracking\SETUP-FBT.md`.
 
