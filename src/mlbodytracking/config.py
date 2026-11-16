@@ -55,6 +55,7 @@ class SolveConfig:
     max_depth_delta_m: float = 1.0  # clamp z outliers vs hip
     min_mean_score: float = 0.15    # hard floor on body_score: below this, hold trackers
     scale_m: float = 1.0            # calibration multiplier on offsets
+    hip_y_offset_m: float = 0.0     # standing floor calibration offset (calib/scale)
     user_height_m: float = 1.75     # shoulder prior + standing scale calibration
     invert_z: bool = False          # flip if skeleton moves opposite to you
     flip_x: bool = False            # mirror left/right (self-view orientation)

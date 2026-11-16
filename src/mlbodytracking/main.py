@@ -71,7 +71,8 @@ def main() -> None:
                     invert_z=config.solve.invert_z,
                     flip_x=config.solve.flip_x,
                     depth_slew_mps=config.solve.depth_slew_mps,
-                    torso_len_m=config.anthro.segments_m.get("torso_len"))
+                    torso_len_m=config.anthro.segments_m.get("torso_len"),
+                    hip_y_offset_m=config.solve.hip_y_offset_m)
 
                 sender = OSCTrackerSender(config.osc.ip, config.osc.port,
                                           send_head=config.osc.send_head) if config.osc.enabled else None

@@ -45,7 +45,8 @@ solve → filtered OSC to VRChat, served with a React dashboard.
   listens on UDP 6969 — but nothing feeds it yet: a Python feeder client
   (handshake → sensorinfo → rotation/position packets, ref SlimeVR-Feeder-App)
   is the pending implementation step
-- ⬜ Persist calibration (scale/yaw/anthro state) into config.json across restarts
+- ✅ Persist calibration (scale/yaw/hip_y_offset auto-save on calibrate;
+  anthro segments, height, camera settings were already persisted)
 - ⬜ One Euro parameter sliders in web UI
 - ⬜ **In-game VRChat validation** (user): Tracker: System → Auto-center →
   Calibrate; left/right identity mapping re-test after flip_x revert
@@ -189,8 +190,8 @@ Full operational runbook of the prototype chain: `X:\Games\VRCHAT_TOOLS\BodyTrac
    Calibrate; check left/right mapping (flip_x is `false` now — if swapped in
    game, set `solve.flip_x: true` and Reload), lean, feet placement; report
    per-symptom.
-2. Persist calibration state (scale_m, yaw_offset_deg, anthropro segments are
-   already persisted; scale/yaw are session-only) — auto-save on change.
+2. ~~Persist calibration state~~ DONE (2026-11-17): scale_m, yaw_offset_deg,
+   hip_y_offset_m auto-save on every calibrate call and restore on startup.
 3. One Euro sliders (min_cutoff/beta/rot_alpha) in web UI.
 4. Foot ground constraints (floor clip, ZUPT-style stance gating from
    keypoint velocity — docs/07).

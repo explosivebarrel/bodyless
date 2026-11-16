@@ -78,7 +78,8 @@ class SkeletonSolver:
                  scale_m: float = 1.0, user_height_m: float = 1.75,
                  depth_mode: str = "body_size", invert_z: bool = False,
                  flip_x: bool = False, depth_slew_mps: float = 1.2,
-                 torso_len_m: float | None = None):
+                 torso_len_m: float | None = None,
+                 hip_y_offset_m: float = 0.0):
         self.fov_deg = fov_deg
         self.camera_height_m = camera_height_m
         self.camera_pitch_deg = camera_pitch_deg
@@ -93,6 +94,7 @@ class SkeletonSolver:
         # measured torso length (anthro T-pose / manual): real_torso for the
         # body_size depth prior and chest placement; None -> height prior
         self.torso_len_m = torso_len_m
+        self.hip_y_offset = hip_y_offset_m    # persisted standing floor offset
         # depth modes:
         #   "body_size" — hip distance from visible shoulder width vs
         #                 real width (0.20 * user_height); best for a desk

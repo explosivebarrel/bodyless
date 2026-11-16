@@ -215,3 +215,29 @@ def test_saves_go_to_loaded_config_path(app_client, tmp_path):
     saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
     assert saved["solve"]["user_height_m"] == 1.9
     assert "_path" not in saved  # internal attribute must not leak into JSON
+
+
+def test_calibration_persists_across_restart(app_client, tmp_path):
+    """scale/yaw/floor-offset calibration must land in the loaded config file,
+    so a server restart restores it instead of requiring full recalibration."""
+    client, runtime, _ = app_client
+    solver = runtime["solver"]
+    pts = np.zeros((133, 3), dtype=np.float32)
+    pts[11, 1] = 0.9   # hips at 0.9 m
+    pts[12, 1] = 0.9
+    pts[15, 1] = 0.05  # ankles at 0.05 m
+    pts[16, 1] = 0.05
+    solver.last_metric = pts
+
+    res = client.post("/api/calib/scale")
+    assert res.status_code == 200
+    assert res.json().get("error") is None
+
+    saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert saved["solve"]["scale_m"] == pytest.approx(solver.scale_m)
+    assert saved["solve"]["hip_y_offset_m"] == pytest.approx(solver.hip_y_offset)
+
+    # a fresh instance loaded from that file restores the calibration
+    from mlbodytracking.config import AppConfig
+    restored = AppConfig.load(str(tmp_path / "config.json"))
+    assert restored.solve.scale_m == pytest.approx(solver.scale_m)

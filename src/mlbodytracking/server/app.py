@@ -45,20 +45,44 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                                           "'npm install && npm run build' in web/"},
                                 status_code=503)
 
+    def _persist_solver_calibration():
+        """Solver calibration must survive restarts: copy scale/yaw/floor
+        offset into the config the instance was loaded from and save."""
+        cfg = (runtime or {}).get("config")
+        if cfg is not None and solver is not None:
+            cfg.solve.scale_m = solver.scale_m
+            cfg.solve.yaw_offset_deg = solver.yaw_offset_deg
+            cfg.solve.hip_y_offset_m = solver.hip_y_offset
+            cfg.save()
+
     @app.post("/api/calib/scale")
     async def calib_scale():
         from mlbodytracking.solve.calib import calibrate_scale
-        return calibrate_scale(solver) if solver is not None else _no_solver()
+        if solver is None:
+            return _no_solver()
+        res = calibrate_scale(solver)
+        if "error" not in res:
+            _persist_solver_calibration()
+        return res
 
     @app.post("/api/calib/yaw")
     async def calib_yaw():
         from mlbodytracking.solve.calib import calibrate_yaw
-        return calibrate_yaw(solver) if solver is not None else _no_solver()
+        if solver is None:
+            return _no_solver()
+        res = calibrate_yaw(solver)
+        if "error" not in res:
+            _persist_solver_calibration()
+        return res
 
     @app.post("/api/calib/reset")
     async def calib_reset():
         from mlbodytracking.solve.calib import reset_calibration
-        return reset_calibration(solver) if solver is not None else _no_solver()
+        if solver is None:
+            return _no_solver()
+        res = reset_calibration(solver)
+        _persist_solver_calibration()
+        return res
 
     @app.post("/api/steamvr/calibrate")
     async def steamvr_calibrate():
@@ -185,6 +209,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         s.swap_feet = c.swap_feet
         s.scale_m = c.scale_m
         s.user_height_m = c.user_height_m
+        s.hip_y_offset = c.hip_y_offset_m
         s.max_offset_m = c.max_offset_m
         s.max_depth_delta_m = c.max_depth_delta_m
         s.invert_z = c.invert_z
