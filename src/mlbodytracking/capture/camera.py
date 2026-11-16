@@ -31,6 +31,8 @@ class Camera:
         self.mirror_input = mirror_input   # horizontal flip, toggles live
         self._backend = cv2.CAP_DSHOW if (dshow and os.name == "nt") else cv2.CAP_ANY
         self._reconnect_s = reconnect_s
+        self._reopen = False
+        self._actual: tuple[int, int] | None = None   # actual delivered frame size
 
         self._cap: cv2.VideoCapture | None = None
         self._lock = threading.Lock()
@@ -53,8 +55,23 @@ class Camera:
         self._cap = cap
         return True
 
+    def apply_resolution(self, width: int, height: int) -> None:
+        """Request a new capture size; the capture is reopened live. The
+        driver may negotiate a different size — read actual_size()."""
+        self.width = width
+        self.height = height
+        self._reopen = True
+
+    def actual_size(self) -> tuple[int, int] | None:
+        return self._actual
+
     def _loop(self) -> None:
         while not self._stop.is_set():
+            if self._reopen and self._cap is not None:
+                self._cap.release()
+                self._cap = None
+                self._reopen = False
+                self._actual = None
             if self._cap is None:
                 if not self._open():
                     time.sleep(self._reconnect_s)
@@ -66,6 +83,7 @@ class Camera:
                 continue
             if self.mirror_input:
                 frame = cv2.flip(frame, 1)
+            self._actual = (frame.shape[1], frame.shape[0])
             now = time.time()
             with self._lock:
                 self._frame = frame

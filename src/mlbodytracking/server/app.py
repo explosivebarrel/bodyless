@@ -29,6 +29,14 @@ PAGE = """<!doctype html>
 <h1>MLBodyTracking &mdash; camera preview</h1>
 <img id="cam" alt="camera">
 <div id="status">connecting&hellip;</div>
+<div style="margin:8px">
+  Camera capture: requested <span id="resreq"></span> · actual <span id="resact"></span>
+  <input id="resw" type="number" step="2" min="160" style="width:70px;background:#222;color:#ddd;border:1px solid #444;border-radius:4px;padding:3px">
+  &times;
+  <input id="resh" type="number" step="2" min="120" style="width:70px;background:#222;color:#ddd;border:1px solid #444;border-radius:4px;padding:3px">
+  <button onclick="applyRes()">Apply</button>
+  <span class="hint">live reopen; scrcpy/OBS side must match the aspect</span>
+</div>
 <div id="row">
  <div>
   <div style="margin-bottom:6px">Anthropometry <span class="hint">(your real height — used for depth and scale)</span></div>
@@ -219,6 +227,26 @@ async function setHeight(){
   const r = await fetch('/api/config/anthro?height=' + h, {method:'POST'});
   msg(JSON.stringify(await r.json()));
 }
+async function fetchRes(){
+  try{
+    const r = await fetch('/api/camera/resolution'); const s = await r.json();
+    document.getElementById('resreq').textContent =
+      `${s.requested.width}x${s.requested.height}`;
+    document.getElementById('resact').textContent =
+      s.actual ? `${s.actual[0]}x${s.actual[1]}` : '?';
+    const wf = document.getElementById('resw'), hf = document.getElementById('resh');
+    if (document.activeElement !== wf && document.activeElement !== hf){
+      wf.value = s.requested.width; hf.value = s.requested.height;
+    }
+  }catch(e){}
+}
+async function applyRes(){
+  const w = parseInt(document.getElementById('resw').value);
+  const h = parseInt(document.getElementById('resh').value);
+  if (!(w > 0 && h > 0)) { msg('bad resolution'); return; }
+  const r = await fetch(`/api/camera/resolution?width=${w}&height=${h}`, {method:'POST'});
+  msg(JSON.stringify(await r.json()));
+}
 async function toggleRec(){
   const on = document.getElementById('recbtn').textContent.includes('off');
   const r = await fetch('/api/debug/record?enable=' + on, {method:'POST'});
@@ -226,6 +254,7 @@ async function toggleRec(){
   document.getElementById('recbtn').textContent = s.recording ? 'Record: on' : 'Record: off';
 }
 setInterval(poll, 500); poll(); setStream(); setInterval(fetchCharts, 1000);
+setInterval(fetchRes, 2000); fetchRes();
 async function fetchCharts(){
   try{
     const r = await fetch('/api/debug/telemetry'); const d = await r.json();
@@ -412,6 +441,33 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             applied.append("filter")
         return {"reloaded": applied,
                 "note": "camera/model changes need a server restart"}
+
+    @app.get("/api/camera/resolution")
+    async def camera_resolution_get():
+        actual = camera.actual_size()
+        return {
+            "requested": {"width": camera_cfg.width, "height": camera_cfg.height},
+            "actual": actual,
+            "aspect": (round(actual[0] / actual[1], 3) if actual else None),
+            "note": "POST width/height to request a new capture size",
+        }
+
+    @app.post("/api/camera/resolution")
+    async def camera_resolution_set(width: int = 0, height: int = 0):
+        if width > 0 and height > 0:
+            camera.apply_resolution(width, height)
+            cfg_app = runtime.get("config") if runtime else None
+            if cfg_app is not None:
+                cfg_app.camera.width = width
+                cfg_app.camera.height = height
+                cfg_app.save()
+        actual = camera.actual_size()
+        return {
+            "requested": {"width": camera_cfg.width, "height": camera_cfg.height},
+            "actual": actual,
+            "aspect": (round(actual[0] / actual[1], 3) if actual else None),
+            "note": "live reopen; the driver may negotiate a different size",
+        }
 
     @app.post("/api/config/mirror")
     async def config_mirror(enable: bool = True):
