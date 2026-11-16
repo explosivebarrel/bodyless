@@ -44,8 +44,8 @@ class RTMW3D:
             out[name] = sess.get_providers()[0] if sess is not None else None
         return out
 
-    def process(self, frame_bgr: np.ndarray) -> tuple[np.ndarray, dict]:
-        """frame (BGR) -> (annotated frame, stats dict). Single-person."""
+    def process(self, frame_bgr: np.ndarray) -> tuple[np.ndarray, dict, dict]:
+        """frame (BGR) -> (annotated frame, stats dict, raw data dict)."""
         t0 = time.perf_counter()
         keypoints, scores, _simcc, kpt2d = self.tracker(frame_bgr)
         infer_ms = (time.perf_counter() - t0) * 1000
@@ -62,15 +62,27 @@ class RTMW3D:
             "persons": int(len(keypoints)) if detected else 0,
             "mean_score": round(float(np.mean(scores)), 3) if detected else None,
         }
-        return annotated, stats
+        raw = {
+            "keypoints": keypoints[0] if detected else None,  # (133,3) mixed units
+            "scores": scores[0] if detected else None,        # (133,)
+            "kpt2d": kpt2d[0] if detected else None,          # (133,2) image px
+            "frame_w": frame_bgr.shape[1],
+            "frame_h": frame_bgr.shape[0],
+        }
+        return annotated, stats, raw
 
 
 class PoseWorker:
-    """Runs RTMW3D on the latest camera frame in a background thread."""
+    """Runs RTMW3D on the latest camera frame in a background thread.
 
-    def __init__(self, camera, estimator: RTMW3D):
+    frame_hook(frame, annotated, stats, raw) -> (annotated, stats) is invoked
+    per fresh frame (solve/OSC stages plug in here) and may update stats.
+    """
+
+    def __init__(self, camera, estimator: RTMW3D, frame_hook=None):
         self.camera = camera
         self.estimator = estimator
+        self.frame_hook = frame_hook
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._annotated = None
@@ -87,9 +99,11 @@ class PoseWorker:
                 continue
             self._last_ts = ts
             try:
-                annotated, stats = self.estimator.process(frame)
+                annotated, stats, raw = self.estimator.process(frame)
+                if self.frame_hook is not None:
+                    annotated, stats = self.frame_hook(frame, annotated, stats, raw)
             except Exception:  # keep the worker alive on single-frame failures
-                log.exception("pose inference failed")
+                log.exception("pose stage failed")
                 time.sleep(0.2)
                 continue
             with self._lock:

@@ -31,6 +31,34 @@ class PoseConfig:
 
 
 @dataclass
+class SolveConfig:
+    """Camera-space -> tracker space parameters (docs/07).
+
+    fov_deg: horizontal FOV of the camera chain (phone ultrawide via scrcpy ≈ 113°).
+    hip_depth_m: assumed hip distance from the camera — z is only root-relative,
+        so this anchors the perspective unprojection.
+    hip_height_m / yaw_offset_deg: where the skeleton root sits in VRChat world;
+    swap_feet: flip if left/right feet come out mirrored (verify in preview).
+    """
+    fov_deg: float = 113.0
+    hip_depth_m: float = 2.5
+    hip_height_m: float = 1.0
+    yaw_offset_deg: float = 0.0
+    swap_feet: bool = False
+    max_offset_m: float = 1.5       # clamp runaway tracker offsets (extrapolated 2D)
+    max_depth_delta_m: float = 1.0  # clamp z outliers vs hip
+    min_mean_score: float = 0.35    # below this, don't send trackers (gate)
+
+
+@dataclass
+class OSCConfig:
+    enabled: bool = True
+    ip: str = "127.0.0.1"         # Quest LAN IP for standalone VRChat
+    port: int = 9000
+    send_head: bool = True        # head alignment channel (docs/05)
+
+
+@dataclass
 class ServerConfig:
     host: str = "127.0.0.1"
     port: int = 8100
@@ -40,6 +68,8 @@ class ServerConfig:
 class AppConfig:
     camera: CameraConfig = field(default_factory=CameraConfig)
     pose: PoseConfig = field(default_factory=PoseConfig)
+    solve: SolveConfig = field(default_factory=SolveConfig)
+    osc: OSCConfig = field(default_factory=OSCConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
 
     @classmethod
@@ -50,6 +80,8 @@ class AppConfig:
                 data = json.load(f)
             cfg.camera = CameraConfig(**{**asdict(cfg.camera), **data.get("camera", {})})
             cfg.pose = PoseConfig(**{**asdict(cfg.pose), **data.get("pose", {})})
+            cfg.solve = SolveConfig(**{**asdict(cfg.solve), **data.get("solve", {})})
+            cfg.osc = OSCConfig(**{**asdict(cfg.osc), **data.get("osc", {})})
             cfg.server = ServerConfig(**{**asdict(cfg.server), **data.get("server", {})})
         except FileNotFoundError:
             log.info("no config file, writing defaults to %s", path)

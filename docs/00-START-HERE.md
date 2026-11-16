@@ -12,8 +12,10 @@ the reading order below. Everything needed to continue is in this repo.
 - ✅ Landscape / models / runtimes / protocols researched (2026-11-16, see `research/`)
 - ✅ Key stack decisions made and recorded (see Decision log below)
 - ✅ v0 scaffold: camera capture (DSHOW-first) + web preview server — `python -m mlbodytracking`
-- ⬜ Pipeline: pose inference (RTMW3D ONNX) → 6-tracker mapping → filter → OSC
-- ⬜ Calibration flow + full web UI
+- ✅ Pipeline: RTMW3D CUDA (19–21 ms/frame) → 6-tracker solve → OSC output.
+  Verified end-to-end with a mock OSC receiver (699 bundles, all 13 addresses);
+  **in-game VRChat validation is pending the user putting on the headset**
+- ⬜ Filtering (One Euro), calibration flow (yaw/tilt/scale), full web UI sliders
 - ⬜ Benchmarks vs prototype
 - ⬜ Phase 2: OpenVR virtual-tracker driver, elbows, IMU/ToF fusion
 
@@ -101,11 +103,14 @@ Full operational runbook of the prototype chain: `X:\Games\VRCHAT_TOOLS\BodyTrac
 2. ✅ Capture module: DirectShow-first camera abstraction (MSMF gotcha handled),
    auto-reconnect, grab timestamps from the start (OSC has none — latency
    compensation is ours).
-3. **NEXT** — Pose module: RTMW3D via ONNX (reference impl: [rtmlib](https://github.com/Tau-J/rtmlib),
-   Apache-2.0, mmcv-free); person selection = largest bbox (single-user assumption);
-   add onnxruntime-gpu dep; draw skeleton into the web preview.
-4. Skeleton mapping: 133 COCO-WholeBody keypoints → 6 tracker positions+rotations
-   (joint triads like ju1ce's `get_rot_mediapipe`, see `research/…-ju1ce-internals.md`).
+3. ✅ Pose module: RTMW3D via ONNX through rtmlib (`pip install rtmlib --no-deps` —
+   its normal dep pull would shadow onnxruntime-gpu with the CPU build); CUDA DLL
+   registration in `ort_setup.py`; person = largest detection (single-user).
+4. ✅ Skeleton mapping + OSC: `solve/skeleton.py` (pinhole unprojection of image
+   2D + root-relative z with clamps), `output/osc.py` (Unity-LH passthrough +
+   Euler ZXY degrees; python-osc bundles), 6 trackers to `127.0.0.1:9000`.
+   **NEXT user step: in-game validation** (enable OSC in VRChat, Quick-menu FBT
+   calibration; swap_feet/yaw_offset config flags exist for quick fixes).
 5. Anchoring: hip-relative 3D → world via head-tracker anchor + camera mount
    assumptions (details in [07-drift-and-fusion.md](07-drift-and-fusion.md)).
 6. Filter: One Euro on positions, slerp on rotations; foot-contact ZUPT gate.
