@@ -11,6 +11,7 @@ export interface CameraStatus {
   fps: number;
   width: number;
   height: number;
+  requested: { width: number; height: number };
   last_frame_age_s: number | null;
   mirror: boolean;
 }
@@ -58,6 +59,8 @@ export interface Status {
   osc?: unknown;
   steamvr?: SteamVRStatus;
   debug: DebugStatus;
+  telemetry: TelemetryState;
+  anthro: AnthroState | null;
 }
 
 export interface ResolutionState {
@@ -77,6 +80,7 @@ export interface AnthroState {
 
 export interface TelemetryRecord {
   t: number;
+  seq?: number;
   body_score?: number;
   infer_ms?: number;
   gate?: string;
@@ -106,8 +110,6 @@ async function post<T>(url: string): Promise<T> {
 }
 
 export const api = {
-  status: () => get<Status>("/api/status"),
-  resolution: () => get<ResolutionState>("/api/camera/resolution"),
   setResolution: (width: number, height: number) =>
     post<ResolutionState>(`/api/camera/resolution?width=${width}&height=${height}`),
   setMirror: (enable: boolean) =>
@@ -122,7 +124,6 @@ export const api = {
       "/api/steamvr/calibrate"
     ),
   reloadConfig: () => post<Record<string, unknown>>("/api/config/reload"),
-  anthro: () => get<AnthroState>("/api/anthro"),
   anthroMeasure: () => post<{ measuring: boolean; frames_needed: number }>("/api/anthro/measure"),
   anthroManual: (segments: Record<string, number>) =>
     fetch("/api/anthro/manual", {
@@ -132,7 +133,6 @@ export const api = {
     }).then((r) => r.json()),
   anthroReset: () => post<Record<string, unknown>>("/api/anthro/reset"),
   debugPattern: () => post<{ pattern_s: number }>("/api/debug/pattern"),
-  debugTelemetry: () => get<TelemetryState>("/api/debug/telemetry"),
   debugRecord: (enable: boolean) =>
     post<{ recording: boolean }>(`/api/debug/record?enable=${enable}`),
 };

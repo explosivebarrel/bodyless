@@ -263,8 +263,13 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
 
     def _status_payload() -> dict:
         """Single status shape for REST and WebSocket — the frontend types both
-        as one `Status`, so they must never diverge again."""
+        as one `Status`, so they must never diverge again. Everything the UI
+        renders rides here; the only REST polls left are action responses."""
         (fw, fh), ts = camera.meta()
+        tel = (runtime or {}).get("telemetry")
+        cfg = (runtime or {}).get("config")
+        ac = cfg.anthro if cfg is not None else None
+        collect = (runtime or {}).get("anthro_collect")
         return {
             "version": "0.0.1",
             "uptime_s": round(time.time() - started, 1),
@@ -274,6 +279,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 "fps": round(camera.fps, 1),
                 "width": fw if fw else camera_cfg.width,
                 "height": fh if fh else camera_cfg.height,
+                "requested": {"width": camera_cfg.width,
+                              "height": camera_cfg.height},
                 "last_frame_age_s": round(time.time() - ts, 2) if ts else None,
                 "mirror": camera.mirror_input,
             },
@@ -291,9 +298,21 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             "debug": {
                 "pattern_active": ((runtime or {}).get("pattern") is not None
                                    and runtime["pattern"].active()),
-                "recording": ((runtime or {}).get("telemetry") is not None
-                              and runtime["telemetry"].recording),
+                "recording": tel.recording if tel is not None else False,
             },
+            "telemetry": ({"records": tel.recent(240),
+                           "recording": tel.recording}
+                          if tel is not None else
+                          {"records": [], "recording": False}),
+            "anthro": ({
+                "user_height_m": ac.user_height_m,
+                "segments_m": ac.segments_m,
+                "source": ac.source,
+                "measuring": collect is not None,
+                "frames": (collect.get("frames_n", 0)
+                           if collect is not None else None),
+                "result": (runtime or {}).get("anthro_result"),
+            } if ac is not None else None),
             "steamvr": ({
                 "enabled": True,
                 "connected": runtime["steamvr"].connected,
@@ -331,10 +350,19 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
     @app.websocket("/ws/status")
     async def websocket_status(websocket: WebSocket):
         await websocket.accept()
+        last_seq = 0  # per connection: 0 -> the full ring, then increments
         try:
             while True:
                 await asyncio.sleep(0.05)  # 20Hz update
-                await websocket.send_json(_status_payload())
+                payload = _status_payload()
+                tel = (runtime or {}).get("telemetry")
+                if tel is not None:
+                    payload["telemetry"] = {
+                        "records": tel.since(last_seq),
+                        "recording": tel.recording,
+                    }
+                    last_seq = tel.last_seq
+                await websocket.send_json(payload)
         except WebSocketDisconnect:
             pass
 

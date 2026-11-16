@@ -25,11 +25,15 @@ BODY_SCORE_INDICES = [5, 6, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
 
 
 class Telemetry:
-    """Ring buffer + optional JSONL writer. Thread-safe."""
+    """Ring buffer + optional JSONL writer. Thread-safe.
+
+    Records carry a monotonically increasing `seq` so the status WebSocket
+    can push only the records a client has not seen yet (no REST polling)."""
 
     def __init__(self, maxlen: int = 900, jsonl_path: str | None = None):
         self._lock = threading.Lock()
         self._buf: deque[dict] = deque(maxlen=maxlen)
+        self._seq = 0
         self._jsonl_path = jsonl_path
         self.recorded_frames = 0
         if jsonl_path:
@@ -40,8 +44,9 @@ class Telemetry:
             self._fh = None
 
     def record(self, record: dict) -> None:
-        record = {"t": round(time.time(), 3), **record}
         with self._lock:
+            self._seq += 1
+            record = {"t": round(time.time(), 3), "seq": self._seq, **record}
             self._buf.append(record)
             if self._fh is not None:
                 self._fh.write(json.dumps(record, default=float) + "\n")
@@ -51,6 +56,15 @@ class Telemetry:
         with self._lock:
             items = list(self._buf)[-n:]
         return items
+
+    def since(self, seq: int) -> list[dict]:
+        """Records with seq greater than the given value."""
+        with self._lock:
+            return [r for r in self._buf if r.get("seq", 0) > seq]
+
+    @property
+    def last_seq(self) -> int:
+        return self._seq
 
     @property
     def recording(self) -> bool:

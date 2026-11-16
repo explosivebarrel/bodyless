@@ -161,13 +161,40 @@ def test_ws_status_parity_with_rest(app_client):
     with client.websocket_connect("/ws/status") as ws:
         ws_payload = ws.receive_json()
     for key in ("version", "uptime_s", "camera", "pose", "solve", "debug",
-                "steamvr"):
+                "steamvr", "telemetry", "anthro"):
         assert key in ws_payload, f"/ws/status is missing '{key}'"
-    for key in ("index", "opened", "fps", "width", "height",
+        assert key in rest, f"/api/status is missing '{key}'"
+    for key in ("index", "opened", "fps", "width", "height", "requested",
                 "last_frame_age_s", "mirror"):
         assert key in ws_payload["camera"]
     for key in ("scale_m", "yaw_offset_deg", "user_height_m", "depth_mode"):
         assert key in ws_payload["solve"]
+    for key in ("records", "recording"):
+        assert key in ws_payload["telemetry"]
+
+
+def test_ws_telemetry_is_incremental(app_client):
+    """The WS pushes only unseen telemetry records (seq-based), so the UI
+    needs no /api/debug/telemetry polling."""
+    client, runtime, _ = app_client
+    from mlbodytracking.debug import Telemetry
+    tel = Telemetry()
+    tel.record({"probe": 0})
+    runtime["telemetry"] = tel
+    with client.websocket_connect("/ws/status") as ws:
+        first = ws.receive_json()
+        assert len(first["telemetry"]["records"]) >= 1  # full ring on connect
+        last_seq = max(r.get("seq", 0) for r in first["telemetry"]["records"])
+
+        # no new frames -> no new records
+        second = ws.receive_json()
+        assert second["telemetry"]["records"] == []
+
+        # a new record arrives and is pushed exactly once
+        tel.record({"probe": 1})
+        third = ws.receive_json()
+        seqs = [r.get("seq", 0) for r in third["telemetry"]["records"]]
+        assert seqs == [last_seq + 1]
 
 
 def test_anthro_height_endpoint_requires_value(app_client):

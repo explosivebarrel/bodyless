@@ -20,6 +20,17 @@ def test_telemetry_ring_and_recording():
     assert tel.recording is False
 
 
+def test_telemetry_seq_and_since():
+    tel = Telemetry(maxlen=10)
+    for i in range(4):
+        tel.record({"i": i})
+    assert tel.last_seq == 4
+    assert [r["i"] for r in tel.since(2)] == [2, 3]
+    assert tel.since(99) == []
+    tel.record({"i": 4})
+    assert [r["i"] for r in tel.since(4)] == [4]
+
+
 def test_test_pattern_motion():
     p = TestPattern(duration_s=1.0)
     assert p.active() is False

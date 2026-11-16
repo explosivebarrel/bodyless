@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { CameraPanel } from "./components/CameraPanel";
 import { IsoView } from "./components/IsoView";
 import { CalibrationPanel } from "./components/CalibrationPanel";
@@ -5,19 +6,51 @@ import { AnthroPanel } from "./components/AnthroPanel";
 import { DebugPanel, TelemetryPanel } from "./components/DebugPanel";
 import { Panel } from "./components/Panel";
 import { api } from "./api";
-import { useStatusSocket, useJsonPoll } from "./hooks";
-import type { Status, TelemetryState, AnthroState, ResolutionState } from "./api";
+import { useStatusSocket } from "./hooks";
+import type {
+  Status, TelemetryRecord, TelemetryState, AnthroState, ResolutionState,
+} from "./api";
+
+const TEL_BUFFER_MAX = 900;
 
 export default function App() {
   // `up` must come from the socket state, not `status !== null`: data keeps
   // the last payload after a disconnect, which froze the "server online" chip
   const { data: status, up } = useStatusSocket<Status>("/ws/status");
-  const { data: resolution } = useJsonPoll<ResolutionState>("/api/camera/resolution", 2000);
-  const { data: telemetry } = useJsonPoll<TelemetryState>("/api/debug/telemetry", 1000);
-  const { data: anthro } = useJsonPoll<AnthroState>("/api/anthro", 1500);
+
+  // telemetry arrives incrementally over the same socket (only unseen seqs);
+  // the client keeps the rolling buffer the charts render
+  const [telRecords, setTelRecords] = useState<TelemetryRecord[]>([]);
+  const lastSeq = useRef(0);
+  useEffect(() => {
+    const inc = status?.telemetry;
+    if (!inc || inc.records.length === 0) return;
+    const fresh = inc.records.filter((r) => (r.seq ?? 0) > lastSeq.current);
+    lastSeq.current = Math.max(
+      lastSeq.current, ...inc.records.map((r) => r.seq ?? 0),
+    );
+    if (fresh.length > 0) {
+      setTelRecords((prev) => [...prev, ...fresh].slice(-TEL_BUFFER_MAX));
+    }
+  }, [status]);
 
   const pose = status?.pose;
   const solve = status?.solve;
+
+  const resolution: ResolutionState | null = status
+    ? {
+        requested: status.camera.requested,
+        actual: [status.camera.width, status.camera.height],
+        aspect: status.camera.height
+          ? Math.round((status.camera.width / status.camera.height) * 1000) / 1000
+          : null,
+      }
+    : null;
+  const telemetry: TelemetryState = {
+    records: telRecords,
+    recording: status?.telemetry.recording ?? false,
+  };
+  const anthro: AnthroState | null = status?.anthro ?? null;
 
   return (
     <div className="app">
