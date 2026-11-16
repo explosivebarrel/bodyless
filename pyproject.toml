@@ -12,6 +12,8 @@ license = { text = "TBD" }
 dependencies = [
     "opencv-python>=4.8",
     "numpy",
+    "scipy>=1.10",
+    "python-osc>=1.8",
     "fastapi>=0.110",
     "uvicorn>=0.29",
     "tqdm",
@@ -30,3 +32,6 @@ mlbodytracking = "mlbodytracking.main:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = [".", "src"]

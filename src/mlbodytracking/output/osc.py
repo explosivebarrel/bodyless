@@ -27,9 +27,16 @@ class OSCTrackerSender:
 
     def __init__(self, ip: str = "127.0.0.1", port: int = 9000,
                  send_head: bool = True):
+        self.ip = ip
+        self.port = port
         self.client = UDPClient(ip, port)
         self.send_head = send_head
         self.sent_frames = 0
+
+    def reconnect(self, ip: str, port: int) -> None:
+        self.ip = ip
+        self.port = port
+        self.client = UDPClient(ip, port)
 
     def send(self, trackers: list) -> None:
         """trackers: sequence of solve.skeleton.TrackerPose, id = index+1."""
