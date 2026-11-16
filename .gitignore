@@ -34,3 +34,7 @@ Desktop.ini
 .DS_Store
 .idea/
 .vscode/
+
+# Frontend build artifacts
+web/node_modules/
+web/dist/
