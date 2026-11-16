@@ -49,6 +49,9 @@ def main() -> None:
                     from mlbodytracking.solve.skeleton import SkeletonSolver
                     solver = SkeletonSolver(
                         fov_deg=config.solve.fov_deg,
+                        depth_mode=config.solve.depth_mode,
+                        camera_height_m=config.solve.camera_height_m,
+                        camera_pitch_deg=config.solve.camera_pitch_deg,
                         hip_depth_m=config.solve.hip_depth_m,
                         hip_height_m=config.solve.hip_height_m,
                         yaw_offset_deg=config.solve.yaw_offset_deg,
@@ -56,7 +59,8 @@ def main() -> None:
                         max_offset_m=config.solve.max_offset_m,
                         max_depth_delta_m=config.solve.max_depth_delta_m,
                         scale_m=config.solve.scale_m,
-                        user_height_m=config.solve.user_height_m)
+                        user_height_m=config.solve.user_height_m,
+                        invert_z=config.solve.invert_z)
                     sender = OSCTrackerSender(config.osc.ip, config.osc.port,
                                               send_head=config.osc.send_head)
                     filters = TrackerFilterSet(min_cutoff=config.filt.min_cutoff,

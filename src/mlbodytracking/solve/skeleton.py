@@ -71,19 +71,26 @@ class SkeletonSolver:
                  yaw_offset_deg: float = 0.0, swap_feet: bool = False,
                  max_offset_m: float = 1.5, max_depth_delta_m: float = 1.0,
                  scale_m: float = 1.0, user_height_m: float = 1.75,
-                 ground_anchor: bool = True, invert_z: bool = False):
+                 depth_mode: str = "body_size", invert_z: bool = False):
         self.fov_deg = fov_deg
         self.camera_height_m = camera_height_m
         self.camera_pitch_deg = camera_pitch_deg
         self.hip_height_m = hip_height_m       # hips above the floor, standing
-        self.hip_depth_m = hip_depth_m         # fallback when ground anchor fails
+        self.hip_depth_m = hip_depth_m         # fallback depth (mode "fixed")
         self.yaw_offset_deg = yaw_offset_deg
         self.swap_feet = swap_feet
         self.max_offset_m = max_offset_m       # clamp runaway extrapolation
         self.max_depth_delta_m = max_depth_delta_m  # clamp z outliers vs hip
         self.scale_m = scale_m                 # calibration multiplier on offsets
         self.user_height_m = user_height_m
-        self.ground_anchor = ground_anchor
+        # depth modes:
+        #   "body_size" — hip distance from visible shoulder width vs
+        #                 real width (0.20 * user_height); best for a desk
+        #                 camera below hip level
+        #   "ground"    — hip pixel row vs floor plane; needs camera above
+        #                 hip level and known height/pitch
+        #   "fixed"     — constant hip_depth_m (prototype behaviour)
+        self.depth_mode = depth_mode
         self.invert_z = invert_z               # flip if skeleton moves opposite
         self.last_metric: np.ndarray | None = None   # (133,3) world points
         self.last_hip_mid: np.ndarray | None = None
@@ -128,15 +135,20 @@ class SkeletonSolver:
         u_hip = (k2[L_HIP][0] + k2[R_HIP][0]) / 2.0
         v_hip = (k2[L_HIP][1] + k2[R_HIP][1]) / 2.0
 
-        # hip depth from the ground plane; fallback when degenerate
-        Z_hip = self.hip_depth_m
-        if self.ground_anchor:
+        if self.depth_mode == "body_size":
+            width_px = abs(float(k2[R_SHOULDER][0] - k2[L_SHOULDER][0]))
+            real_w = 0.20 * self.user_height_m        # shoulder width, meters
+            Z_hip = (real_w * fx / width_px) if width_px > 10 else self.hip_depth_m
+        elif self.depth_mode == "ground":
             d = self._ray_dir(u_hip, v_hip, frame_w, frame_h, fx, fy)
             if d[1] < -1e-4:
                 t = (self.hip_height_m - self.camera_height_m) / d[1]
-                z_g = t * d[2]
-                if 0.3 < z_g < 8.0:
-                    Z_hip = z_g
+                Z_hip = t * d[2]
+            else:
+                Z_hip = self.hip_depth_m
+        else:  # "fixed"
+            Z_hip = self.hip_depth_m
+        Z_hip = float(np.clip(Z_hip, 0.3, 8.0))
 
         hip_world = self._unproject(u_hip, v_hip, Z_hip,
                                     frame_w, frame_h, fx, fy)

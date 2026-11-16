@@ -41,18 +41,18 @@ class SolveConfig:
     swap_feet: flip if left/right feet come out mirrored (verify in preview).
     """
     fov_deg: float = 113.0
-    camera_height_m: float = 1.2    # camera above the floor (ground anchoring)
-    camera_pitch_deg: float = 0.0   # positive = looking down
+    depth_mode: str = "body_size"   # body_size | ground | fixed (see docs/07)
+    camera_height_m: float = 1.2    # ground mode: camera above the floor
+    camera_pitch_deg: float = 0.0   # ground mode: positive = looking down
     hip_height_m: float = 1.0       # hips above the floor, standing
-    hip_depth_m: float = 2.5        # fallback when ground anchor degenerates
+    hip_depth_m: float = 2.5        # fixed mode / fallback depth
     yaw_offset_deg: float = 0.0
     swap_feet: bool = False
     max_offset_m: float = 1.5       # clamp runaway tracker offsets (extrapolated 2D)
     max_depth_delta_m: float = 1.0  # clamp z outliers vs hip
     min_mean_score: float = 0.35    # below this, don't send trackers (gate)
     scale_m: float = 1.0            # calibration multiplier on offsets
-    user_height_m: float = 1.75     # for standing scale calibration
-    ground_anchor: bool = True      # depth from hip pixel row + floor plane
+    user_height_m: float = 1.75     # shoulder prior + standing scale calibration
     invert_z: bool = False          # flip if skeleton moves opposite to you
 
 
@@ -93,12 +93,22 @@ class AppConfig:
         try:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
-            cfg.camera = CameraConfig(**{**asdict(cfg.camera), **data.get("camera", {})})
-            cfg.pose = PoseConfig(**{**asdict(cfg.pose), **data.get("pose", {})})
-            cfg.solve = SolveConfig(**{**asdict(cfg.solve), **data.get("solve", {})})
-            cfg.osc = OSCConfig(**{**asdict(cfg.osc), **data.get("osc", {})})
-            cfg.filt = FilterConfig(**{**asdict(cfg.filt), **data.get("filt", {})})
-            cfg.server = ServerConfig(**{**asdict(cfg.server), **data.get("server", {})})
+
+            def merge(section: str, obj):
+                """Overlay saved keys onto defaults, ignoring stale keys from
+                older config versions (unknown keys used to crash startup)."""
+                from dataclasses import fields as dc_fields
+                known = {f.name for f in dc_fields(obj)}
+                saved = {k: v for k, v in data.get(section, {}).items()
+                         if k in known}
+                return type(obj)(**{**asdict(obj), **saved})
+
+            cfg.camera = merge("camera", cfg.camera)
+            cfg.pose = merge("pose", cfg.pose)
+            cfg.solve = merge("solve", cfg.solve)
+            cfg.osc = merge("osc", cfg.osc)
+            cfg.filt = merge("filt", cfg.filt)
+            cfg.server = merge("server", cfg.server)
         except FileNotFoundError:
             log.info("no config file, writing defaults to %s", path)
             cfg.save(path)

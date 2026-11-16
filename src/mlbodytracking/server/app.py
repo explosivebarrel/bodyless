@@ -40,8 +40,8 @@ PAGE = """<!doctype html>
  </div>
  <div>
   <canvas id="top" width="300" height="300"></canvas>
-  <div class="hint">Top-down view: tracker positions in meters.<br>
-  Y axis of canvas = world Z (camera looks from bottom edge). Grid = 0.5 m.</div>
+  <div class="hint">Top-down: camera icon = where you stand in VRChat world.
+  Approach it &rarr; skeleton moves DOWN; walk away &rarr; moves UP.</div>
  </div>
 </div>
 <script>
@@ -81,20 +81,23 @@ async function poll(){
 function drawTop(trackers){
   const cv = document.getElementById('top'), ctx = cv.getContext('2d');
   ctx.clearRect(0,0,cv.width,cv.height);
-  const scale = 60; // px per meter (window ±2.5m)
-  const cx = cv.width/2, cy = cv.height*0.35;
+  const scale = 60; // px per meter
+  const cx = cv.width/2;
+  const y0 = cv.height - 30;  // camera / playspace origin line
   ctx.strokeStyle = '#333';
   for(let g=-2; g<=2; g+=0.5){
     ctx.beginPath(); ctx.moveTo(cx+g*scale, 0); ctx.lineTo(cx+g*scale, cv.height); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(0, cy+g*scale); ctx.lineTo(cv.width, cy+g*scale); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, y0-g*scale); ctx.lineTo(cv.width, y0-g*scale); ctx.stroke();
   }
-  // camera at bottom edge looking up
+  // camera at playspace origin: closer to it = lower on canvas
   ctx.fillStyle = '#4488ff';
-  ctx.fillRect(cx-15, cv.height-14, 30, 10);
-  ctx.fillText('camera', cx-18, cv.height-18);
+  ctx.fillRect(cx-15, y0-5, 30, 10);
+  ctx.fillText('camera', cx-18, y0+20);
+  ctx.fillStyle = '#666';
+  ctx.fillText('far', cx+4, 12);
   const colors = {hip:'#ff4444', chest:'#ffaa00', r_foot:'#44ff44', l_foot:'#44ffaa', r_knee:'#44aaff', l_knee:'#aa88ff'};
   for(const t of trackers){
-    const x = cx + t.x*scale, y = cy + t.z*scale;
+    const x = cx + t.x*scale, y = y0 - t.z*scale;
     ctx.fillStyle = colors[t.name] || '#fff';
     ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fill();
     ctx.fillText(t.name, x+8, y+3);
@@ -155,14 +158,18 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         cfg = AppConfig.load()
         s, c = runtime["solver"], cfg.solve
         s.fov_deg = c.fov_deg
+        s.depth_mode = c.depth_mode
+        s.camera_height_m = c.camera_height_m
+        s.camera_pitch_deg = c.camera_pitch_deg
         s.hip_depth_m = c.hip_depth_m
-        s.hip_anchor = np.array([0.0, c.hip_height_m, 0.0])
+        s.hip_height_m = c.hip_height_m
         s.yaw_offset_deg = c.yaw_offset_deg
         s.swap_feet = c.swap_feet
         s.scale_m = c.scale_m
         s.user_height_m = c.user_height_m
         s.max_offset_m = c.max_offset_m
         s.max_depth_delta_m = c.max_depth_delta_m
+        s.invert_z = c.invert_z
         applied = ["solve"]
         if runtime.get("sender") is not None:
             runtime["sender"].reconnect(cfg.osc.ip, cfg.osc.port)

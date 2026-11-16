@@ -24,7 +24,7 @@ def test_scale_corrects_shrunk_person_without_ground_anchor():
     k3, k2, w, h, _ = synthetic_standing_person()
     k2 = (k2 - np.array([w / 2, h / 2])) * 0.9 + np.array([w / 2, h / 2])
     solver = SkeletonSolver(camera_height_m=1.2, hip_height_m=1.0,
-                            user_height_m=1.75, ground_anchor=False,
+                            user_height_m=1.75, depth_mode="fixed",
                             hip_depth_m=2.5)
     solver.solve(k3, k2, w, h)
     res = calibrate_scale(solver)
