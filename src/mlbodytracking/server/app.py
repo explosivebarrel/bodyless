@@ -143,7 +143,7 @@ function drawTop(trackers, camMirror){
   }
   ctx.lineWidth = 1;
   for(const t of trackers){
-    const [x,y] = proj(t.x, t.y, t.z);
+    const [x,y] = proj(-t.x, t.y, t.z);  // mirrored: self-view (left = left)
     ctx.fillStyle = colors[t.name] || '#fff';
     ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fill();
     ctx.fillText(t.name, x+8, y+3);
