@@ -39,9 +39,10 @@ PAGE = """<!doctype html>
   <div id="calibmsg"></div>
  </div>
  <div>
-  <canvas id="top" width="300" height="300"></canvas>
-  <div class="hint">Top-down: camera icon = where you stand in VRChat world.
-  Approach it &rarr; skeleton moves DOWN; walk away &rarr; moves UP.</div>
+  <canvas id="top" width="360" height="330"></canvas>
+  <div class="hint">Isometric view (meters). Camera icon = the real camera;
+  floor grid = 0.5 m. The skeleton must sit ON your body geometry.</div>
+  <label style="font-size:13px"><input type="checkbox" id="mirr" onchange="setMirror(this.checked)"> mirror video (if left/right are swapped)</label>
  </div>
 </div>
 <div id="row">
@@ -83,7 +84,7 @@ async function poll(){
       `${s.camera.width}x${s.camera.height} · ${s.camera.fps.toFixed(1)} fps · ` +
       `${pose} · scale ${s.solve ? s.solve.scale_m : '?'} · ` +
       `yaw ${s.solve ? s.solve.yaw_offset_deg : '?'}° · uptime ${s.uptime_s.toFixed(0)}s`;
-    drawTop(s.pose.trackers || []);
+    drawTop(s.pose.trackers || [], s.camera.mirror);
   }catch(e){
     if (!down){
       down = true;
@@ -92,30 +93,56 @@ async function poll(){
     }
   }
 }
-function drawTop(trackers){
+function drawTop(trackers, camMirror){
   const cv = document.getElementById('top'), ctx = cv.getContext('2d');
   ctx.clearRect(0,0,cv.width,cv.height);
-  const scale = 60; // px per meter
+  const scale = 55;      // px per meter
   const cx = cv.width/2;
-  const y0 = cv.height - 30;  // camera / playspace origin line
-  ctx.strokeStyle = '#333';
-  for(let g=-2; g<=2; g+=0.5){
-    ctx.beginPath(); ctx.moveTo(cx+g*scale, 0); ctx.lineTo(cx+g*scale, cv.height); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(0, y0-g*scale); ctx.lineTo(cv.width, y0-g*scale); ctx.stroke();
+  const floorY = cv.height - 45;
+  const A = Math.PI/4, ca = Math.cos(A), sa = Math.sin(A);
+  // isometric projection: x-right/y-up/z-depth -> screen
+  function proj(x,y,z){
+    const ex = x*ca + z*sa;
+    const ez = z*ca - x*sa;
+    return [cx + ex*scale, floorY - y*scale*0.85 + ez*scale*0.35];
   }
-  // camera at playspace origin: closer to it = lower on canvas
+  // floor grid 0.5m
+  ctx.strokeStyle = '#2c2c2c';
+  for(let g=-2; g<=2; g+=0.5){
+    let a = proj(g,0,-2), b = proj(g,0,2);
+    ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke();
+    a = proj(-2,0,g); b = proj(2,0,g);
+    ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke();
+  }
+  // camera icon at its real world position (0, 1.2, 0)
+  const cp = proj(0, 1.2, 0);
   ctx.fillStyle = '#4488ff';
-  ctx.fillRect(cx-15, y0-5, 30, 10);
-  ctx.fillText('camera', cx-18, y0+20);
-  ctx.fillStyle = '#666';
-  ctx.fillText('far', cx+4, 12);
+  ctx.fillRect(cp[0]-12, cp[1]-5, 24, 10);
+  ctx.fillText('camera', cp[0]-18, cp[1]-9);
   const colors = {hip:'#ff4444', chest:'#ffaa00', r_foot:'#44ff44', l_foot:'#44ffaa', r_knee:'#44aaff', l_knee:'#aa88ff'};
+  const byName = {};
+  for(const t of trackers) byName[t.name] = t;
+  // skeleton edges
+  ctx.lineWidth = 3;
+  const edges = [['hip','chest'],['hip','r_knee'],['r_knee','r_foot'],
+                 ['hip','l_knee'],['l_knee','l_foot']];
+  for(const [a,b] of edges){
+    if(!byName[a] || !byName[b]) continue;
+    const pa = proj(byName[a].x, byName[a].y, byName[a].z);
+    const pb = proj(byName[b].x, byName[b].y, byName[b].z);
+    ctx.strokeStyle = '#9ad'; ctx.beginPath();
+    ctx.moveTo(pa[0],pa[1]); ctx.lineTo(pb[0],pb[1]); ctx.stroke();
+  }
+  ctx.lineWidth = 1;
   for(const t of trackers){
-    const x = cx + t.x*scale, y = y0 - t.z*scale;
+    const [x,y] = proj(t.x, t.y, t.z);
     ctx.fillStyle = colors[t.name] || '#fff';
     ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fill();
     ctx.fillText(t.name, x+8, y+3);
   }
+  // mirror checkbox state (skip while user interacts)
+  const cb = document.getElementById('mirr');
+  if (document.activeElement !== cb) cb.checked = !!camMirror;
 }
 async function calib(kind){
   const r = await fetch('/api/calib/' + kind, {method:'POST'});
@@ -127,6 +154,10 @@ async function reloadCfg(){
   document.getElementById('calibmsg').textContent = JSON.stringify(await r.json());
 }
 function msg(m){ document.getElementById('calibmsg').textContent = m; }
+async function setMirror(v){
+  await fetch('/api/config/mirror?enable=' + v, {method:'POST'});
+  msg('mirror: ' + v);
+}
 async function toggleRec(){
   const on = document.getElementById('recbtn').textContent.includes('off');
   const r = await fetch('/api/debug/record?enable=' + on, {method:'POST'});
@@ -257,6 +288,14 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         return {"reloaded": applied,
                 "note": "camera/model changes need a server restart"}
 
+    @app.post("/api/config/mirror")
+    async def config_mirror(enable: bool = True):
+        """Horizontal flip of the video input — applies live and persists."""
+        camera.mirror_input = enable
+        camera_cfg.mirror_input = enable
+        camera_cfg.save()
+        return {"mirror_input": enable, "saved": True}
+
     @app.get("/api/status")
     async def status():
         frame, ts = camera.latest()
@@ -270,6 +309,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 "width": frame.shape[1] if frame is not None else camera_cfg.width,
                 "height": frame.shape[0] if frame is not None else camera_cfg.height,
                 "last_frame_age_s": round(time.time() - ts, 2) if ts else None,
+                "mirror": camera.mirror_input,
             },
             "pose": {
                 "enabled": pose_worker is not None,

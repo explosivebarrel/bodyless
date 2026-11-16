@@ -18,6 +18,7 @@ class CameraConfig:
     height: int = 720
     # force CAP_DSHOW on Windows: MSMF gets no frames from OBS Virtual Camera
     dshow: bool = True
+    mirror_input: bool = False     # horizontal flip, fixes mirrored video feeds
 
 
 @dataclass

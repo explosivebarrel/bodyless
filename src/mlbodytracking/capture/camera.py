@@ -23,10 +23,12 @@ class Camera:
     """
 
     def __init__(self, index: int = 0, width: int = 1280, height: int = 720,
-                 dshow: bool = True, reconnect_s: float = 2.0):
+                 dshow: bool = True, reconnect_s: float = 2.0,
+                 mirror_input: bool = False):
         self.index = index
         self.width = width
         self.height = height
+        self.mirror_input = mirror_input   # horizontal flip, toggles live
         self._backend = cv2.CAP_DSHOW if (dshow and os.name == "nt") else cv2.CAP_ANY
         self._reconnect_s = reconnect_s
 
@@ -62,6 +64,8 @@ class Camera:
                 self._cap.release()
                 self._cap = None
                 continue
+            if self.mirror_input:
+                frame = cv2.flip(frame, 1)
             now = time.time()
             with self._lock:
                 self._frame = frame

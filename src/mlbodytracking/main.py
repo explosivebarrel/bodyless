@@ -25,7 +25,8 @@ def main() -> None:
     camera = Camera(index=config.camera.index,
                     width=config.camera.width,
                     height=config.camera.height,
-                    dshow=config.camera.dshow)
+                    dshow=config.camera.dshow,
+                    mirror_input=config.camera.mirror_input)
 
     pose_worker = None
     solver = None

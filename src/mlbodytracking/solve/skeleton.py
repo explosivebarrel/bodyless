@@ -185,8 +185,9 @@ class SkeletonSolver:
         out.append(TrackerPose("hip", hip_world.copy(),
                                R.from_matrix(hips_rot).as_quat()))
 
-        # chest: sternum = 25% of the way from shoulders down to hips
-        chest_pos = hip_world + off(L_SHOULDER, R_SHOULDER) * 0.25
+        # chest: sternum — 65% of the way UP from hips to shoulders
+        # (0.25 was a bug: it put the tracker on the lower abdomen)
+        chest_pos = hip_world + off(L_SHOULDER, R_SHOULDER) * 0.65
         chest_rot = _rot_from_triad(pts[R_SHOULDER] - pts[L_SHOULDER],
                                     hip_world - shoulder_mid)
         out.append(TrackerPose("chest", chest_pos,
