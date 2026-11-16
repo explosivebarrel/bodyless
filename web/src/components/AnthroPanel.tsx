@@ -3,7 +3,7 @@ import { api, type AnthroState } from "../api";
 import { Panel } from "./Panel";
 
 const SEGMENTS = [
-  "torso_len", "shoulder_w", "hip_w", "thigh",
+  "torso_len", "shoulder_w", "hip_w", "leg", "thigh",
   "shin", "foot_len", "upper_arm", "forearm",
 ];
 

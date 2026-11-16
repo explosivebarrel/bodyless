@@ -17,6 +17,7 @@ import time
 
 import cv2
 import numpy as np
+from scipy.spatial.transform import Rotation as R
 
 from mlbodytracking.config import AppConfig
 from mlbodytracking.filter.one_euro import TrackerFilterSet
@@ -30,8 +31,14 @@ def replay_video(path: str, estimator: RTMW3D, solver: SkeletonSolver,
     cap = cv2.VideoCapture(path)
     if not cap.isOpened():
         return {"error": "cannot open"}
+    # per-clip isolation: depth/filter history from the previous clip must
+    # not leak into this clip's stability numbers
+    solver.reset()
+    if filters is not None:
+        filters.reset()
     stats = {"frames": 0, "detected": 0, "sent": 0, "low_score": 0,
-             "infer_ms": [], "body_score": [], "hip": []}
+             "infer_ms": [], "body_score": [], "hip": [],
+             "foot_yaw": {"r_foot": [], "l_foot": []}}
     t = time.time()
     while True:
         ok, frame = cap.read()
@@ -56,10 +63,15 @@ def replay_video(path: str, estimator: RTMW3D, solver: SkeletonSolver,
             sender.send(trackers)
         stats["body_score"].append(st.get("body_score") or 0.0)
         stats["hip"].append(tuple(np.round(trackers[0].position, 3)))
+        for tr in trackers:
+            if tr.name in stats["foot_yaw"]:
+                stats["foot_yaw"][tr.name].append(float(
+                    R.from_quat(tr.quat_xyzw).as_euler("xyz", degrees=True)[1]))
     cap.release()
     fps = stats["frames"] / max(time.time() - t, 1e-6)
+    yaw_stds = [np.std(v) for v in stats["foot_yaw"].values() if len(v) > 1]
     out = {"path": path, **{k: v for k, v in stats.items()
-                            if not isinstance(v, list)},
+                            if not isinstance(v, (list, dict))},
            "replay_fps": round(fps, 1)}
     if stats["infer_ms"]:
         out["infer_ms_mean"] = round(float(np.mean(stats["infer_ms"])), 1)
@@ -69,7 +81,13 @@ def replay_video(path: str, estimator: RTMW3D, solver: SkeletonSolver,
     if stats["hip"]:
         hip = np.array(stats["hip"])
         out["hip_xyz_mean"] = [round(v, 3) for v in hip.mean(axis=0)]
-        out["hip_std_m"] = round(float(hip.std(axis=0).max()), 3)
+        # per-axis std: z = depth stability (the artifact), y includes real
+        # sit/stand motion — do not mix them into one number
+        out["hip_x_std_m"] = round(float(hip[:, 0].std()), 3)
+        out["hip_y_std_m"] = round(float(hip[:, 1].std()), 3)
+        out["hip_z_std_m"] = round(float(hip[:, 2].std()), 3)
+    if yaw_stds:
+        out["foot_yaw_std_deg"] = round(float(max(yaw_stds)), 1)
     return out
 
 

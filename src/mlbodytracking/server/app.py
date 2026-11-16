@@ -169,8 +169,10 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             return JSONResponse({"error": "no valid segments in body "
                                           f"(valid: {SEGMENT_NAMES})"},
                                 status_code=400)
-        if saved.get("torso_len") and solver is not None:
-            solver.torso_len_m = saved["torso_len"]
+        if solver is not None and saved:
+            solver.segments_m.update(saved)
+            if saved.get("torso_len"):
+                solver.torso_len_m = saved["torso_len"]
         runtime["config"].save()
         return {"saved": saved, "segments_m": ac.segments_m,
                 "source": ac.source}

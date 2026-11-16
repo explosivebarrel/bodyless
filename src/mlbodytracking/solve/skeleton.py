@@ -79,7 +79,8 @@ class SkeletonSolver:
                  depth_mode: str = "body_size", invert_z: bool = False,
                  flip_x: bool = False, depth_slew_mps: float = 1.2,
                  torso_len_m: float | None = None,
-                 hip_y_offset_m: float = 0.0):
+                 hip_y_offset_m: float = 0.0,
+                 segment_lens_m: dict | None = None):
         self.fov_deg = fov_deg
         self.camera_height_m = camera_height_m
         self.camera_pitch_deg = camera_pitch_deg
@@ -95,6 +96,9 @@ class SkeletonSolver:
         # body_size depth prior and chest placement; None -> height prior
         self.torso_len_m = torso_len_m
         self.hip_y_offset = hip_y_offset_m    # persisted standing floor offset
+        # measured/manual segment lengths (anthro): drive the multi-segment
+        # depth vote; missing entries fall back to height priors
+        self.segments_m = dict(segment_lens_m) if segment_lens_m else {}
         # depth modes:
         #   "body_size" — hip distance from visible shoulder width vs
         #                 real width (0.20 * user_height); best for a desk
@@ -119,6 +123,18 @@ class SkeletonSolver:
         self._px_hist: deque[float] = deque(maxlen=15)
         self._px_ref: float | None = None
         self._outlier_frames: int = 0
+        # per-segment depth references for the multi-segment depth vote
+        self._seg_refs: dict[str, float | None] = {
+            "torso": None, "shw": None, "hipw": None, "leg": None}
+        self._distrust_frames: dict[str, int] = {k: 0 for k in self._seg_refs}
+        # bootstrap: the first 10 frames also buffer measurements; afterwards
+        # segments whose implied depth disagrees with the cross-segment
+        # consensus lose their reference (starting the app mid-bow must not
+        # bake a wrong torso reference that poisons the vote)
+        self._seg_boot: dict[str, deque] = {
+            k: deque(maxlen=10) for k in self._seg_refs}
+        self._seg_boot_frames = 0
+        self._seg_boot_done = False
         self._torso_hist: deque[np.ndarray] = deque(maxlen=5)  # anti-Jackson
         self.hip_y_offset: float = 0.0          # standing floor calibration offset
         self.last_metric: np.ndarray | None = None   # (133,3) world points
@@ -135,6 +151,12 @@ class SkeletonSolver:
         self._px_hist.clear()
         self._px_ref = None
         self._outlier_frames = 0
+        self._seg_refs = {k: None for k in self._seg_refs}
+        self._distrust_frames = {k: 0 for k in self._distrust_frames}
+        for b in self._seg_boot.values():
+            b.clear()
+        self._seg_boot_frames = 0
+        self._seg_boot_done = False
         self._torso_hist.clear()
 
     def _push_depth(self, z_raw: float | None, measure_px: float | None = None,
@@ -179,6 +201,110 @@ class SkeletonSolver:
                                         self._z_out + max_step))
         self._last_t = now
         return self._z_out
+
+    # ---- depth from body segments -----------------------------------------
+
+    # a segment whose 2D length drifts >20% from its own reference is in a
+    # pose change and must not vote this frame. The two vertical segments
+    # (torso, leg) are the primary voters: they survive yaw; their failure
+    # mode is pitch (bow/lean/sit, leg lifts). The widths survive pitch but
+    # shrink together under yaw AND when the body is seen edge-on — a stable
+    # but consistently biased voter poisons a mixed median (measured: turns
+    # regressed 0.06 -> 0.23 m), so they vote only when BOTH verticals failed
+    TRUST_GATE = 0.20
+
+    def _segment_real_m(self, name: str) -> float:
+        seg = self.segments_m
+        h = self.user_height_m
+        if name == "torso":
+            return float(seg.get("torso_len") or self.torso_len_m or 0.28 * h)
+        if name == "shw":
+            return float(seg.get("shoulder_w") or 0.259 * h)
+        if name == "hipw":
+            return float(seg.get("hip_w") or 0.155 * h)
+        return float(seg.get("leg") or 0.485 * h)
+
+    def _segment_depth(self, name: str, px: float, fx: float) -> float | None:
+        """Depth implied by one segment's 2D length, or None while the segment
+        is in a pose change. The reference EMA-tracks slow distance changes."""
+        real_m = self._segment_real_m(name)
+        if px < 6:
+            return None
+        ref = self._seg_refs[name]
+        if ref is None:
+            # lost trust (bootstrap clearance / pose change): adopt only when
+            # the reading agrees with the stabilized depth — a real distance
+            # change the other segments already confirmed. No z_out yet (very
+            # first frame): adopt eagerly, the boot-window consensus check
+            # clears wrong adoptions a few frames later
+            z = real_m * fx / px
+            if self._z_out is None \
+                    or abs(z - self._z_out) <= 0.25 * self._z_out:
+                self._seg_refs[name] = px
+                self._distrust_frames[name] = 0
+                return z
+            return None
+        if abs(px - ref) > self.TRUST_GATE * ref:
+            self._distrust_frames[name] += 1
+            # sustained distrust: same adoption rule as above; a held bow
+            # must NOT re-adopt the shrunk torso (old relearn bug)
+            z = real_m * fx / px
+            if self._distrust_frames[name] > 40 and self._z_out is not None \
+                    and abs(z - self._z_out) <= 0.25 * self._z_out:
+                self._seg_refs[name] = px
+                self._distrust_frames[name] = 0
+                return z
+            return None
+        self._distrust_frames[name] = 0
+        self._seg_refs[name] = ref + 0.05 * (px - ref)
+        return real_m * fx / px
+
+    def _depth_from_segments(self, k2: np.ndarray, sh_mid: np.ndarray,
+                             hp_mid: np.ndarray, torso_px: float,
+                             fx: float) -> float | None:
+        ank_mid = (k2[L_ANKLE] + k2[R_ANKLE]) / 2.0
+
+        def d(a, b):
+            return float(np.linalg.norm(np.asarray(a) - np.asarray(b)))
+
+        def vote(name, px):
+            z = self._segment_depth(name, px, fx)
+            if not self._seg_boot_done and z is not None:
+                self._seg_boot[name].append(px)
+            return z
+
+        vertical = [v for v in (vote("torso", torso_px),
+                                vote("leg", d(hp_mid, ank_mid)))
+                    if v is not None]
+        if vertical:
+            return float(np.median(vertical))
+        widths = [v for v in (vote("shw", d(k2[L_SHOULDER], k2[R_SHOULDER])),
+                              vote("hipw", d(k2[L_HIP], k2[R_HIP])))
+                  if v is not None]
+
+        self._seg_boot_frames += 1
+        if not self._seg_boot_done and self._seg_boot_frames >= 10:
+            self._clear_inconsistent_refs(fx)
+            self._seg_boot_done = True
+
+        if vertical:
+            return float(np.median(vertical))
+        return float(np.median(widths)) if widths else None
+
+    def _clear_inconsistent_refs(self, fx: float) -> None:
+        """After the boot window, drop references whose implied depth
+        disagrees with the cross-segment consensus (mid-pose start baked a
+        wrong reference into a segment)."""
+        implied = {
+            name: self._segment_real_m(name) * fx / float(np.median(buf))
+            for name, buf in self._seg_boot.items() if len(buf) > 0
+        }
+        if len(implied) < 2:
+            return
+        med = float(np.median(list(implied.values())))
+        for name, z in implied.items():
+            if abs(z - med) > 0.4 * med:
+                self._seg_refs[name] = None
 
     # ---- geometry helpers -------------------------------------------------
 
@@ -230,16 +356,20 @@ class SkeletonSolver:
             sh_mid = (k2[L_SHOULDER] + k2[R_SHOULDER]) / 2.0
             hp_mid = (k2[L_HIP] + k2[R_HIP]) / 2.0
             torso_px = float(np.linalg.norm(sh_mid - hp_mid))
-            # anthropometric prior, overridden by measured T-pose torso_len
-            real_torso = self.torso_len_m or (0.28 * self.user_height_m)
             if torso_px > 12:
-                z_raw = real_torso * fx / torso_px
+                # multi-segment depth vote (see _depth_from_segments): the
+                # torso alone is thrown by bow/lean/sit foreshortening
+                z_raw = self._depth_from_segments(k2, sh_mid, hp_mid,
+                                                  torso_px, fx)
         elif self.depth_mode == "ground":
             d = self._ray_dir(u_hip, v_hip, frame_w, frame_h, fx, fy)
             if d[1] < -1e-4:
                 z_raw = (self.hip_height_m - self.camera_height_m) / d[1] \
                         * d[2]
-        Z_hip = float(np.clip(self._push_depth(z_raw, torso_px, time.time()),
+        # measure_px=None: the single-torso plausibility gate is superseded by
+        # the per-segment trust checks inside _depth_from_segments — a gate on
+        # torso_px alone would discard valid depth votes from other segments
+        Z_hip = float(np.clip(self._push_depth(z_raw, None, time.time()),
                               0.3, 8.0))
 
         hip_world = self._unproject(u_hip, v_hip, Z_hip,

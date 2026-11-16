@@ -16,10 +16,12 @@ solve → filtered OSC to VRChat, served with a React dashboard.
 - ✅ Pipeline: RTMW3D CUDA (17–32 ms/frame on RTX 5060 Ti) → 6-tracker solve
   (hips, chest, feet ×2, knees ×2) → One Euro filter → VRChat OSC
   (`127.0.0.1:9000`). Verified end-to-end with a mock OSC receiver
-- ✅ Depth anchoring: absolute depth from torso length (body_size mode,
-  pose-independent measurement), median-9 + plausibility gate (40% size jump
-  = pose change, discard) + slew limit 1.2 m/s; ground mode and fixed mode
-  also implemented (config `solve.depth_mode`)
+- ✅ Depth anchoring: multi-segment depth vote — torso and leg (hip→ankle)
+  are the primary voters, shoulder/hip widths only as fallback; per-segment
+  trust gates (±20% from own EMA reference), boot-window consensus check,
+  consensus-gated relearning; median-9 + slew limit on top. Measured on
+  footage: held-bow depth drift 1.0 m → 0.17 m (before: torso-only prior)
+  ground mode and fixed mode also implemented (config `solve.depth_mode`)
 - ✅ Anti-lean: torso vector median-5 + pitch clamp ~24°
 - ✅ Anthropometry: T-pose measurement (45 frames, body_score ≥ 0.4 gate,
   Drillis-Contini height normalization) + manual segment entry + height-based

@@ -16,7 +16,7 @@ Depth errors cancel in this step: all segments scale uniformly with the
 
 import numpy as np
 
-SEGMENT_NAMES = ["torso_len", "shoulder_w", "hip_w", "thigh", "shin",
+SEGMENT_NAMES = ["torso_len", "shoulder_w", "hip_w", "leg", "thigh", "shin",
                  "foot_len", "upper_arm", "forearm"]
 
 HEAD_OVER_SHOULDER = 0.182   # shoulder line at 0.818*H (Drillis-Contini)
@@ -61,6 +61,7 @@ def measure_from_tpose(pts: np.ndarray, user_height_m: float) -> dict:
         "torso_len": _dist(shoulder_mid, hip_mid),
         "shoulder_w": _dist(pts[5], pts[6]),
         "hip_w": _dist(pts[11], pts[12]),
+        "leg": _dist(hip_mid, (pts[15] + pts[16]) / 2.0),
         "upper_arm": ( _dist(pts[5], pts[7]) + _dist(pts[6], pts[8])) / 2.0,
         "forearm": (_dist(pts[7], pts[9]) + _dist(pts[8], pts[10])) / 2.0,
         "thigh": (_dist(pts[11], pts[13]) + _dist(pts[12], pts[14])) / 2.0,
@@ -97,6 +98,7 @@ def priors(user_height_m: float) -> dict:
         "torso_len": round(0.288 * h, 4),
         "shoulder_w": round(0.259 * h, 4),
         "hip_w": round(0.155 * h, 4),
+        "leg": round(0.485 * h, 4),
         "thigh": round(0.245 * h, 4),
         "shin": round(0.246 * h, 4),
         "foot_len": round(0.152 * h, 4),
@@ -106,8 +108,9 @@ def priors(user_height_m: float) -> dict:
 
 
 def apply_to_solver(solver, segments: dict) -> None:
-    """Feed measured/manual segments into the solver (currently the torso
-    length drives the body_size depth prior and chest placement)."""
+    """Feed measured/manual segments into the solver: they drive the
+    multi-segment depth vote and chest placement."""
+    solver.segments_m = dict(segments)
     if segments.get("torso_len"):
         solver.torso_len_m = float(segments["torso_len"])
 

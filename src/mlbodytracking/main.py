@@ -72,7 +72,8 @@ def main() -> None:
                     flip_x=config.solve.flip_x,
                     depth_slew_mps=config.solve.depth_slew_mps,
                     torso_len_m=config.anthro.segments_m.get("torso_len"),
-                    hip_y_offset_m=config.solve.hip_y_offset_m)
+                    hip_y_offset_m=config.solve.hip_y_offset_m,
+                    segment_lens_m=config.anthro.segments_m)
 
                 sender = OSCTrackerSender(config.osc.ip, config.osc.port,
                                           send_head=config.osc.send_head) if config.osc.enabled else None
@@ -177,6 +178,7 @@ def main() -> None:
                             if "error" not in res:
                                 segs = res["segments"]
                                 solver.torso_len_m = segs["torso_len"]
+                                solver.segments_m = dict(segs)
                                 ac = runtime["config"].anthro
                                 ac.segments_m = segs
                                 ac.source = {k: "tpose" for k in segs}
