@@ -9,8 +9,8 @@ import time
 
 import cv2
 import numpy as np
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>MLBodyTracking</title>
@@ -52,6 +52,15 @@ PAGE = """<!doctype html>
  </div>
 </div>
 <div id="row">
+ <div>
+  <div style="margin-bottom:6px">Anthropometry <span class="hint">(T-pose: stand facing the camera, arms horizontal, hold ~1.5 s)</span></div>
+  <button onclick="fetch('/api/anthro/measure',{method:'POST'}).then(r=&gt;r.json()).then(j=&gt;msg('measuring: stand in T-pose…'))">Measure T-pose</button>
+  <button onclick="fetch('/api/anthro/reset',{method:'POST'}).then(r=&gt;r.json()).then(j=&gt;msg(JSON.stringify(j)))">Reset to priors</button>
+  <div id="anthrostatus" style="margin:6px;color:#8af"></div>
+  <div id="anthrotable" style="font-size:13px"></div>
+  <button onclick="saveAnthroManual()">Save manual values</button>
+  <div id="anthromsg" style="color:#fa0"></div>
+ </div>
  <div>
   <div style="margin-bottom:6px">Debug</div>
   <button onclick="fetch('/api/debug/pattern',{method:'POST'}).then(r=&gt;r.json()).then(j=&gt;msg('OSC test pattern '+j.pattern_s+'s &mdash; watch VRChat'))">OSC test pattern</button>
@@ -163,10 +172,47 @@ async function reloadCfg(){
 }
 function msg(m){ document.getElementById('calibmsg').textContent = m; }
 function msg(m){ document.getElementById('calibmsg').textContent = m; }
+function amsg(m){ document.getElementById('anthromsg').textContent = m; }
 async function setMirror(v){
   await fetch('/api/config/mirror?enable=' + v, {method:'POST'});
   msg('mirror: ' + v);
 }
+const SEGMENTS = ['torso_len','shoulder_w','hip_w','thigh','shin','foot_len','upper_arm','forearm'];
+async function fetchAnthro(){
+  try{
+    const r = await fetch('/api/anthro'); const a = await r.json();
+    const st = document.getElementById('anthrostatus');
+    if (a.measuring) st.textContent = `measuring… frames ${a.frames||0}/45`;
+    else if (a.result) st.textContent = 'result: ' + JSON.stringify(a.result);
+    else st.textContent = '';
+    const tbl = document.getElementById('anthrotable');
+    if (!SEGMENTS.some(s => tbl.querySelector(`[data-seg="${s}"]`))){
+      tbl.innerHTML = SEGMENTS.map(s =>
+        `<div>${s}: <input data-seg="${s}" type="number" step="0.005" min="0.05" max="1.0"
+          style="width:70px;background:#222;color:#ddd;border:1px solid #444;border-radius:4px;padding:2px"> m
+          <span data-src="${s}" class="hint"></span></div>`).join('');
+    }
+    for (const s of SEGMENTS){
+      const inp = tbl.querySelector(`[data-seg="${s}"]`);
+      const src = tbl.querySelector(`[data-src="${s}"]`);
+      if (inp && document.activeElement !== inp && a.segments_m[s] != null){
+        inp.value = a.segments_m[s];
+      }
+      if (src) src.textContent = a.source[s] || '';
+    }
+  }catch(e){}
+}
+async function saveAnthroManual(){
+  const body = {};
+  for (const s of SEGMENTS){
+    const inp = document.querySelector(`[data-seg="${s}"]`);
+    if (inp && inp.value) body[s] = parseFloat(inp.value);
+  }
+  const r = await fetch('/api/anthro/manual', {method:'POST',
+    headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+  amsg(JSON.stringify(await r.json()));
+}
+setInterval(fetchAnthro, 1500); fetchAnthro();
 async function setHeight(){
   const h = parseFloat(document.getElementById('height').value);
   if (!(h > 1.2 && h < 2.2)) { msg('height out of range'); return; }
@@ -265,6 +311,68 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         else:
             tel.disable()
         return {"recording": tel.recording}
+
+    @app.post("/api/anthro/measure")
+    async def anthro_measure():
+        if runtime.get("solver") is None:
+            return _no_solver()
+        runtime["anthro_collect"] = {"frames": [], "frames_needed": 45,
+                                     "timeout_s": 6.0, "started": time.time()}
+        runtime["anthro_result"] = None
+        return {"measuring": True, "frames_needed": 45,
+                "hint": "stand in T-pose facing the camera, hold ~1.5 s"}
+
+    @app.get("/api/anthro")
+    async def anthro_get():
+        ac = runtime["config"].anthro
+        collect = runtime.get("anthro_collect")
+        return {
+            "user_height_m": ac.user_height_m,
+            "segments_m": ac.segments_m,
+            "source": ac.source,
+            "measuring": collect is not None,
+            "frames": (collect["frames_n"] if collect is not None else None),
+            "result": runtime.get("anthro_result"),
+        }
+
+    @app.post("/api/anthro/manual")
+    async def anthro_manual(request: Request):
+        from mlbodytracking.solve.anthro import SEGMENT_NAMES
+        body = await request.json()
+        ac = runtime["config"].anthro
+        saved = {}
+        for k, v in (body or {}).items():
+            if k in SEGMENT_NAMES:
+                try:
+                    fv = float(v)
+                except (TypeError, ValueError):
+                    continue
+                if 0.05 <= fv <= 1.0:
+                    ac.segments_m[k] = fv
+                    ac.source[k] = "manual"
+                    saved[k] = fv
+        if not saved:
+            return JSONResponse({"error": "no valid segments in body "
+                                          f"(valid: {SEGMENT_NAMES})"},
+                                status_code=400)
+        if saved.get("torso_len") and solver is not None:
+            solver.torso_len_m = saved["torso_len"]
+        runtime["config"].save()
+        return {"saved": saved, "segments_m": ac.segments_m,
+                "source": ac.source}
+
+    @app.post("/api/anthro/reset")
+    async def anthro_reset():
+        from mlbodytracking.solve.anthro import priors, apply_to_solver
+        if runtime.get("solver") is None or runtime.get("config") is None:
+            return _no_solver()
+        from mlbodytracking.config import AnthroConfig
+        ac = runtime["config"].anthro
+        ac.segments_m = priors(ac.user_height_m)
+        ac.source = {k: "prior" for k in ac.segments_m}
+        apply_to_solver(runtime["solver"], ac.segments_m)
+        runtime["config"].save()
+        return {"segments_m": ac.segments_m, "source": ac.source}
 
     @app.post("/api/config/reload")
     async def reload_config():

@@ -34,7 +34,10 @@ log = logging.getLogger(__name__)
 
 # COCO-WholeBody 133 (mmpose order): body 0-16, right foot 17-19,
 # left foot 20-22 (big toe, small toe, heel), face 23-90, hands 91-132.
+NOSE = 0
 L_SHOULDER, R_SHOULDER = 5, 6
+L_ELBOW, R_ELBOW = 7, 8
+L_WRIST, R_WRIST = 9, 10
 L_HIP, R_HIP = 11, 12
 L_KNEE, R_KNEE = 13, 14
 L_ANKLE, R_ANKLE = 15, 16
@@ -74,7 +77,8 @@ class SkeletonSolver:
                  max_offset_m: float = 1.5, max_depth_delta_m: float = 1.0,
                  scale_m: float = 1.0, user_height_m: float = 1.75,
                  depth_mode: str = "body_size", invert_z: bool = False,
-                 flip_x: bool = False, depth_slew_mps: float = 1.2):
+                 flip_x: bool = False, depth_slew_mps: float = 1.2,
+                 torso_len_m: float | None = None):
         self.fov_deg = fov_deg
         self.camera_height_m = camera_height_m
         self.camera_pitch_deg = camera_pitch_deg
@@ -86,6 +90,9 @@ class SkeletonSolver:
         self.max_depth_delta_m = max_depth_delta_m  # clamp z outliers vs hip
         self.scale_m = scale_m                 # calibration multiplier on offsets
         self.user_height_m = user_height_m
+        # measured torso length (anthro T-pose / manual): real_torso for the
+        # body_size depth prior and chest placement; None -> height prior
+        self.torso_len_m = torso_len_m
         # depth modes:
         #   "body_size" — hip distance from visible shoulder width vs
         #                 real width (0.20 * user_height); best for a desk
@@ -197,7 +204,8 @@ class SkeletonSolver:
             sh_mid = (k2[L_SHOULDER] + k2[R_SHOULDER]) / 2.0
             hp_mid = (k2[L_HIP] + k2[R_HIP]) / 2.0
             torso_px = float(np.linalg.norm(sh_mid - hp_mid))
-            real_torso = 0.28 * self.user_height_m    # anthropometric prior
+            # anthropometric prior, overridden by measured T-pose torso_len
+            real_torso = self.torso_len_m or (0.28 * self.user_height_m)
             if torso_px > 12:
                 z_raw = real_torso * fx / torso_px
         elif self.depth_mode == "ground":

@@ -78,6 +78,15 @@ class OSCConfig:
 
 
 @dataclass
+class AnthroConfig:
+    """Body anthropometry profile (docs/06): segment lengths in meters,
+    per-segment measurement source ("tpose" | "manual" | "prior")."""
+    user_height_m: float = 1.75
+    segments_m: dict = field(default_factory=dict)
+    source: dict = field(default_factory=dict)
+
+
+@dataclass
 class DebugConfig:
     enabled: bool = False         # per-frame telemetry ring + /api/debug views
     jsonl: bool = False           # also append records to debug/telemetry.jsonl
@@ -97,6 +106,7 @@ class AppConfig:
     solve: SolveConfig = field(default_factory=SolveConfig)
     osc: OSCConfig = field(default_factory=OSCConfig)
     filt: FilterConfig = field(default_factory=FilterConfig)
+    anthro: AnthroConfig = field(default_factory=AnthroConfig)
     debug: DebugConfig = field(default_factory=DebugConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
 
@@ -121,8 +131,12 @@ class AppConfig:
             cfg.solve = merge("solve", cfg.solve)
             cfg.osc = merge("osc", cfg.osc)
             cfg.filt = merge("filt", cfg.filt)
+            cfg.anthro = merge("anthro", cfg.anthro)
             cfg.debug = merge("debug", cfg.debug)
             cfg.server = merge("server", cfg.server)
+            # migrate: height used to live only in solve
+            if "user_height_m" not in data.get("anthro", {}):
+                cfg.anthro.user_height_m = cfg.solve.user_height_m
         except FileNotFoundError:
             log.info("no config file, writing defaults to %s", path)
             cfg.save(path)

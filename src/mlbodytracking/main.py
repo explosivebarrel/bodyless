@@ -10,6 +10,7 @@ import uvicorn
 from mlbodytracking.capture.camera import Camera
 from mlbodytracking.config import AppConfig
 from mlbodytracking.server.app import create_app
+from mlbodytracking.solve.anthro import measure_from_frames
 
 log = logging.getLogger("mlbodytracking")
 
@@ -35,7 +36,8 @@ def main() -> None:
     # swap them without touching the running thread
     runtime = {"config": config, "solver": None, "sender": None,
                "filters": None, "camera": camera, "pattern": None,
-               "telemetry": None}
+               "telemetry": None, "anthro_collect": None,
+               "anthro_result": None}
     if config.pose.enabled:
         if os.path.exists(config.pose.model_path):
             try:
@@ -51,7 +53,7 @@ def main() -> None:
                     from mlbodytracking.debug import Telemetry, TestPattern
                     from mlbodytracking.filter.one_euro import TrackerFilterSet
                     from mlbodytracking.output.osc import OSCTrackerSender
-                    from mlbodytracking.solve.skeleton import SkeletonSolver, TrackerPose, TrackerPose
+                    from mlbodytracking.solve.skeleton import SkeletonSolver, TrackerPose
                     solver = SkeletonSolver(
                         fov_deg=config.solve.fov_deg,
                         depth_mode=config.solve.depth_mode,
@@ -67,7 +69,8 @@ def main() -> None:
                         user_height_m=config.solve.user_height_m,
                         invert_z=config.solve.invert_z,
                         flip_x=config.solve.flip_x,
-                        depth_slew_mps=config.solve.depth_slew_mps)
+                        depth_slew_mps=config.solve.depth_slew_mps,
+                        torso_len_m=config.anthro.segments_m.get("torso_len"))
                     sender = OSCTrackerSender(config.osc.ip, config.osc.port,
                                               send_head=config.osc.send_head)
                     filters = TrackerFilterSet(min_cutoff=config.filt.min_cutoff,
@@ -140,6 +143,29 @@ def main() -> None:
                                         "hip_z": round(float(trackers[0].position[2]), 3),
                                         "r_foot_y": round(float(trackers[2].position[1]), 3)})
                         telemetry.record(rec)
+
+                        # anthropometry: collect metric skeletons for T-pose
+                        collect = runtime.get("anthro_collect")
+                        if collect is not None:
+                            if (stats.get("body_score") or 0) >= 0.4 \
+                                    and solver.last_metric is not None:
+                                collect["frames"].append(solver.last_metric.copy())
+                            collect["frames_n"] = len(collect["frames"])
+                            if (len(collect["frames"]) >= collect["frames_needed"]
+                                    or time.time() - collect["started"] > collect["timeout_s"]):
+                                runtime["anthro_collect"] = None
+                                height = runtime["config"].anthro.user_height_m
+                                res = measure_from_frames(collect["frames"],
+                                                          height)
+                                if "error" not in res:
+                                    segs = res["segments"]
+                                    solver.torso_len_m = segs["torso_len"]
+                                    ac = runtime["config"].anthro
+                                    ac.segments_m = segs
+                                    ac.source = {k: "tpose" for k in segs}
+                                    runtime["config"].save()
+                                    res["saved"] = True
+                                runtime["anthro_result"] = res
                         return annotated, stats
 
                 pose_worker = PoseWorker(camera, estimator, frame_hook=frame_hook)
