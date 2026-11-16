@@ -23,6 +23,7 @@ as VRChat Euler degrees (Z→X→Y).
 
 import logging
 import math
+import time
 from collections import deque
 from dataclasses import dataclass
 
@@ -73,7 +74,7 @@ class SkeletonSolver:
                  max_offset_m: float = 1.5, max_depth_delta_m: float = 1.0,
                  scale_m: float = 1.0, user_height_m: float = 1.75,
                  depth_mode: str = "body_size", invert_z: bool = False,
-                 flip_x: bool = False):
+                 flip_x: bool = False, depth_slew_mps: float = 1.2):
         self.fov_deg = fov_deg
         self.camera_height_m = camera_height_m
         self.camera_pitch_deg = camera_pitch_deg
@@ -100,18 +101,52 @@ class SkeletonSolver:
         self.flip_x = flip_x
         self.depth_median_window = 9           # frames; rejects depth spikes
         self._z_hist: deque[float] = deque(maxlen=self.depth_median_window)
+        self.depth_slew_mps = depth_slew_mps   # max hip-depth change rate
+        self._z_out: float | None = None       # slew-limited output depth
+        self._last_t: float | None = None
+        # apparent shoulder width: raising arms / turning the body changes it
+        # dramatically — that is a POSE change, not a distance change, so
+        # width spikes must not steer the depth estimate (user-reported:
+        # "raising arms threw all trackers around the room")
+        self._width_hist: deque[float] = deque(maxlen=15)
+        self._width_ref: float | None = None
+        self._torso_hist: deque[np.ndarray] = deque(maxlen=5)  # anti-Jackson
         self.last_metric: np.ndarray | None = None   # (133,3) world points
         self.last_hip_mid: np.ndarray | None = None
 
-    def _push_depth(self, z_raw: float | None) -> float:
-        """Median-filter the hip depth estimate: per-frame shoulder-width
-        noise made the whole skeleton slide back and forth (user-reported).
-        Spikes are rejected; approach/recede passes with ~0.3 s lag."""
+    def _push_depth(self, z_raw: float | None, width_px: float | None = None,
+                    t: float | None = None) -> float:
+        """Hip depth with three stabilizers against pose-induced throws:
+        1. width plausibility gate: a sudden >35% change of apparent shoulder
+           width is a pose change (turn / arms), not a distance change
+        2. median over the accepted depth history
+        3. slew limit (depth_slew_mps) on the final output
+        """
+        now = t if t is not None else time.time()
+        if width_px is not None:
+            if self._width_ref is None:
+                self._width_ref = width_px
+            elif abs(width_px - self._width_ref) > 0.35 * self._width_ref:
+                z_raw = None                    # pose changed, distance did not
+            else:
+                self._width_hist.append(width_px)
+                if len(self._width_hist) >= 10:
+                    self._width_ref = float(np.median(self._width_hist))
         if z_raw is not None and 0.3 < z_raw < 8.0:
             self._z_hist.append(z_raw)
-        if self._z_hist:
-            return float(np.median(self._z_hist))
-        return self.hip_depth_m
+        if not self._z_hist:
+            return self.hip_depth_m
+        z_med = float(np.median(self._z_hist))
+
+        if self._z_out is None:
+            self._z_out = z_med
+        else:
+            dt = float(np.clip(now - (self._last_t or now), 0.01, 0.5))
+            max_step = self.depth_slew_mps * dt
+            self._z_out = float(np.clip(z_med, self._z_out - max_step,
+                                        self._z_out + max_step))
+        self._last_t = now
+        return self._z_out
 
     # ---- geometry helpers -------------------------------------------------
 
@@ -152,10 +187,10 @@ class SkeletonSolver:
 
         u_hip = (k2[L_HIP][0] + k2[R_HIP][0]) / 2.0
         v_hip = (k2[L_HIP][1] + k2[R_HIP][1]) / 2.0
+        width_px = abs(float(k2[R_SHOULDER][0] - k2[L_SHOULDER][0]))
 
         z_raw = None
         if self.depth_mode == "body_size":
-            width_px = abs(float(k2[R_SHOULDER][0] - k2[L_SHOULDER][0]))
             real_w = 0.20 * self.user_height_m        # shoulder width, meters
             if width_px > 10:
                 z_raw = real_w * fx / width_px
@@ -164,7 +199,8 @@ class SkeletonSolver:
             if d[1] < -1e-4:
                 z_raw = (self.hip_height_m - self.camera_height_m) / d[1] \
                         * d[2]
-        Z_hip = float(np.clip(self._push_depth(z_raw), 0.3, 8.0))
+        Z_hip = float(np.clip(self._push_depth(z_raw, width_px, time.time()),
+                              0.3, 8.0))
 
         hip_world = self._unproject(u_hip, v_hip, Z_hip,
                                     frame_w, frame_h, fx, fy)
@@ -180,8 +216,21 @@ class SkeletonSolver:
         self.last_metric = pts
         self.last_hip_mid = hip_world.copy()
 
+        # torso vector, median-filtered and pitch-clamped: RTMW3D shoulder z
+        # is noisy per frame, which swung the chest forward and back like
+        # Michael Jackson (user-reported)
+        self._torso_hist.append(shoulder_mid - hip_world)
+        torso = np.median(np.array(self._torso_hist), axis=0)
+        horiz = float(np.linalg.norm(torso[[0, 2]]))
+        max_vz = 0.45 * max(horiz, 0.15)   # lean limited to ~24 degrees
+        torso[2] = float(np.clip(torso[2], -max_vz, max_vz))
+
         yaw = math.radians(self.yaw_offset_deg)
         c, s = math.cos(yaw), math.sin(yaw)
+
+        def _yaw_rot(v: np.ndarray) -> np.ndarray:
+            return np.array([c * v[0] + s * v[2], v[1],
+                             -s * v[0] + c * v[2]])
 
         def off(*idxs: int) -> np.ndarray:
             p = np.mean([pts[i] for i in idxs], axis=0)
@@ -189,23 +238,22 @@ class SkeletonSolver:
             n = np.linalg.norm(v)
             if n > self.max_offset_m:
                 v = v / n * self.max_offset_m
-            return np.array([c * v[0] + s * v[2],
-                             v[1],
-                             -s * v[0] + c * v[2]])
+            return _yaw_rot(v)
 
         out: list[TrackerPose] = []
 
         # hips
-        hips_rot = _rot_from_triad(pts[R_HIP] - pts[L_HIP],
-                                   shoulder_mid - hip_world)
+        hips_rot = _rot_from_triad(pts[R_HIP] - pts[L_HIP], torso)
         out.append(TrackerPose("hip", hip_world.copy(),
                                R.from_matrix(hips_rot).as_quat()))
 
         # chest: sternum — 65% of the way UP from hips to shoulders
         # (0.25 was a bug: it put the tracker on the lower abdomen)
-        chest_pos = hip_world + off(L_SHOULDER, R_SHOULDER) * 0.65
-        chest_rot = _rot_from_triad(pts[R_SHOULDER] - pts[L_SHOULDER],
-                                    hip_world - shoulder_mid)
+        chest_pos = hip_world + _yaw_rot(torso * 0.65 * self.scale_m)
+        n = np.linalg.norm(chest_pos - hip_world)
+        if n > self.max_offset_m:
+            chest_pos = hip_world + (chest_pos - hip_world) / n * self.max_offset_m
+        chest_rot = _rot_from_triad(pts[R_SHOULDER] - pts[L_SHOULDER], -torso)
         out.append(TrackerPose("chest", chest_pos,
                                R.from_matrix(chest_rot).as_quat()))
 

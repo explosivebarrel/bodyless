@@ -66,7 +66,8 @@ def main() -> None:
                         scale_m=config.solve.scale_m,
                         user_height_m=config.solve.user_height_m,
                         invert_z=config.solve.invert_z,
-                        flip_x=config.solve.flip_x)
+                        flip_x=config.solve.flip_x,
+                        depth_slew_mps=config.solve.depth_slew_mps)
                     sender = OSCTrackerSender(config.osc.ip, config.osc.port,
                                               send_head=config.osc.send_head)
                     filters = TrackerFilterSet(min_cutoff=config.filt.min_cutoff,
