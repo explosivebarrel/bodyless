@@ -48,6 +48,16 @@ class SolveConfig:
     max_offset_m: float = 1.5       # clamp runaway tracker offsets (extrapolated 2D)
     max_depth_delta_m: float = 1.0  # clamp z outliers vs hip
     min_mean_score: float = 0.35    # below this, don't send trackers (gate)
+    scale_m: float = 1.0            # calibration multiplier on offsets
+    user_height_m: float = 1.75     # for standing scale calibration
+
+
+@dataclass
+class FilterConfig:
+    enabled: bool = True
+    min_cutoff: float = 1.0   # One Euro: lower = smoother at rest
+    beta: float = 0.02        # One Euro: speed coefficient (higher = less lag)
+    rot_alpha: float = 0.35   # rotation slerp base alpha
 
 
 @dataclass
@@ -70,6 +80,7 @@ class AppConfig:
     pose: PoseConfig = field(default_factory=PoseConfig)
     solve: SolveConfig = field(default_factory=SolveConfig)
     osc: OSCConfig = field(default_factory=OSCConfig)
+    filt: FilterConfig = field(default_factory=FilterConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
 
     @classmethod
@@ -82,6 +93,7 @@ class AppConfig:
             cfg.pose = PoseConfig(**{**asdict(cfg.pose), **data.get("pose", {})})
             cfg.solve = SolveConfig(**{**asdict(cfg.solve), **data.get("solve", {})})
             cfg.osc = OSCConfig(**{**asdict(cfg.osc), **data.get("osc", {})})
+            cfg.filt = FilterConfig(**{**asdict(cfg.filt), **data.get("filt", {})})
             cfg.server = ServerConfig(**{**asdict(cfg.server), **data.get("server", {})})
         except FileNotFoundError:
             log.info("no config file, writing defaults to %s", path)

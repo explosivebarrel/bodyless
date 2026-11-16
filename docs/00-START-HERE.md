@@ -95,6 +95,7 @@ Full operational runbook of the prototype chain: `X:\Games\VRCHAT_TOOLS\BodyTrac
 | D6 | Docs in English, code/comments in English | Standard repo style | 2026-11-16 |
 | D7 | Research sources: open-source + publicly documented RE only | No leaked proprietary code analysis (legal) | 2026-11-16 |
 | D8 | Web UI (browser) for config/calibration, Tkinter dropped | SlimeVR-style; remote-controllable from Quest browser like ju1ce's flask webui did | 2026-11-16 |
+| D9 | Restart-friendly runtime: port takeover of our own stale instances + reconnecting frontend + `POST /api/config/reload` | Restarts must never require manual process cleanup; browser tab stays open across server restarts; foreign apps holding the port are never killed (server falls to a neighbor port and logs the new URL) | 2026-11-16 |
 
 ## Roadmap / next steps (for the next session)
 

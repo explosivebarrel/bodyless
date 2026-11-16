@@ -8,6 +8,7 @@ without touching the pipeline (decision D8 in docs/00-START-HERE.md).
 import time
 
 import cv2
+import numpy as np
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, StreamingResponse
 
@@ -18,36 +19,162 @@ PAGE = """<!doctype html>
  h1{font-size:16px;margin:12px}
  img{max-width:min(96vw,960px);border:1px solid #333;border-radius:6px;background:#000}
  #status{margin:8px;color:#8f8}
+ #row{display:flex;gap:16px;align-items:flex-start;margin:8px}
+ button{background:#2a6;color:#fff;border:0;border-radius:6px;padding:8px 12px;margin:4px;cursor:pointer;font-size:13px}
+ button:hover{background:#3c8}
+ #calibmsg{color:#fa0;margin-top:6px;white-space:pre-line}
+ canvas{background:#181818;border:1px solid #333;border-radius:6px}
+ .hint{color:#888;font-size:12px;max-width:300px}
 </style></head><body>
 <h1>MLBodyTracking &mdash; camera preview</h1>
-<img src="/video.mjpeg" alt="camera">
+<img id="cam" alt="camera">
 <div id="status">connecting&hellip;</div>
+<div id="row">
+ <div>
+  <div style="margin-bottom:6px">Calibration <span class="hint">(stand straight, facing camera, whole body in frame)</span></div>
+  <button onclick="calib('scale')">Calibrate scale<br>(standing)</button>
+  <button onclick="calib('yaw')">Calibrate yaw</button>
+  <button onclick="calib('reset')">Reset</button>
+  <button onclick="reloadCfg()">Reload<br>config.json</button>
+  <div id="calibmsg"></div>
+ </div>
+ <div>
+  <canvas id="top" width="300" height="300"></canvas>
+  <div class="hint">Top-down view: tracker positions in meters.<br>
+  Y axis of canvas = world Z (camera looks from bottom edge). Grid = 0.5 m.</div>
+ </div>
+</div>
 <script>
+let down = false;
+function setStream(){
+  document.getElementById('cam').src = '/video.mjpeg?ts=' + Date.now();
+}
+document.getElementById('cam').onerror = () => {
+  down = true;
+  document.getElementById('status').textContent = 'server down — reconnecting…';
+  setTimeout(setStream, 2000);
+};
 async function poll(){
   try{
     const r = await fetch('/api/status'); const s = await r.json();
+    if (down){ down = false; setStream(); }
     let pose = 'pose: disabled';
     if (s.pose.enabled){
       pose = `pose: ${s.pose.detected ? 'person' : 'no person'} · ` +
-             `${s.pose.infer_ms} ms · ${s.pose.providers.pose}`;
+             `${s.pose.infer_ms} ms · trackers ${s.pose.trackers_sent||0} · ` +
+             `${s.pose.providers.pose}`;
     }
     document.getElementById('status').textContent =
       `camera ${s.camera.index}: ${s.camera.opened ? 'ok' : 'CLOSED'} · ` +
       `${s.camera.width}x${s.camera.height} · ${s.camera.fps.toFixed(1)} fps · ` +
-      `${pose} · uptime ${s.uptime_s.toFixed(0)}s`;
-  }catch(e){ document.getElementById('status').textContent = 'server unreachable'; }
+      `${pose} · scale ${s.solve ? s.solve.scale_m : '?'} · ` +
+      `yaw ${s.solve ? s.solve.yaw_offset_deg : '?'}° · uptime ${s.uptime_s.toFixed(0)}s`;
+    drawTop(s.pose.trackers || []);
+  }catch(e){
+    if (!down){
+      down = true;
+      document.getElementById('status').textContent = 'server down — reconnecting…';
+      setTimeout(setStream, 2000);
+    }
+  }
 }
-setInterval(poll, 1000); poll();
+function drawTop(trackers){
+  const cv = document.getElementById('top'), ctx = cv.getContext('2d');
+  ctx.clearRect(0,0,cv.width,cv.height);
+  const scale = 60; // px per meter (window ±2.5m)
+  const cx = cv.width/2, cy = cv.height*0.35;
+  ctx.strokeStyle = '#333';
+  for(let g=-2; g<=2; g+=0.5){
+    ctx.beginPath(); ctx.moveTo(cx+g*scale, 0); ctx.lineTo(cx+g*scale, cv.height); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, cy+g*scale); ctx.lineTo(cv.width, cy+g*scale); ctx.stroke();
+  }
+  // camera at bottom edge looking up
+  ctx.fillStyle = '#4488ff';
+  ctx.fillRect(cx-15, cv.height-14, 30, 10);
+  ctx.fillText('camera', cx-18, cv.height-18);
+  const colors = {hip:'#ff4444', chest:'#ffaa00', r_foot:'#44ff44', l_foot:'#44ffaa', r_knee:'#44aaff', l_knee:'#aa88ff'};
+  for(const t of trackers){
+    const x = cx + t.x*scale, y = cy + t.z*scale;
+    ctx.fillStyle = colors[t.name] || '#fff';
+    ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fill();
+    ctx.fillText(t.name, x+8, y+3);
+  }
+}
+async function calib(kind){
+  const r = await fetch('/api/calib/' + kind, {method:'POST'});
+  const s = await r.json();
+  document.getElementById('calibmsg').textContent = JSON.stringify(s);
+}
+async function reloadCfg(){
+  const r = await fetch('/api/config/reload', {method:'POST'});
+  document.getElementById('calibmsg').textContent = JSON.stringify(await r.json());
+}
+setInterval(poll, 500); poll(); setStream();
 </script></body></html>"""
 
 
-def create_app(camera, camera_cfg, pose_worker=None) -> FastAPI:
+def _no_solver():
+    from fastapi.responses import JSONResponse
+    return JSONResponse({"error": "solver not initialized (pose disabled?"},
+                        status_code=400)
+
+
+def create_app(camera, camera_cfg, pose_worker=None, solver=None,
+               runtime=None) -> FastAPI:
     app = FastAPI(title="MLBodyTracking", version="0.0.1")
     started = time.time()
 
     @app.get("/", response_class=HTMLResponse)
     async def index():
         return PAGE
+
+    @app.post("/api/calib/scale")
+    async def calib_scale():
+        from mlbodytracking.solve.calib import calibrate_scale
+        return calibrate_scale(solver) if solver is not None else _no_solver()
+
+    @app.post("/api/calib/yaw")
+    async def calib_yaw():
+        from mlbodytracking.solve.calib import calibrate_yaw
+        return calibrate_yaw(solver) if solver is not None else _no_solver()
+
+    @app.post("/api/calib/reset")
+    async def calib_reset():
+        from mlbodytracking.solve.calib import reset_calibration
+        return reset_calibration(solver) if solver is not None else _no_solver()
+
+    @app.post("/api/config/reload")
+    async def reload_config():
+        """Re-read config.json and apply solve/osc/filter sections live
+        (camera and model settings still require a restart — stateless-ish
+        contract documented in docs/06)."""
+        if runtime is None or runtime.get("solver") is None:
+            return _no_solver()
+        from mlbodytracking.config import AppConfig
+        from mlbodytracking.filter.one_euro import TrackerFilterSet
+        cfg = AppConfig.load()
+        s, c = runtime["solver"], cfg.solve
+        s.fov_deg = c.fov_deg
+        s.hip_depth_m = c.hip_depth_m
+        s.hip_anchor = np.array([0.0, c.hip_height_m, 0.0])
+        s.yaw_offset_deg = c.yaw_offset_deg
+        s.swap_feet = c.swap_feet
+        s.scale_m = c.scale_m
+        s.user_height_m = c.user_height_m
+        s.max_offset_m = c.max_offset_m
+        s.max_depth_delta_m = c.max_depth_delta_m
+        applied = ["solve"]
+        if runtime.get("sender") is not None:
+            runtime["sender"].reconnect(cfg.osc.ip, cfg.osc.port)
+            runtime["sender"].send_head = cfg.osc.send_head
+            applied.append("osc")
+        if runtime.get("filters") is not None:
+            runtime["filters"] = TrackerFilterSet(
+                min_cutoff=cfg.filt.min_cutoff, beta=cfg.filt.beta,
+                rot_base_alpha=cfg.filt.rot_alpha)
+            applied.append("filter")
+        return {"reloaded": applied,
+                "note": "camera/model changes need a server restart"}
 
     @app.get("/api/status")
     async def status():
@@ -69,6 +196,9 @@ def create_app(camera, camera_cfg, pose_worker=None) -> FastAPI:
                 "providers": (pose_worker.estimator.providers
                               if pose_worker is not None else None),
             },
+            "solve": ({"scale_m": round(solver.scale_m, 3),
+                       "yaw_offset_deg": round(solver.yaw_offset_deg, 1)}
+                      if solver is not None else None),
         }
         return payload
 

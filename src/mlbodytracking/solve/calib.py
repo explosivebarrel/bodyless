@@ -1,0 +1,49 @@
+"""Snapshot calibration from a standing pose (docs/01 user scenario).
+
+Flow: stand straight, face the camera, press the web-UI buttons.
+- Scale: measure hip->ankle in the metric skeleton, match it to the
+  anthropometric prior (leg ≈ 48% of height × user_height_m).
+- Yaw: zero the shoulder-axis depth component, i.e. make shoulders parallel
+  to the camera X axis for a frontal stance.
+"""
+
+import numpy as np
+
+from mlbodytracking.solve.skeleton import (
+    L_ANKLE, L_HIP, L_SHOULDER, R_ANKLE, R_HIP, R_SHOULDER, SkeletonSolver)
+
+LEG_FRACTION_OF_HEIGHT = 0.48  # hip->ankle standing, anthropometric prior
+
+
+def calibrate_scale(solver: SkeletonSolver) -> dict:
+    pts = solver.last_metric
+    if pts is None:
+        return {"error": "no pose detected yet — stand in frame first"}
+    hip_mid = (pts[L_HIP] + pts[R_HIP]) / 2.0
+    ankle_mid = (pts[L_ANKLE] + pts[R_ANKLE]) / 2.0
+    leg = float(np.linalg.norm(ankle_mid - hip_mid))
+    if leg < 0.15:
+        return {"error": "legs too close to hips — stand up straight",
+                "leg_m": round(leg, 3)}
+    expected = LEG_FRACTION_OF_HEIGHT * solver.user_height_m
+    factor = expected / leg
+    solver.scale_m = float(np.clip(solver.scale_m * factor, 0.3, 3.0))
+    return {"leg_m": round(leg, 3), "expected_m": round(expected, 3),
+            "factor": round(factor, 3), "scale_m": round(solver.scale_m, 3)}
+
+
+def calibrate_yaw(solver: SkeletonSolver) -> dict:
+    pts = solver.last_metric
+    if pts is None:
+        return {"error": "no pose detected yet — stand in frame first"}
+    d = pts[R_SHOULDER] - pts[L_SHOULDER]
+    ang = float(np.degrees(np.arctan2(d[2], d[0])))
+    solver.yaw_offset_deg = float(solver.yaw_offset_deg + ang)
+    return {"shoulder_axis_deg": round(ang, 1),
+            "yaw_offset_deg": round(solver.yaw_offset_deg, 1)}
+
+
+def reset_calibration(solver: SkeletonSolver) -> dict:
+    solver.scale_m = 1.0
+    solver.yaw_offset_deg = 0.0
+    return {"scale_m": 1.0, "yaw_offset_deg": 0.0}

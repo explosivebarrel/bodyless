@@ -62,7 +62,8 @@ class SkeletonSolver:
     def __init__(self, fov_deg: float = 113.0, hip_depth_m: float = 2.5,
                  hip_height_m: float = 1.0, yaw_offset_deg: float = 0.0,
                  swap_feet: bool = False, max_offset_m: float = 1.5,
-                 max_depth_delta_m: float = 1.0):
+                 max_depth_delta_m: float = 1.0, scale_m: float = 1.0,
+                 user_height_m: float = 1.75):
         self.fov_deg = fov_deg
         self.hip_depth_m = hip_depth_m
         self.hip_anchor = np.array([0.0, hip_height_m, 0.0])
@@ -73,6 +74,11 @@ class SkeletonSolver:
         # unprojection — without clamps trackers end up tens of meters away
         self.max_offset_m = max_offset_m
         self.max_depth_delta_m = max_depth_delta_m
+        # calibration tunables (web UI / snapshot calibration)
+        self.scale_m = scale_m              # multiplier on all offsets
+        self.user_height_m = user_height_m
+        self.last_metric: np.ndarray | None = None   # (133,3) metric points
+        self.last_hip_mid: np.ndarray | None = None
 
     def solve(self, k3: np.ndarray, k2: np.ndarray,
               frame_w: int, frame_h: int) -> list[TrackerPose]:
@@ -91,6 +97,8 @@ class SkeletonSolver:
 
         hip_mid = (pts[L_HIP] + pts[R_HIP]) / 2.0
         shoulder_mid = (pts[L_SHOULDER] + pts[R_SHOULDER]) / 2.0
+        self.last_metric = pts
+        self.last_hip_mid = hip_mid.copy()
 
         if self.yaw_offset_deg:
             yaw = np.radians(self.yaw_offset_deg)
@@ -106,7 +114,7 @@ class SkeletonSolver:
             p = (pts[i] + pts[j]) / 2.0 if j is not None else pts[i]
             if j2 is not None:
                 p = (p + pts[j2]) / 2.0
-            v = p - hip_mid
+            v = (p - hip_mid) * self.scale_m
             n = np.linalg.norm(v)
             if n > self.max_offset_m:  # clamp runaway extrapolation
                 v = v / n * self.max_offset_m
