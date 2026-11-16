@@ -41,6 +41,14 @@ export interface DebugStatus {
   recording: boolean;
 }
 
+export interface SteamVRStatus {
+  enabled: boolean;
+  connected: boolean;
+  calibrated: boolean;
+  scale?: number;
+  yaw_deg?: number;
+}
+
 export interface Status {
   version: string;
   uptime_s: number;
@@ -48,6 +56,7 @@ export interface Status {
   pose: PoseStatus;
   solve: SolveStatus | null;
   osc?: unknown;
+  steamvr?: SteamVRStatus;
   debug: DebugStatus;
 }
 
@@ -108,6 +117,10 @@ export const api = {
   calibScale: () => post<Record<string, unknown>>("/api/calib/scale"),
   calibYaw: () => post<Record<string, unknown>>("/api/calib/yaw"),
   calibReset: () => post<Record<string, unknown>>("/api/calib/reset"),
+  steamvrCalibrate: () =>
+    post<{ success?: boolean; error?: string; scale?: number; yaw_deg?: number; hmd_height_m?: number }>(
+      "/api/steamvr/calibrate"
+    ),
   reloadConfig: () => post<Record<string, unknown>>("/api/config/reload"),
   anthro: () => get<AnthroState>("/api/anthro"),
   anthroMeasure: () => post<{ measuring: boolean; frames_needed: number }>("/api/anthro/measure"),

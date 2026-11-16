@@ -5,17 +5,15 @@ import { AnthroPanel } from "./components/AnthroPanel";
 import { DebugPanel, TelemetryPanel } from "./components/DebugPanel";
 import { Panel } from "./components/Panel";
 import { api } from "./api";
-import { useJsonPoll } from "./hooks";
+import { useStatusSocket, useJsonPoll } from "./hooks";
 import type { Status, TelemetryState, AnthroState, ResolutionState } from "./api";
 
 export default function App() {
-  const { data: status, up } = useJsonPoll<Status>("/api/status", 500);
-  const { data: resolution } = useJsonPoll<ResolutionState>(
-    "/api/camera/resolution", 2000
-  );
-  const { data: telemetry } = useJsonPoll<TelemetryState>(
-    "/api/debug/telemetry", 1000
-  );
+  // `up` must come from the socket state, not `status !== null`: data keeps
+  // the last payload after a disconnect, which froze the "server online" chip
+  const { data: status, up } = useStatusSocket<Status>("/ws/status");
+  const { data: resolution } = useJsonPoll<ResolutionState>("/api/camera/resolution", 2000);
+  const { data: telemetry } = useJsonPoll<TelemetryState>("/api/debug/telemetry", 1000);
   const { data: anthro } = useJsonPoll<AnthroState>("/api/anthro", 1500);
 
   const pose = status?.pose;
@@ -36,6 +34,15 @@ export default function App() {
         <span className="chip">
           {status?.debug.pattern_active ? "TEST PATTERN" : "idle"}
         </span>
+        <span
+          className="chip"
+          style={{
+            borderColor: status?.steamvr?.connected ? "#4caf50" : "#777",
+            color: status?.steamvr?.connected ? "#a5d6a7" : "#aaa",
+          }}
+        >
+          {status?.steamvr?.connected ? "SteamVR: Connected" : "SteamVR: Offline"}
+        </span>
       </header>
 
       <main>
@@ -46,7 +53,7 @@ export default function App() {
             onMirror={(v) => api.setMirror(v).catch(() => undefined)}
             onResolution={(w, h) => api.setResolution(w, h).catch(() => undefined)}
           />
-          <CalibrationPanel height={solve?.user_height_m} />
+          <CalibrationPanel height={solve?.user_height_m} steamvr={status?.steamvr} />
         </div>
 
         <div className="col">
