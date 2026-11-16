@@ -20,7 +20,10 @@ the reading order below. Everything needed to continue is in this repo.
 - ✅ Web UI: skeleton edges on isometric view, calibration buttons
   (scale/yaw/reset), height input, mirror checkbox, OSC test pattern,
   telemetry charts + JSONL recording
-- ⬜ Persist calibration (scale/yaw) into config.json across restarts
+- ✅ Anthropometry: T-pose measurement (45 frames, body_score >= 0.4 gate,
+  Drillis-Contini height normalization) + manual segment entry + height-based
+  priors; measured torso_len drives the body_size depth prior
+- ⬜ Persist calibration (scale/yaw/anthro) into config.json across restarts
 - ⬜ One Euro parameter sliders in web UI
 - ⬜ In-game VRChat validation: left/right identity mapping re-tested after
   flip_x revert; Tracker: System -> Auto-center -> Calibrate
