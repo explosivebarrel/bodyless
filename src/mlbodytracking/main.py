@@ -1,8 +1,10 @@
 import logging
 import os
 import sys
+import threading
 import time
 
+import numpy as np
 import uvicorn
 
 from mlbodytracking.capture.camera import Camera
@@ -31,7 +33,8 @@ def main() -> None:
     # the frame hook reads them through `runtime`, so /api/config/reload can
     # swap them without touching the running thread
     runtime = {"config": config, "solver": None, "sender": None,
-               "filters": None, "camera": camera}
+               "filters": None, "camera": camera, "pattern": None,
+               "telemetry": None}
     if config.pose.enabled:
         if os.path.exists(config.pose.model_path):
             try:
@@ -44,9 +47,10 @@ def main() -> None:
                 # solve + filter + OSC ride on the pose thread (docs/06 pipeline)
                 frame_hook = None
                 if config.osc.enabled:
+                    from mlbodytracking.debug import Telemetry, TestPattern
                     from mlbodytracking.filter.one_euro import TrackerFilterSet
                     from mlbodytracking.output.osc import OSCTrackerSender
-                    from mlbodytracking.solve.skeleton import SkeletonSolver
+                    from mlbodytracking.solve.skeleton import SkeletonSolver, TrackerPose, TrackerPose
                     solver = SkeletonSolver(
                         fov_deg=config.solve.fov_deg,
                         depth_mode=config.solve.depth_mode,
@@ -67,29 +71,72 @@ def main() -> None:
                                                beta=config.filt.beta,
                                                rot_base_alpha=config.filt.rot_alpha) \
                         if config.filt.enabled else None
+                    pattern = TestPattern(duration_s=config.debug.pattern_seconds)
+                    telemetry = Telemetry()
                     runtime.update({"solver": solver, "sender": sender,
-                                    "filters": filters})
+                                    "filters": filters, "pattern": pattern,
+                                    "telemetry": telemetry})
                     log.info("osc: sending %s trackers to %s:%s (filter %s)",
                              6, config.osc.ip, config.osc.port,
                              "on" if filters else "off")
 
+                    # debug pattern sends from its OWN thread: it must work
+                    # even when the camera chain is offline (that's the whole
+                    # point — verify the OSC chain without the camera)
+                    def _pattern_loop():
+                        names = ("hip", "chest", "r_foot", "l_foot",
+                                 "r_knee", "l_knee")
+                        while True:
+                            if pattern.active():
+                                ptrs = pattern.trackers(names)
+                                tps = [TrackerPose(p["name"],
+                                                   np.array([p["x"], p["y"],
+                                                             p["z"]]),
+                                                   np.array([0.0, 0.0, 0.0, 1.0]))
+                                       for p in ptrs]
+                                sender.send(tps)
+                            time.sleep(0.03)
+
+                    threading.Thread(target=_pattern_loop, name="pattern",
+                                     daemon=True).start()
+
                     def frame_hook(frame, annotated, stats, raw):
                         if raw.get("keypoints") is None:
+                            stats["gate"] = "no_person"
+                            telemetry.record({"detected": False,
+                                              "gate": "no_person"})
                             return annotated, stats
-                        if (stats.get("mean_score") or 0) < config.solve.min_mean_score:
-                            stats["trackers_sent"] = 0
-                            return annotated, stats  # poor visibility: don't send
+
                         trackers = solver.solve(raw["keypoints"], raw["kpt2d"],
                                                 raw["frame_w"], raw["frame_h"])
                         flt = runtime.get("filters")
                         if flt is not None:
                             trackers = flt.apply(trackers, time.time())
-                        runtime["sender"].send(trackers)
-                        stats["trackers_sent"] = len(trackers)
+                        # hard floor only: really garbage frames are not sent;
+                        # soft quality (body_score) is recorded, not gated —
+                        # gating on the 133-landmark mean froze the trackers
+                        hard_floor = 0.15
+                        body_score = stats.get("body_score") or 0.0
+                        gate = ("hard_floor" if body_score < hard_floor
+                                else "sent")
+                        if gate == "sent":
+                            sender.send(trackers)
+                        stats["gate"] = gate
+                        stats["trackers_sent"] = len(trackers) \
+                            if gate == "sent" else 0
                         stats["trackers"] = [
                             {"name": t.name, "x": round(float(t.position[0]), 3),
                              "y": round(float(t.position[1]), 3),
                              "z": round(float(t.position[2]), 3)} for t in trackers]
+                        rec = {"body_score": stats.get("body_score"),
+                               "infer_ms": stats.get("infer_ms"),
+                               "gate": gate,
+                               "trackers_sent": stats["trackers_sent"]}
+                        if trackers:
+                            rec.update({"hip_y": round(float(trackers[0].position[1]), 3),
+                                        "hip_z": round(float(trackers[0].position[2]), 3),
+                                        "r_foot_y": round(float(trackers[2].position[1]), 3)})
+                        telemetry.record(rec)
                         return annotated, stats
 
                 pose_worker = PoseWorker(camera, estimator, frame_hook=frame_hook)

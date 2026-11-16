@@ -69,7 +69,16 @@ class OSCConfig:
     enabled: bool = True
     ip: str = "127.0.0.1"         # Quest LAN IP for standalone VRChat
     port: int = 9000
-    send_head: bool = True        # head alignment channel (docs/05)
+    # head channel OFF by default: with an HMD connected, a hard-matched head
+    # position fights the real head tracking (docs/05 — it is optional)
+    send_head: bool = False
+
+
+@dataclass
+class DebugConfig:
+    enabled: bool = False         # per-frame telemetry ring + /api/debug views
+    jsonl: bool = False           # also append records to debug/telemetry.jsonl
+    pattern_seconds: float = 10.0
 
 
 @dataclass
@@ -85,6 +94,7 @@ class AppConfig:
     solve: SolveConfig = field(default_factory=SolveConfig)
     osc: OSCConfig = field(default_factory=OSCConfig)
     filt: FilterConfig = field(default_factory=FilterConfig)
+    debug: DebugConfig = field(default_factory=DebugConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
 
     @classmethod
@@ -108,6 +118,7 @@ class AppConfig:
             cfg.solve = merge("solve", cfg.solve)
             cfg.osc = merge("osc", cfg.osc)
             cfg.filt = merge("filt", cfg.filt)
+            cfg.debug = merge("debug", cfg.debug)
             cfg.server = merge("server", cfg.server)
         except FileNotFoundError:
             log.info("no config file, writing defaults to %s", path)

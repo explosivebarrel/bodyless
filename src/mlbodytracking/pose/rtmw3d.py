@@ -15,6 +15,10 @@ from mlbodytracking.ort_setup import setup_cuda_dlls
 
 log = logging.getLogger(__name__)
 
+# quality gate metric: only body joints the pipeline actually uses (face and
+# hands are frequently unseen and drag the 133-landmark mean to useless levels)
+BODY_SCORE_INDICES = [5, 6, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
+
 
 class RTMW3D:
     def __init__(self, model_path: str, det_frequency: int = 4,
@@ -61,6 +65,8 @@ class RTMW3D:
             "detected": bool(detected),
             "persons": int(len(keypoints)) if detected else 0,
             "mean_score": round(float(np.mean(scores)), 3) if detected else None,
+            "body_score": (round(float(np.mean(scores[0][BODY_SCORE_INDICES])), 3)
+                           if detected else None),
         }
         raw = {
             "keypoints": keypoints[0] if detected else None,  # (133,3) mixed units

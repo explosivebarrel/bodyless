@@ -1,0 +1,119 @@
+"""Debug/telemetry infrastructure.
+
+- Telemetry: per-frame records kept in a ring buffer (served via /api/debug)
+  and optionally appended to a JSONL file for post-session analysis.
+- TestPattern: synthetic tracker motion (figure-8 + bob) to verify the
+  VRChat OSC chain without the camera — splits "VRChat config problem" from
+  "our solve problem" (server: config debug.pattern_seconds).
+"""
+
+import json
+import logging
+import math
+import os
+import threading
+import time
+from collections import deque
+
+import numpy as np
+
+log = logging.getLogger(__name__)
+
+# body keypoints the pipeline actually uses — quality gate must not be dragged
+# down by face/hand landmarks that are often unseen
+BODY_SCORE_INDICES = [5, 6, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
+
+
+class Telemetry:
+    """Ring buffer + optional JSONL writer. Thread-safe."""
+
+    def __init__(self, maxlen: int = 900, jsonl_path: str | None = None):
+        self._lock = threading.Lock()
+        self._buf: deque[dict] = deque(maxlen=maxlen)
+        self._jsonl_path = jsonl_path
+        self.recorded_frames = 0
+        if jsonl_path:
+            os.makedirs(os.path.dirname(jsonl_path) or ".", exist_ok=True)
+            self._fh = open(jsonl_path, "a", encoding="utf-8")
+            log.info("telemetry: recording to %s", jsonl_path)
+        else:
+            self._fh = None
+
+    def record(self, record: dict) -> None:
+        record = {"t": round(time.time(), 3), **record}
+        with self._lock:
+            self._buf.append(record)
+            if self._fh is not None:
+                self._fh.write(json.dumps(record, default=float) + "\n")
+                self.recorded_frames += 1
+
+    def recent(self, n: int = 240) -> list[dict]:
+        with self._lock:
+            items = list(self._buf)[-n:]
+        return items
+
+    @property
+    def recording(self) -> bool:
+        return self._fh is not None
+
+    def enable_jsonl(self, path: str = "debug/telemetry.jsonl") -> None:
+        if self._fh is None:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            self._fh = open(path, "a", encoding="utf-8")
+            log.info("telemetry: recording to %s", path)
+
+    def disable(self) -> None:
+        if self._fh is not None:
+            self._fh.close()
+            self._fh = None
+
+    def close(self) -> None:
+        if self._fh is not None:
+            self._fh.close()
+            self._fh = None
+
+
+class TestPattern:
+    """Generates synthetic tracker positions (no camera needed).
+
+    Hips trace a figure-8 in the horizontal plane while bobbing vertically;
+    feet/knees follow below. If VRChat shows this motion, the OSC chain works
+    and any remaining issue is in the solve stage.
+    """
+
+    def __init__(self, duration_s: float = 10.0, hip_height_m: float = 1.0):
+        self.duration_s = duration_s
+        self.hip_height_m = hip_height_m
+        self._t0 = None
+
+    def active(self) -> bool:
+        return self._t0 is not None and time.time() - self._t0 < self.duration_s
+
+    def start(self) -> float:
+        self._t0 = time.time()
+        log.info("debug: OSC test pattern for %.0fs — watch VRChat", self.duration_s)
+        return self.duration_s
+
+    def trackers(self, names: tuple[str, ...]) -> list[dict]:
+        if not self.active():
+            return []
+        t = time.time() - self._t0
+        out = []
+        hip_x = 0.30 * math.sin(2 * math.pi * t / 3.0)
+        hip_z = 0.30 * math.sin(2 * math.pi * t / 1.5)   # figure-8
+        hip_y = self.hip_height_m + 0.10 * math.sin(2 * math.pi * t / 2.0)
+        leg = 0.75
+        for name in names:
+            if name == "hip":
+                p = np.array([hip_x, hip_y, hip_z])
+            elif name == "chest":
+                p = np.array([hip_x, hip_y + 0.35, hip_z])
+            elif "knee" in name:
+                side = 0.10 if name.startswith("r") else -0.10
+                p = np.array([hip_x + side, hip_y - leg / 2, hip_z])
+            else:  # feet
+                side = 0.10 if name.startswith("r") else -0.10
+                p = np.array([hip_x + side, hip_y - leg, hip_z])
+            out.append({"name": name, "x": float(p[0]), "y": float(p[1]),
+                        "z": float(p[2])})
+        return out

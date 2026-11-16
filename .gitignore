@@ -25,6 +25,7 @@ config.json
 *.local/
 captures/
 logs/
+debug/
 *.log
 
 # OS / editor

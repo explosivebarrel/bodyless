@@ -44,6 +44,20 @@ PAGE = """<!doctype html>
   Approach it &rarr; skeleton moves DOWN; walk away &rarr; moves UP.</div>
  </div>
 </div>
+<div id="row">
+ <div>
+  <div style="margin-bottom:6px">Debug</div>
+  <button onclick="fetch('/api/debug/pattern',{method:'POST'}).then(r=&gt;r.json()).then(j=&gt;msg('OSC test pattern '+j.pattern_s+'s &mdash; watch VRChat'))">OSC test pattern</button>
+  <button id="recbtn" onclick="toggleRec()">Record: off</button>
+  <div class="hint">Test pattern moves the trackers synthetically &mdash;
+  if VRChat shows the motion, the OSC chain works and any remaining issue
+  is in the solve stage.</div>
+ </div>
+ <div>
+  <canvas id="charts" width="420" height="150"></canvas>
+  <div class="hint">body_score · trackers_sent · hip_z (last ~4 min)</div>
+ </div>
+</div>
 <script>
 let down = false;
 function setStream(){
@@ -112,7 +126,43 @@ async function reloadCfg(){
   const r = await fetch('/api/config/reload', {method:'POST'});
   document.getElementById('calibmsg').textContent = JSON.stringify(await r.json());
 }
-setInterval(poll, 500); poll(); setStream();
+function msg(m){ document.getElementById('calibmsg').textContent = m; }
+async function toggleRec(){
+  const on = document.getElementById('recbtn').textContent.includes('off');
+  const r = await fetch('/api/debug/record?enable=' + on, {method:'POST'});
+  const s = await r.json();
+  document.getElementById('recbtn').textContent = s.recording ? 'Record: on' : 'Record: off';
+}
+setInterval(poll, 500); poll(); setStream(); setInterval(fetchCharts, 1000);
+async function fetchCharts(){
+  try{
+    const r = await fetch('/api/debug/telemetry'); const d = await r.json();
+    drawCharts(d.records || []);
+    const b = document.getElementById('recbtn');
+    if (b) b.textContent = d.recording ? 'Record: on' : 'Record: off';
+  }catch(e){}
+}
+function drawCharts(recs){
+  if (recs.length < 2) return;
+  const cv = document.getElementById('charts'), ctx = cv.getContext('2d');
+  ctx.clearRect(0,0,cv.width,cv.height);
+  const n = recs.length, W = cv.width, H = cv.height;
+  function curve(key, lo, hi, color, scaleRef){
+    ctx.strokeStyle = color; ctx.beginPath();
+    recs.forEach((r,i)=>{
+      const v = r[key]; if (v == null) return;
+      const x = i/(n-1)*W, y = H - ((v-lo)/(hi-lo))*(H-10) - 5;
+      i ? ctx.lineTo(x,y) : ctx.moveTo(x,y);
+    });
+    ctx.stroke();
+  }
+  curve('body_score', 0, 1, '#3c8');
+  curve('trackers_sent', 0, 6, '#f80');
+  curve('hip_z', -1, 3, '#48f');
+  ctx.fillStyle = '#3c8'; ctx.fillText('body_score', 6, 12);
+  ctx.fillStyle = '#f80'; ctx.fillText('trackers_sent', 80, 12);
+  ctx.fillStyle = '#48f'; ctx.fillText('hip_z (m)', 170, 12);
+}
 </script></body></html>"""
 
 
@@ -145,6 +195,30 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
     async def calib_reset():
         from mlbodytracking.solve.calib import reset_calibration
         return reset_calibration(solver) if solver is not None else _no_solver()
+
+    @app.post("/api/debug/pattern")
+    async def debug_pattern():
+        p = (runtime or {}).get("pattern")
+        if p is None:
+            return _no_solver()
+        return {"pattern_s": p.start()}
+
+    @app.get("/api/debug/telemetry")
+    async def debug_telemetry():
+        tel = (runtime or {}).get("telemetry")
+        return {"records": tel.recent(240) if tel is not None else [],
+                "recording": tel.recording if tel is not None else False}
+
+    @app.post("/api/debug/record")
+    async def debug_record(enable: bool = True):
+        tel = (runtime or {}).get("telemetry")
+        if tel is None:
+            return {"error": "no telemetry"}
+        if enable:
+            tel.enable_jsonl("debug/telemetry.jsonl")
+        else:
+            tel.disable()
+        return {"recording": tel.recording}
 
     @app.post("/api/config/reload")
     async def reload_config():
@@ -206,6 +280,12 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             "solve": ({"scale_m": round(solver.scale_m, 3),
                        "yaw_offset_deg": round(solver.yaw_offset_deg, 1)}
                       if solver is not None else None),
+            "debug": {
+                "pattern_active": ((runtime or {}).get("pattern") is not None
+                                   and runtime["pattern"].active()),
+                "recording": ((runtime or {}).get("telemetry") is not None
+                              and runtime["telemetry"].recording),
+            },
         }
         return payload
 
