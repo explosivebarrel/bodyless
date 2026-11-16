@@ -52,6 +52,31 @@ stage with `time.perf_counter()` + frame timestamps:
 Report FPS distribution (p50/p95), not averages. Compare model tiers
 (nano/small/base) and EPs (CUDA vs TensorRT) once running.
 
+## Measured on this machine (2026-11-16, first real numbers)
+
+Setup: RTX 5060 Ti, onnxruntime-gpu 1.23.2, CUDA 12.9 toolkit + pip
+`nvidia-cudnn-cu12 9.24`; RTMW3D-x 384×288 (352 MB fp32 ONNX) + YOLOX-m detector
+(640×640, every 4th frame); single person standing, 60-frame run, live camera.
+
+| Stage | CPU EP | CUDA EP | Budget (goal/hard) |
+|---|---|---|---|
+| det + pose per frame (median) | 116.2 ms | **20.5 ms** | 11 / 28 |
+| p95 | — | 67.1 ms | — |
+| min | 109.4 ms | 17.7 ms | — |
+| Detections | 60/60 | 60/60 | — |
+
+Notes:
+- ×5.7 speedup CUDA vs CPU; RTMW3D-x at ~50 FPS inference on CUDA fits the v1
+  budget (pose ≤ 20 ms hard) even at the heaviest tier. Smaller tiers/FP16 =
+  later optimization, not needed yet.
+- The Windows CUDA DLL dance matters: cuDNN 9/cuBLAS 12 come from pip wheels
+  (`nvidia-cudnn-cu12`, `nvidia-cublas-cu12`) whose `bin` dirs must be registered
+  via `os.add_dll_directory()` **before** the first session — implemented in
+  `src/mlbodytracking/ort_setup.py`. Trap: `site.getsitepackages()[0]` is the
+  Python base dir, not `lib/site-packages` — glob all of them.
+- Detector runs via rtmlib's `PoseTracker(Wholebody3d)`; local model bound via
+  `functools.partial` (PoseTracker forwards only mode/to_openpose/backend/device).
+
 ## Camera-side latency notes
 
 - The phone chain (scrcpy→OBS) adds real latency; for serious use a direct USB

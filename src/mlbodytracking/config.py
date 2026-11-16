@@ -21,6 +21,16 @@ class CameraConfig:
 
 
 @dataclass
+class PoseConfig:
+    enabled: bool = True
+    # RTMW3D-x, 133 whole-body 3D keypoints (docs/03). Downloaded, not committed.
+    model_path: str = "models/rtmw3d-x_384x288.onnx"
+    device: str = "cuda"          # onnxruntime execution device; CUDA EP via ort_setup
+    det_frequency: int = 4        # run person detector every N frames
+    kpt_thr: float = 0.5          # draw threshold for preview skeleton
+
+
+@dataclass
 class ServerConfig:
     host: str = "127.0.0.1"
     port: int = 8100
@@ -29,6 +39,7 @@ class ServerConfig:
 @dataclass
 class AppConfig:
     camera: CameraConfig = field(default_factory=CameraConfig)
+    pose: PoseConfig = field(default_factory=PoseConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
 
     @classmethod
@@ -38,6 +49,7 @@ class AppConfig:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
             cfg.camera = CameraConfig(**{**asdict(cfg.camera), **data.get("camera", {})})
+            cfg.pose = PoseConfig(**{**asdict(cfg.pose), **data.get("pose", {})})
             cfg.server = ServerConfig(**{**asdict(cfg.server), **data.get("server", {})})
         except FileNotFoundError:
             log.info("no config file, writing defaults to %s", path)

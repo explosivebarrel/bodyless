@@ -14,10 +14,16 @@ dependencies = [
     "numpy",
     "fastapi>=0.110",
     "uvicorn>=0.29",
+    "tqdm",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# Pose inference: install onnxruntime-gpu AND rtmlib manually — pip would pull
+# the CPU onnxruntime as rtmlib's dependency and shadow the GPU build:
+#   pip install onnxruntime-gpu
+#   pip install rtmlib --no-deps && pip install tqdm
+pose = ["onnxruntime-gpu>=1.23", "rtmlib"]
 
 [project.scripts]
 mlbodytracking = "mlbodytracking.main:main"
