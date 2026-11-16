@@ -104,34 +104,33 @@ class SkeletonSolver:
         self.depth_slew_mps = depth_slew_mps   # max hip-depth change rate
         self._z_out: float | None = None       # slew-limited output depth
         self._last_t: float | None = None
-        # apparent shoulder width: raising arms / turning the body changes it
-        # dramatically — that is a POSE change, not a distance change, so
-        # width spikes must not steer the depth estimate (user-reported:
-        # "raising arms threw all trackers around the room")
-        self._width_hist: deque[float] = deque(maxlen=15)
-        self._width_ref: float | None = None
+        # plausibility gate on the depth measurement: a sudden large jump of
+        # the measured size is a POSE change (turning, sitting), not a
+        # distance change — discard it instead of throwing the skeleton
+        self._px_hist: deque[float] = deque(maxlen=15)
+        self._px_ref: float | None = None
         self._torso_hist: deque[np.ndarray] = deque(maxlen=5)  # anti-Jackson
         self.last_metric: np.ndarray | None = None   # (133,3) world points
         self.last_hip_mid: np.ndarray | None = None
 
-    def _push_depth(self, z_raw: float | None, width_px: float | None = None,
+    def _push_depth(self, z_raw: float | None, measure_px: float | None = None,
                     t: float | None = None) -> float:
         """Hip depth with three stabilizers against pose-induced throws:
-        1. width plausibility gate: a sudden >35% change of apparent shoulder
-           width is a pose change (turn / arms), not a distance change
+        1. plausibility gate: a sudden >40% change of the measured size is a
+           pose change (turn / sit), not a distance change
         2. median over the accepted depth history
         3. slew limit (depth_slew_mps) on the final output
         """
         now = t if t is not None else time.time()
-        if width_px is not None:
-            if self._width_ref is None:
-                self._width_ref = width_px
-            elif abs(width_px - self._width_ref) > 0.35 * self._width_ref:
+        if measure_px is not None:
+            if self._px_ref is None:
+                self._px_ref = measure_px
+            elif abs(measure_px - self._px_ref) > 0.40 * self._px_ref:
                 z_raw = None                    # pose changed, distance did not
             else:
-                self._width_hist.append(width_px)
-                if len(self._width_hist) >= 10:
-                    self._width_ref = float(np.median(self._width_hist))
+                self._px_hist.append(measure_px)
+                if len(self._px_hist) >= 10:
+                    self._px_ref = float(np.median(self._px_hist))
         if z_raw is not None and 0.3 < z_raw < 8.0:
             self._z_hist.append(z_raw)
         if not self._z_hist:
@@ -187,19 +186,26 @@ class SkeletonSolver:
 
         u_hip = (k2[L_HIP][0] + k2[R_HIP][0]) / 2.0
         v_hip = (k2[L_HIP][1] + k2[R_HIP][1]) / 2.0
-        width_px = abs(float(k2[R_SHOULDER][0] - k2[L_SHOULDER][0]))
 
         z_raw = None
+        torso_px = None
         if self.depth_mode == "body_size":
-            real_w = 0.20 * self.user_height_m        # shoulder width, meters
-            if width_px > 10:
-                z_raw = real_w * fx / width_px
+            # distance from TORSO LENGTH (shoulder mid -> hip mid), NOT from
+            # shoulder width: raising arms changes the apparent shoulder span
+            # but never moves the shoulder/hip landmarks themselves
+            # (user report: arm waves threw all trackers forward and back)
+            sh_mid = (k2[L_SHOULDER] + k2[R_SHOULDER]) / 2.0
+            hp_mid = (k2[L_HIP] + k2[R_HIP]) / 2.0
+            torso_px = float(np.linalg.norm(sh_mid - hp_mid))
+            real_torso = 0.28 * self.user_height_m    # anthropometric prior
+            if torso_px > 12:
+                z_raw = real_torso * fx / torso_px
         elif self.depth_mode == "ground":
             d = self._ray_dir(u_hip, v_hip, frame_w, frame_h, fx, fy)
             if d[1] < -1e-4:
                 z_raw = (self.hip_height_m - self.camera_height_m) / d[1] \
                         * d[2]
-        Z_hip = float(np.clip(self._push_depth(z_raw, width_px, time.time()),
+        Z_hip = float(np.clip(self._push_depth(z_raw, torso_px, time.time()),
                               0.3, 8.0))
 
         hip_world = self._unproject(u_hip, v_hip, Z_hip,
