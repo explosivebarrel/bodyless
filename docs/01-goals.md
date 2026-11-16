@@ -27,15 +27,15 @@ What v1 must achieve, what it explicitly does not, and the quality bar.
 
 ### Non-functional
 
-| Target | Value | Notes |
+| Target | Value | Current state (2026-11-16) |
 |---|---|---|
-| End-to-end latency budget | ≤ 100 ms hard, ≤ 50 ms goal | camera exposure → OSC packet. VRChat applies OSC poses raw; prototype recommends camera latency ≤ 0.1 s |
-| Pose inference rate | ≥ 60 FPS on RTX (CUDA EP) | headroom for 30 FPS camera chains; RTMW3D runs in-browser on CPU, so RTX has margin |
-| Tracker jitter | no visible shake at rest | One Euro filter + rotation slerp; tuned at rest and in slow motion |
-| Feet at rest | no floor sliding/penetration | floor-plane constraint + ZUPT gate ([07](07-drift-and-fusion.md)) |
-| Startup to tracking | ≤ 30 s | including model load |
-| Config persistence | all tunables in config file | no magic constants like ju1ce's `settings 50 …` |
-| CPU load | inference on GPU; capture/decode minimal on CPU | user explicitly wants GPU + sensible CPU offload |
+| End-to-end latency budget | ≤ 100 ms hard, ≤ 50 ms goal | pose inference 17–32 ms measured (CUDA); camera chain (scrcpy→OBS) adds more; timestamps in place, full-chain measurement TODO (bench/) |
+| Pose inference rate | ≥ 60 FPS on RTX (CUDA EP) | ~30–55 FPS at RTMW3D-x fp32; FP16/smaller tier = optimization phase |
+| Tracker jitter | no visible shake at rest | One Euro + depth median/slew in place; user tuning pending |
+| Feet at rest | no floor sliding/penetration | depth stabilization done; floor clip / ZUPT gate TODO (docs/07) |
+| Startup to tracking | ≤ 30 s | observed ~15 s (model load dominant) |
+| Config persistence | all tunables in config file | camera/solve/osc/filt/anthro persisted; scale_m/yaw session-only (TODO auto-save) |
+| CPU load | inference on GPU; capture/decode minimal on CPU | inference fully on CUDA EP; CPU ~idle during inference |
 
 ### Quality bar vs the prototype (ju1ce)
 

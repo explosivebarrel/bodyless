@@ -6,69 +6,106 @@ the reading order below. Everything needed to continue is in this repo.
 
 ## Project status
 
-**Phase: research complete; implementation scaffolded and running.**
+**Phase: full pipeline implemented and stabilized; in-game validation in progress.**
+19 commits, 45/45 tests, working end-to-end: camera → CUDA pose → 6-trackers
+solve → filtered OSC to VRChat, served with a React dashboard.
 
 - ✅ Concept proven on real hardware via the ju1ce prototype (see History below)
 - ✅ Landscape / models / runtimes / protocols researched (2026-11-16, see `research/`)
-- ✅ Key stack decisions made and recorded (see Decision log below)
-- ✅ v0 scaffold: camera capture (DSHOW-first) + web preview server — `python -m mlbodytracking`
-- ✅ Pipeline: RTMW3D CUDA (19–32 ms/frame) → 6-tracker solve → One Euro
-  filter → OSC output. Verified end-to-end with a mock OSC receiver
-- ✅ Depth stabilization: median-9 + shoulder-width plausibility gate +
-  slew limit 1.2 m/s (turning/raising arms no longer throws trackers)
-- ✅ Anti-lean: torso vector median-5 + pitch clamp ~24° (no Michael Jackson)
-- ✅ Web UI: skeleton edges on isometric view, calibration buttons
-  (scale/yaw/reset), height input, mirror checkbox, OSC test pattern,
-  telemetry charts + JSONL recording
-- ✅ Anthropometry: T-pose measurement (45 frames, body_score >= 0.4 gate,
+- ✅ Key stack decisions made and recorded (see Decision log D1–D10 below)
+- ✅ Pipeline: RTMW3D CUDA (17–32 ms/frame on RTX 5060 Ti) → 6-tracker solve
+  (hips, chest, feet ×2, knees ×2) → One Euro filter → VRChat OSC
+  (`127.0.0.1:9000`). Verified end-to-end with a mock OSC receiver
+- ✅ Depth anchoring: absolute depth from torso length (body_size mode,
+  pose-independent measurement), median-9 + plausibility gate (40% size jump
+  = pose change, discard) + slew limit 1.2 m/s; ground mode and fixed mode
+  also implemented (config `solve.depth_mode`)
+- ✅ Anti-lean: torso vector median-5 + pitch clamp ~24°
+- ✅ Anthropometry: T-pose measurement (45 frames, body_score ≥ 0.4 gate,
   Drillis-Contini height normalization) + manual segment entry + height-based
-  priors; measured torso_len drives the body_size depth prior
-- ⬜ Persist calibration (scale/yaw/anthro) into config.json across restarts
+  priors; measured `torso_len` drives the body_size depth prior
+- ✅ Web UI: React 18 + TypeScript + Vite dashboard (`web/`, build → `web/dist`,
+  served by FastAPI): camera preview with auto-reconnect, requested vs actual
+  resolution with live Apply, mirror checkbox, isometric skeleton view with
+  edges, telemetry SVG charts, calibration buttons, anthropometry panel
+  (measure T-pose / per-segment manual input / reset), debug panel (OSC test
+  pattern, JSONL recording), live trackers table
+- ✅ Restart-friendly runtime: port takeover of our own stale instances
+  (`port.py`), reconnecting frontend, `POST /api/config/reload`
+- ✅ Debug infrastructure: telemetry ring (240 frames) + JSONL recording,
+  OSC test pattern (own thread, works without camera), body_score gate
+  (14 body joints, hard floor 0.15)
+- ⬜ Persist calibration (scale/yaw/anthro state) into config.json across restarts
 - ⬜ One Euro parameter sliders in web UI
-- ⬜ In-game VRChat validation: left/right identity mapping re-tested after
-  flip_x revert; Tracker: System -> Auto-center -> Calibrate
-- ⬜ Phase 2: OpenVR virtual-tracker driver, elbows, IMU/ToF fusion
-- ⬜ Benchmarks vs prototype
-- ⬜ Phase 2: OpenVR virtual-tracker driver, elbows, IMU/ToF fusion
+- ⬜ **In-game VRChat validation** (user): Tracker: System → Auto-center →
+  Calibrate; left/right identity mapping re-test after flip_x revert
+- ⬜ Benchmarks vs prototype; FP16 / smaller RTMW3D tier profiling
+- ⬜ Phase 2: OpenVR virtual-tracker driver (VirtualMotionTracker template),
+  elbow trackers, bone-length constraints on live keypoints, IMU/ToF fusion,
+  side-turn depth (extra signals)
 
 ## Reading order
 
 1. [01-goals.md](01-goals.md) — what v1 must achieve
-2. [06-architecture.md](06-architecture.md) — how we intend to build it
+2. [06-architecture.md](06-architecture.md) — how it is built (pipeline, modules, config)
 3. [05-vrchat-osc.md](05-vrchat-osc.md) — the output protocol, exact facts
-4. [03-pose-models.md](03-pose-models.md) + [04-inference-runtime.md](04-inference-runtime.md) — the ML core
+4. [03-pose-models.md](03-pose-models.md) + [04-inference-runtime.md](04-inference-runtime.md) — the ML core (measured numbers)
 5. [02-landscape.md](02-landscape.md) — what exists, what we may borrow (license map)
 6. [07-drift-and-fusion.md](07-drift-and-fusion.md) — the hard problems and future options
 7. `research/*.md` — raw reports with primary-source links when details are needed
+
+## Quick start (daily operation)
+
+1. Camera chain: scrcpy window → OBS (virtual camera running, active scene =
+   window capture) → aspect must match (portrait: scrcpy `--orientation=90`,
+   OBS canvas 720×1280, our Apply 720×1280).
+2. Server: `cd X:\Games\VRCHAT_TOOLS\BodyTracking\MLBodyTracking && python -m mlbodytracking`
+   (auto-kills our stale instance on port 8100; UI at http://127.0.0.1:8100/).
+3. Stand fully in frame → check `body_score` on the chart, `trackers_sent: 6`.
+4. Web UI: set height → Measure T-pose → Calibrate scale → Calibrate yaw.
+5. VRChat: OSC enabled (it listens on UDP 9000), Settings → Tracking & IK →
+   Tracker Model: **Tracker: System** → Auto-center OSC Trackers →
+   Quick Menu → Options → Calibrate (one-pose flow).
+6. Debug: **OSC test pattern** button verifies the VRChat OSC chain without
+   the camera; **Record** writes `debug/telemetry.jsonl` for offline analysis.
 
 ## Mission
 
 Markerless full-body tracking (FBT) for VRChat from a single camera, replacing the
 dormant ju1ce prototype: more trackers (6 vs 3), modern GPU-accelerated 3D pose
-model (RTMW3D vs legacy BlazePose), better latency, maintainable codebase, web UI
-instead of Tkinter. Output over VRChat OSC (PC + standalone Quest), OpenVR driver later.
+model (RTMW3D vs legacy BlazePose), better latency, maintainable codebase, React web UI.
+Output over VRChat OSC (PC + standalone Quest), OpenVR driver later.
 
 ## Author / hardware context
 
 The project is personal; the target machine and play setup matter for testing:
 
-- **HMD**: Meta Quest 3S, used in PCVR via Link / Virtual Desktop (SteamVR). User
-  mostly plays standing in one spot, facing the camera.
-- **GPU**: NVIDIA RTX (CUDA EP is the primary target; TensorRT EP optional).
+- **HMD**: Meta Quest 3S, used in PCVR via Link / Virtual Desktop. User mostly
+  plays standing in one spot, facing the camera. VRChat from **Steam** (PC build).
+- **GPU**: NVIDIA RTX 5060 Ti, driver 621.24, CUDA toolkit 12.9 installed;
+  cuDNN 9.24 / cuBLAS via pip nvidia wheels (`ort_setup.py` registers their
+  DLL dirs before the first ORT session — required).
 - **Camera chain (proven working)**: Samsung Galaxy S24 (SM-S931B, Android 17) →
   scrcpy 5.0.1 over Wi-Fi ADB (`--video-source=camera --camera-id=0
   --camera-zoom=0.6` — id 0 is the logical multicam holding the ultrawide;
   `--orientation=90` for portrait) → OBS Studio (window capture, canvas matched to
   source aspect) → **OBS Virtual Camera**. Any USB webcam works too.
+  User's real height: 1.85 m (set via web UI, lives in `anthro.user_height_m`).
 - **Camera capture gotcha (Windows)**: OBS Virtual Camera is a DirectShow filter.
   OpenCV must open it with `cv2.CAP_DSHOW`; the default MSMF backend returns zero
   frames from it (symptom: FPS counter ticks, frames are black). This cost us a
   full debugging session — see History.
 - **Working camera index on this machine**: `4` (shifts after reboots; detect via
-  enumeration script, reference: `X:\Games\VRCHAT_TOOLS\BodyTracking\find_camera.py`).
-- **Python**: 3.10 global install. OpenCV 5.x, mediapipe 0.10.14 (legacy API pinned),
-  scipy, python-osc, flask, matplotlib are installed globally. NOTE: user-site
-  (`%APPDATA%\Python`) is on the path for normal runs but excluded under `python -I`.
+  `scripts/find_camera.py` or the reference one level up).
+- **Python**: 3.10 global install, project installed editable
+  (`pip install -e .`). onnxruntime-**gpu** 1.23.2 + `rtmlib --no-deps`
+  (plain rtmlib install pulls CPU onnxruntime and shadows the GPU build —
+  documented in pyproject extras `pose`). mediapipe 0.10.14 pinned only for
+  the ju1ce prototype harness. NOTE: user-site (`%APPDATA%\Python`) is on the
+  path for normal runs but excluded under `python -I`.
+- **Node**: v22 via fnm, not on PATH in Git Bash — use
+  `export PATH="/c/Users/BlackX/AppData/Roaming/fnm/aliases/default:$PATH"`
+  then `node.exe <script>` (npm-cli.js needs node resolvable from PATH).
 - **Region quirks**: Iriun/DroidCam unavailable; that's why the scrcpy+OBS chain exists.
 
 ## History (how we got here)
@@ -92,6 +129,19 @@ The project is personal; the target machine and play setup matter for testing:
    OSC implementation, calibration math, 13 gotchas) and the 2025-26 SOTA landscape
    (models, runtimes, projects, OSC protocol spec, fusion techniques, licenses).
    Both raw reports are in `research/`; distilled into docs 01-07.
+7. Implementation milestones (commits in order): scaffold → RTMW3D CUDA
+   (×5.7 vs CPU) → 6-tracker solve + OSC → One Euro + calibration + port
+   takeover → ground-plane depth → body_size depth mode → debug infra +
+   body_score gate (fixed "frozen trackers") → chest at sternum + mirror +
+   isometric view → depth stabilization (torso-length measurement after the
+   "arm waves throw trackers" report; median + plausibility gate + slew;
+   anti-lean torso) → anthropometry (T-pose measurement + manual profile) →
+   live resolution control → **React web UI** (inline HTML page retired).
+8. In-game validation started: VRChat listens on UDP 9000 (OSC enabled),
+   trackers visible in-world as boxes. Known fixed issue: the old
+   133-landmark mean gate froze sends (face/hands dragged it down) — replaced
+   by body_score. Remaining: full in-game calibration pass with the new
+   stable solve.
 
 Full operational runbook of the prototype chain: `X:\Games\VRCHAT_TOOLS\BodyTracking\SETUP-FBT.md`.
 
@@ -106,33 +156,34 @@ Full operational runbook of the prototype chain: `X:\Games\VRCHAT_TOOLS\BodyTrac
 | D5 | 6 trackers in v1: hips, chest, feet ×2, knees ×2 | Big step over ju1ce's 3; still within VRChat's "fewer trackers track better" guidance; elbows (8) wait for accuracy | 2026-11-16 |
 | D6 | Docs in English, code/comments in English | Standard repo style | 2026-11-16 |
 | D7 | Research sources: open-source + publicly documented RE only | No leaked proprietary code analysis (legal) | 2026-11-16 |
-| D8 | Web UI (browser) for config/calibration, Tkinter dropped | SlimeVR-style; remote-controllable from Quest browser like ju1ce's flask webui did | 2026-11-16 |
+| D8 | Web UI (browser) for config/calibration, Tkinter dropped → now React+TS+Vite in web/, built to dist and served by FastAPI | SlimeVR-style; remote-controllable from Quest browser; proper frontend for a proper project | 2026-11-16 |
 | D9 | Restart-friendly runtime: port takeover of our own stale instances + reconnecting frontend + `POST /api/config/reload` | Restarts must never require manual process cleanup; browser tab stays open across server restarts; foreign apps holding the port are never killed (server falls to a neighbor port and logs the new URL) | 2026-11-16 |
+| D10 | Depth from torso length (body_size), not shoulder width; plausibility gate + median + slew on top | Arms/pose changes collapse apparent shoulder width and threw all trackers; torso length is pose-independent for arm motion; gates handle turn/sit | 2026-11-16 |
+| D11 | Anthropometry profile (T-pose measure + manual entry) over guessed priors | User-proposed, standard mocap practice (SlimeVR body proportions): measured torso_len feeds the depth prior; segments stored with per-segment source | 2026-11-16 |
+| D12 | send_head=false default | With an HMD connected, a hard-matched zero head position fights the real head tracking (docs/05) | 2026-11-16 |
 
-## Roadmap / next steps (for the next session)
+## Roadmap / next steps
 
-1. ✅ Scaffold Python package: src-layout, editable install, `python -m mlbodytracking`
-   serves camera preview at `http://127.0.0.1:8100/` (fastapi+uvicorn; deps pinned in pyproject).
-2. ✅ Capture module: DirectShow-first camera abstraction (MSMF gotcha handled),
-   auto-reconnect, grab timestamps from the start (OSC has none — latency
-   compensation is ours).
-3. ✅ Pose module: RTMW3D via ONNX through rtmlib (`pip install rtmlib --no-deps` —
-   its normal dep pull would shadow onnxruntime-gpu with the CPU build); CUDA DLL
-   registration in `ort_setup.py`; person = largest detection (single-user).
-4. ✅ Skeleton mapping + OSC: `solve/skeleton.py` (pinhole unprojection of image
-   2D + root-relative z with clamps), `output/osc.py` (Unity-LH passthrough +
-   Euler ZXY degrees; python-osc bundles), 6 trackers to `127.0.0.1:9000`.
-   **NEXT user step: in-game validation** (enable OSC in VRChat, Quick-menu FBT
-   calibration; swap_feet/yaw_offset config flags exist for quick fixes).
-5. Anchoring: hip-relative 3D → world via head-tracker anchor + camera mount
-   assumptions (details in [07-drift-and-fusion.md](07-drift-and-fusion.md)).
-6. Filter: One Euro on positions, slerp on rotations; foot-contact ZUPT gate.
-7. OSC sender: exact protocol per [05-vrchat-osc.md](05-vrchat-osc.md).
-8. Web UI + calibration flow; benchmark vs ju1ce prototype (FPS, latency, tracker count).
+1. **In-game validation (user, next)**: Tracker: System → Auto-center →
+   Calibrate; check left/right mapping (flip_x is `false` now — if swapped in
+   game, set `solve.flip_x: true` and Reload), lean, feet placement; report
+   per-symptom.
+2. Persist calibration state (scale_m, yaw_offset_deg, anthropro segments are
+   already persisted; scale/yaw are session-only) — auto-save on change.
+3. One Euro sliders (min_cutoff/beta/rot_alpha) in web UI.
+4. Foot ground constraints (floor clip, ZUPT-style stance gating from
+   keypoint velocity — docs/07).
+5. Benchmarks vs prototype; FP16 / smaller RTMW3D tier if latency budget needs it.
+6. Phase 2: OpenVR driver (VirtualMotionTracker template), elbow trackers
+   (8 total; arm segments already measured by anthro), IMU/ToF fusion,
+   side-turn depth handling.
 
 ## Conventions
 
 - Language: docs/comments/code in English; conversations with the author in Russian.
 - Commit style: conventional commits (`feat:`, `docs:`, `fix:` …).
-- Weights are downloaded, never committed (`.gitignore`).
+- Weights are downloaded, never committed (`.gitignore`); `web/node_modules`
+  and `web/dist` are not committed either.
+- Tests: `python -m pytest tests/` — 45 passing; hardware smoke test skips
+  when the camera is offline.
 - Keep this file updated — it is the cross-session handoff point.
