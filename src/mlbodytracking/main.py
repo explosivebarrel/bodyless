@@ -166,7 +166,11 @@ def main() -> None:
                     stats["trackers"] = [
                         {"name": t.name, "x": round(float(t.position[0]), 3),
                          "y": round(float(t.position[1]), 3),
-                         "z": round(float(t.position[2]), 3)} for t in trackers]
+                         "z": round(float(t.position[2]), 3),
+                         "qx": round(float(t.quat_xyzw[0]), 3),
+                         "qy": round(float(t.quat_xyzw[1]), 3),
+                         "qz": round(float(t.quat_xyzw[2]), 3),
+                         "qw": round(float(t.quat_xyzw[3]), 3)} for t in trackers]
                     rec = {"body_score": stats.get("body_score"),
                            "infer_ms": stats.get("infer_ms"),
                            "gate": gate,

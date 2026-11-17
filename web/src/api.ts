@@ -3,6 +3,10 @@ export interface Tracker {
   x: number;
   y: number;
   z: number;
+  qx?: number;
+  qy?: number;
+  qz?: number;
+  qw?: number;
 }
 
 export interface CameraStatus {

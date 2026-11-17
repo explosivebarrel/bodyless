@@ -1,18 +1,52 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Tracker } from "../api";
 
 const COLORS: Record<string, string> = {
-  hip: "#ff4444",
-  chest: "#ffaa00",
-  r_foot: "#44ff44",
-  l_foot: "#44ffaa",
-  r_knee: "#44aaff",
-  l_knee: "#aa88ff",
+  hip: "#ff4444", chest: "#ffaa00", r_foot: "#44ff44", l_foot: "#44ffaa",
+  r_knee: "#44aaff", l_knee: "#aa88ff", r_ankle: "#66d9ff", l_ankle: "#ff7dd4",
 };
 
-/** Isometric view: floor grid, real camera position, skeleton with edges. */
+const CAM = { x: 0, y: 1.2, z: 0 };
+const DEFAULT_PERSON = { x: 0, y: 1.0, z: 2.5 };
+const AXES_LEN = 0.18; // meters
+
+const clamp = (v: number, lo: number, hi: number) =>
+  Math.min(hi, Math.max(lo, v));
+
+function quatToMat(qx: number, qy: number, qz: number, qw: number) {
+  const x2 = qx + qx, y2 = qy + qy, z2 = qz + qz;
+  const xx = qx * x2, xy = qx * y2, xz = qx * z2;
+  const yy = qy * y2, yz = qy * z2, zz = qz * z2;
+  const wx = qw * x2, wy = qw * y2, wz = qw * z2;
+  return [
+    [1 - (yy + zz), xy - wz, xz + wy],
+    [xy + wz, 1 - (xx + zz), yz - wx],
+    [xz - wy, yz + wx, 1 - (xx + yy)],
+  ];
+}
+
+/** Isometric view: orbit camera (drag), zoom (wheel), pivot auto-placed
+ * halfway between the camera and the person, optional tracker axes
+ * (yellow = tracker forward, green = tracker up). */
 export function IsoView({ trackers }: { trackers: Tracker[] }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const [yaw, setYaw] = useState(Math.PI * 0.25);
+  const [pitch, setPitch] = useState(0.45);
+  const [zoom, setZoom] = useState(1);
+  const [axes, setAxes] = useState(true);
+  const drag = useRef<{ x: number; y: number } | null>(null);
+
+  // non-passive wheel handler: the page must not scroll while zooming
+  useEffect(() => {
+    const cv = ref.current;
+    if (!cv) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      setZoom((z) => clamp(z * (e.deltaY > 0 ? 0.88 : 1.14), 0.25, 10));
+    };
+    cv.addEventListener("wheel", onWheel, { passive: false });
+    return () => cv.removeEventListener("wheel", onWheel);
+  }, []);
 
   useEffect(() => {
     const cv = ref.current;
@@ -28,32 +62,60 @@ export function IsoView({ trackers }: { trackers: Tracker[] }) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
 
-    const scale = 55;
-    const cx = W / 2;
-    const floorY = H - 45;
-    const A = Math.PI / 4;
-    const ca = Math.cos(A), sa = Math.sin(A);
-    const proj = (x: number, y: number, z: number): [number, number] => {
-      const ex = x * ca + z * sa;
-      const ez = z * ca - x * sa;
-      return [cx + ex * scale, floorY - y * scale * 0.85 + ez * scale * 0.35];
+    // pivot: halfway between camera and the person (live hip if tracked)
+    const hip = trackers.find((t) => t.name === "hip");
+    const person = hip
+      ? { x: hip.x, y: Math.max(hip.y, 0.4), z: hip.z }
+      : DEFAULT_PERSON;
+    const pivot = {
+      x: (CAM.x + person.x) / 2,
+      y: (CAM.y + person.y) / 2,
+      z: (CAM.z + person.z) / 2,
     };
 
-    // floor grid 0.5 m
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const view = (x: number, y: number, z: number): [number, number] => {
+      const dx = x - pivot.x, dy = y - pivot.y, dz = z - pivot.z;
+      const x1 = dx * cy + dz * sy;
+      const z1 = -dx * sy + dz * cy;
+      return [x1, dy * cp - z1 * sp];
+    };
+
+    // auto-fit: both anchors stay in frame, zoom is a user multiplier
+    const camV = view(CAM.x, CAM.y, CAM.z);
+    const perV = view(person.x, person.y, person.z);
+    const radius = Math.max(
+      Math.hypot(camV[0], camV[1]), Math.hypot(perV[0], perV[1]), 0.9);
+    const scale = ((H * 0.36) / radius) * zoom;
+    const cx = W / 2, cy0 = H * 0.55;
+    const proj = (x: number, y: number, z: number): [number, number] => {
+      const [vx, vy] = view(x, y, z);
+      return [cx + vx * scale, cy0 - vy * scale];
+    };
+
+    // floor grid, 0.5 m, centered on the pivot
     ctx.strokeStyle = "#2c2c2c";
     ctx.lineWidth = 1;
-    for (let g = -2; g <= 2; g += 0.5) {
-      let a = proj(g, 0, -2), b = proj(g, 0, 2);
+    const gz = Math.round(pivot.z * 2) / 2;
+    for (let g = -2.5; g <= 2.5; g += 0.5) {
+      let a = proj(pivot.x + g, 0, gz - 2.5);
+      let b = proj(pivot.x + g, 0, gz + 2.5);
       ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
-      a = proj(-2, 0, g); b = proj(2, 0, g);
+      a = proj(pivot.x - 2.5, 0, gz + g);
+      b = proj(pivot.x + 2.5, 0, gz + g);
       ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
     }
 
-    // camera at its real world position (0, 1.2, 0)
-    const cp = proj(0, 1.2, 0);
+    // camera box + view direction
+    const cp2 = proj(CAM.x, CAM.y, CAM.z);
     ctx.fillStyle = "#4488ff";
-    ctx.fillRect(cp[0] - 12, cp[1] - 5, 24, 10);
-    ctx.fillText("camera", cp[0] - 18, cp[1] - 9);
+    ctx.fillRect(cp2[0] - 10, cp2[1] - 4, 20, 8);
+    ctx.fillStyle = "#77aaff";
+    ctx.fillText("camera", cp2[0] - 16, cp2[1] - 8);
+    const cd = proj(CAM.x, CAM.y, CAM.z + 0.5);
+    ctx.strokeStyle = "#4488ff";
+    ctx.beginPath(); ctx.moveTo(cp2[0], cp2[1]); ctx.lineTo(cd[0], cd[1]); ctx.stroke();
 
     const byName: Record<string, Tracker> = {};
     for (const t of trackers) byName[t.name] = t;
@@ -72,25 +134,72 @@ export function IsoView({ trackers }: { trackers: Tracker[] }) {
       const pb = proj(byName[b].x, byName[b].y, byName[b].z);
       ctx.beginPath(); ctx.moveTo(pa[0], pa[1]); ctx.lineTo(pb[0], pb[1]); ctx.stroke();
     }
+
+    // tracker axes: forward = rotation +X, up = rotation +Y
+    if (axes) {
+      ctx.lineWidth = 2;
+      for (const t of trackers) {
+        if (t.qw == null || t.qx == null || t.qy == null || t.qz == null)
+          continue;
+        const m = quatToMat(t.qx, t.qy, t.qz, t.qw);
+        for (const [col, color] of [[0, "#ffd24d"], [1, "#7dff7d"]] as const) {
+          const tip = proj(t.x + m[0][col] * AXES_LEN,
+                           t.y + m[1][col] * AXES_LEN,
+                           t.z + m[2][col] * AXES_LEN);
+          const base = proj(t.x, t.y, t.z);
+          ctx.strokeStyle = color;
+          ctx.beginPath(); ctx.moveTo(base[0], base[1]);
+          ctx.lineTo(tip[0], tip[1]); ctx.stroke();
+        }
+      }
+    }
     ctx.lineWidth = 1;
 
-    const colors: Record<string, string> = {
-      hip: "#ff4444", chest: "#ffaa00", r_foot: "#44ff44",
-      l_foot: "#44ffaa", r_knee: "#44aaff", l_knee: "#aa88ff",
-    };
     for (const t of trackers) {
+      const isAnkle = t.name.endsWith("_ankle");
       const [x, y] = proj(t.x, t.y, t.z);
-      ctx.fillStyle = colors[t.name] || "#fff";
-      ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fill();
+      ctx.fillStyle = COLORS[t.name] || "#fff";
+      ctx.beginPath(); ctx.arc(x, y, isAnkle ? 3.5 : 6, 0, 7); ctx.fill();
       ctx.fillStyle = "#ddd";
       ctx.fillText(t.name, x + 8, y + 3);
     }
-  }, [trackers]);
+  }, [trackers, yaw, pitch, zoom, axes]);
 
   return (
-    <canvas
-      ref={ref}
-      style={{ width: 360, height: 330, background: "#181818", borderRadius: 6 }}
-    />
+    <div>
+      <canvas
+        ref={ref}
+        width={360}
+        height={330}
+        style={{ width: 360, height: 330, background: "#181818", borderRadius: 6,
+                 cursor: "grab", touchAction: "none", display: "block" }}
+        onPointerDown={(e) => {
+          drag.current = { x: e.clientX, y: e.clientY };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          if (!drag.current) return;
+          const dx = e.clientX - drag.current.x;
+          const dy = e.clientY - drag.current.y;
+          drag.current = { x: e.clientX, y: e.clientY };
+          setYaw((a) => a + dx * 0.01);
+          setPitch((p) => clamp(p + dy * 0.01, -1.35, 1.35));
+        }}
+        onPointerUp={() => { drag.current = null; }}
+        onDoubleClick={() => {
+          setYaw(Math.PI * 0.25);
+          setPitch(0.45);
+          setZoom(1);
+        }}
+      />
+      <div className="row" style={{ marginTop: 6 }}>
+        <label className="check">
+          <input type="checkbox" checked={axes}
+                 onChange={(e) => setAxes(e.target.checked)} />
+          tracker axes
+        </label>
+        <span className="hint">drag: orbit · wheel: zoom · dbl-click: reset</span>
+      </div>
+    </div>
   );
 }

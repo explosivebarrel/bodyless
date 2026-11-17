@@ -105,8 +105,9 @@ export default function App() {
           <Panel title="Skeleton (isometric)">
             <IsoView trackers={pose?.trackers ?? []} />
             <div className="hint">
-              mirrored self-view: your left = canvas left; walk toward the
-              camera icon to test depth
+              view orbits around the camera↔person midpoint; yellow = tracker
+              forward, green = tracker up; walk toward the camera icon to
+              test depth
             </div>
           </Panel>
           <TelemetryPanel telemetry={telemetry} />
