@@ -216,6 +216,12 @@ export function PhoneSettingsModal({
         {tiltMsg && <span className="hint">{tiltMsg}</span>}
       </div>
       <div className="hint">
+        tilt = pitch (camera down/up from gravity) + roll (lean around the
+        view axis; ~0 for a level stand). Press it AFTER the phone is on its
+        stand — a flat phone refuses to apply. Yaw is not measurable from an
+        accelerometer and VRChat calibration absorbs it anyway.
+      </div>
+      <div className="hint">
         Apply restarts the phone stream with these settings (persisted).
         Camera/zoom changes shift the real focal length — re-run FOV
         calibration afterwards.

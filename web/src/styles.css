@@ -189,3 +189,7 @@ canvas { max-width: 100%; }
 }
 .toast.ok { border-left-color: var(--ok); }
 .toast.error { border-left-color: var(--bad); color: #ffcdd2; }
+
+.steps { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text); }
+.steps b { color: var(--accent); }
+.steps i { color: var(--blue); font-style: normal; }

@@ -104,14 +104,30 @@ export function CalibrationPanel({
       toast("invalid anchor distance", "error");
       return;
     }
-    act(() => api.calibFov(d),
-      (r) => `FOV calibrated: ${(r as { fov_deg?: number }).fov_deg}°`);
+    act(() => api.calibFov(d), (raw) => {
+      const r = raw as { fov_deg?: number; spread_deg?: number };
+      const spread = r.spread_deg ?? 0;
+      return `FOV calibrated: ${r.fov_deg}°`
+        + (spread > 5 ? ` — spread ${spread}° is wide: stand still, try again`
+                      : ` (spread ${spread}°)`);
+    });
   };
 
   const shown = h !== "" ? h : height != null ? String(height) : "";
 
   return (
     <Panel title="Calibration" collapsible={collapsible} defaultOpen={defaultOpen}>
+      <div className="section-title">Order (do the steps in this sequence)</div>
+      <div className="steps">
+        <div><b>1.</b> put the phone on its stand → Camera panel → <i>Read phone tilt</i> (applies pitch/roll)</div>
+        <div><b>2.</b> set cam height = the real lens height → Apply</div>
+        <div><b>3.</b> set anchor m = the distance you will stand at → Apply</div>
+        <div><b>4.</b> stand ON the anchor → Calibrate FOV (re-run after any camera/zoom change)</div>
+        <div><b>5.</b> stand straight → Calibrate scale</div>
+        <div><b>6.</b> face the camera → Calibrate yaw</div>
+      </div>
+
+      <div className="sep" />
       <div className="section-title">Body</div>
       <div className="row">
         <span>height, m</span>
