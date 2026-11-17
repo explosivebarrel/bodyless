@@ -256,6 +256,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         clamps = {
             "camera_height_m": (0.2, 3.0),
             "camera_pitch_deg": (-45.0, 45.0),
+            "camera_roll_deg": (-45.0, 45.0),
             "hip_height_m": (0.3, 1.5),
             "hip_depth_m": (0.5, 8.0),
             "dz_gain": (0.5, 4.0),
@@ -313,6 +314,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         s.depth_mode = c.depth_mode
         s.camera_height_m = c.camera_height_m
         s.camera_pitch_deg = c.camera_pitch_deg
+        s.camera_roll_deg = c.camera_roll_deg
         s.hip_depth_m = c.hip_depth_m
         s.hip_height_m = c.hip_height_m
         s.yaw_offset_deg = c.yaw_offset_deg
@@ -483,14 +485,25 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             return JSONResponse({"error": "gravity sensor not found in "
                                           "dumpsys output", "gravity": None},
                                 status_code=409)
-        n = (g[0] ** 2 + g[1] ** 2 + g[2] ** 2) ** 0.5
         import math
+        n = (g[0] ** 2 + g[1] ** 2 + g[2] ** 2) ** 0.5
         # TYPE_GRAVITY points UP (accelerometer convention); the rear camera
         # is the -Z screen axis, so camera pitch (down positive) =
         # asin(gz/|g|). Invariant to landscape/portrait rotation about Z.
         pitch = math.degrees(math.asin(max(-1.0, min(1.0, g[2] / n))))
+        # roll: angle between the IMAGE up direction (depends on the scrcpy
+        # orientation setting) and the in-plane gravity projection. Gravity
+        # constrains exactly two axes — pitch + roll; yaw is unobservable
+        # without a magnetometer (and VRChat calibration absorbs it anyway).
+        up_img = {0: (0.0, 1.0), 90: (1.0, 0.0),
+                  180: (0.0, -1.0), 270: (-1.0, 0.0)}[
+            int(cfg.source.orientation) % 360]
+        cross = up_img[0] * g[1] - up_img[1] * g[0]
+        dot = up_img[0] * g[0] + up_img[1] * g[1]
+        roll = math.degrees(math.atan2(cross, dot))
         return {"serial": serial, "gravity": g,
-                "pitch_deg_est": round(pitch, 1)}
+                "pitch_deg_est": round(pitch, 1),
+                "roll_deg_est": round(roll, 1)}
 
     @app.get("/api/source/cameras")
     async def source_cameras():
@@ -592,6 +605,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                        "fov_deg": solver.fov_deg,
                        "camera_height_m": solver.camera_height_m,
                        "camera_pitch_deg": solver.camera_pitch_deg,
+                       "camera_roll_deg": solver.camera_roll_deg,
                        "hip_height_m": solver.hip_height_m,
                        "hip_depth_m": solver.hip_depth_m,
                        "dz_gain": solver.dz_gain}

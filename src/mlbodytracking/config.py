@@ -71,6 +71,7 @@ class SolveConfig:
     depth_mode: str = "body_size"   # body_size | ground | fixed (see docs/07)
     camera_height_m: float = 1.2    # ground mode: camera above the floor
     camera_pitch_deg: float = 0.0   # ground mode: positive = looking down
+    camera_roll_deg: float = 0.0    # camera rotation about the view axis
     hip_height_m: float = 1.0       # hips above the floor, standing
     hip_depth_m: float = 2.5        # fixed mode / fallback depth
     yaw_offset_deg: float = 0.0

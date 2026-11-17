@@ -443,3 +443,26 @@ def test_parse_gravity():
     g = _parse_gravity(text)
     assert g is not None and abs(g[2] - 9.8) < 0.01, g
     assert _parse_gravity("nothing here") is None
+
+
+def test_camera_roll_endpoint_and_solver(app_client):
+    """roll: geometry endpoint applies it; the solver ray tilts sideways."""
+    client, runtime, _ = app_client
+    res = client.post("/api/config/camera-geometry", json={
+        "camera_roll_deg": 10.0})
+    assert res.status_code == 200
+    solver = runtime["solver"]
+    assert solver.camera_roll_deg == pytest.approx(10.0)
+
+    import math
+    # a ray through the RIGHT edge center pixel: roll 10° tilts it up
+    d = solver._ray_dir(1279, 360, 1280, 720, 423.6, 423.6)
+    assert d[1] > 0, d                     # right side of image looks higher
+    # center pixel stays on the view axis
+    d = solver._ray_dir(640, 360, 1280, 720, 423.6, 423.6)
+    assert abs(d[1]) < 1e-9 and abs(d[0]) < 1e-9, d
+    # pitch still works after roll
+    solver.camera_roll_deg = 0.0
+    solver.camera_pitch_deg = 10.0
+    d = solver._ray_dir(640, 360, 1280, 720, 423.6, 423.6)
+    assert d[1] < 0                        # looking down

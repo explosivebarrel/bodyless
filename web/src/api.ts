@@ -100,6 +100,7 @@ export interface SolveStatus {
   fov_deg?: number;
   camera_height_m?: number;
   camera_pitch_deg?: number;
+  camera_roll_deg?: number;
   hip_height_m?: number;
   hip_depth_m?: number;
   dz_gain?: number;
@@ -209,7 +210,7 @@ export const api = {
   calibFov: (distance: number) =>
     post<{ fov_deg?: number; error?: string }>(`/api/calib/fov?distance_m=${distance}`),
   phoneTilt: () =>
-    get<{ serial: string; gravity: [number, number, number]; pitch_deg_est: number }>("/api/source/phone-tilt"),
+    get<{ serial: string; gravity: [number, number, number]; pitch_deg_est: number; roll_deg_est: number }>("/api/source/phone-tilt"),
   steamvrCalibrate: () =>
     post<{ success?: boolean; error?: string; scale?: number; yaw_deg?: number; hmd_height_m?: number }>(
       "/api/steamvr/calibrate"

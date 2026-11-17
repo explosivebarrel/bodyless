@@ -24,6 +24,7 @@ export function CalibrationPanel({
   // camera geometry inputs: empty string = follow what the server runs now
   const [camH, setCamH] = useState("");
   const [pitch, setPitch] = useState("");
+  const [roll, setRoll] = useState("");
   const [hipH, setHipH] = useState("");
   const [anchor, setAnchor] = useState("");
   const [dzGain, setDzGain] = useState("");
@@ -35,6 +36,7 @@ export function CalibrationPanel({
     for (const [k, v] of [
       ["camera_height_m", geomVal(camH, cur.camera_height_m)],
       ["camera_pitch_deg", geomVal(pitch, cur.camera_pitch_deg)],
+      ["camera_roll_deg", geomVal(roll, cur.camera_roll_deg)],
       ["hip_height_m", geomVal(hipH, cur.hip_height_m)],
       ["hip_depth_m", geomVal(anchor, cur.hip_depth_m)],
       ["dz_gain", geomVal(dzGain, cur.dz_gain)],
@@ -129,6 +131,12 @@ export function CalibrationPanel({
         <span className="hint">pitch °</span>
         <input className="num" value={pitch} placeholder={cur.camera_pitch_deg != null ? String(cur.camera_pitch_deg) : "0"}
                onChange={(e) => setPitch(e.target.value)} />
+      </div>
+      <div className="row">
+        <span className="hint">roll °</span>
+        <input className="num" value={roll} placeholder={cur.camera_roll_deg != null ? String(cur.camera_roll_deg) : "0"}
+               onChange={(e) => setRoll(e.target.value)} />
+        <span className="hint">camera lean sideways</span>
       </div>
       <div className="row">
         <span className="hint">hip height</span>

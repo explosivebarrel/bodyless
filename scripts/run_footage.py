@@ -131,6 +131,7 @@ def main() -> None:
         fov_deg=config.solve.fov_deg, depth_mode=config.solve.depth_mode,
         camera_height_m=config.solve.camera_height_m,
         camera_pitch_deg=config.solve.camera_pitch_deg,
+        camera_roll_deg=config.solve.camera_roll_deg,
         hip_depth_m=config.solve.hip_depth_m,
         hip_height_m=config.solve.hip_height_m,
         yaw_offset_deg=config.solve.yaw_offset_deg,

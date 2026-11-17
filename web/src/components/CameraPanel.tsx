@@ -136,7 +136,7 @@ export function CameraPanel({
     setTiltMsg(null);
     try {
       const r = await api.phoneTilt();
-      setTiltMsg(`pitch ${r.pitch_deg_est}° — enter it in Calibration → Camera geometry`);
+      setTiltMsg(`pitch ${r.pitch_deg_est}° · roll ${r.roll_deg_est}° — enter both in Calibration → Camera geometry`);
     } catch (e) {
       setTiltMsg(String(e));
     }

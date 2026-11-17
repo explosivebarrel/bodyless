@@ -74,6 +74,7 @@ def _rot_from_triad(x: np.ndarray, w: np.ndarray) -> np.ndarray:
 class SkeletonSolver:
     def __init__(self, fov_deg: float = 113.0,
                  camera_height_m: float = 1.2, camera_pitch_deg: float = 0.0,
+                 camera_roll_deg: float = 0.0,
                  hip_height_m: float = 1.0, hip_depth_m: float = 2.5,
                  yaw_offset_deg: float = 0.0, swap_feet: bool = False,
                  max_offset_m: float = 1.5, max_depth_delta_m: float = 1.0,
@@ -88,6 +89,7 @@ class SkeletonSolver:
         self.fov_deg = fov_deg
         self.camera_height_m = camera_height_m
         self.camera_pitch_deg = camera_pitch_deg
+        self.camera_roll_deg = camera_roll_deg   # rotation about view axis
         self.hip_height_m = hip_height_m       # hips above the floor, standing
         self.hip_depth_m = hip_depth_m         # fallback depth (mode "fixed")
         self.yaw_offset_deg = yaw_offset_deg
@@ -367,10 +369,16 @@ class SkeletonSolver:
 
     def _ray_dir(self, u: float, v: float, frame_w: int, frame_h: int,
                  fx: float, fy: float) -> np.ndarray:
-        """Camera ray through pixel (u,v), in world axes (handles pitch)."""
+        """Camera ray through pixel (u,v), in world axes (handles roll +
+        pitch: roll rotates the transverse components about the view axis,
+        then pitch about the camera x axis)."""
         d = np.array([(u - frame_w / 2.0) / fx,
                       -(v - frame_h / 2.0) / fy,
                       1.0])
+        r = math.radians(self.camera_roll_deg)
+        if r:
+            c, s = math.cos(r), math.sin(r)
+            d = np.array([d[0] * c - d[1] * s, d[0] * s + d[1] * c, d[2]])
         p = math.radians(self.camera_pitch_deg)
         if p:
             c, s = math.cos(p), math.sin(p)
