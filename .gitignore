@@ -42,3 +42,4 @@ web/dist/
 # Local tool indexes / backup
 .codesearch.db/
 config.json.bak
+.zcode/
