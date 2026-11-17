@@ -16,6 +16,8 @@ import numpy as np
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+
+from mlbodytracking.capture.scrcpy import AdbError
 import asyncio
 import json
 
@@ -27,29 +29,43 @@ def _no_solver():
                         status_code=400)
 
 
-def _parse_gravity(text: str) -> list | None:
-    """Extract the gravity vector from `dumpsys sensorservice` output.
-    The gravity block reads `gravity  Non-wakeup: last N events` followed
-    by event lines `1 (ts=...) x, y, z,` — take the last event triple with
-    norm ~9.81. Note: TYPE_GRAVITY reports the UP direction (like an
-    accelerometer at rest)."""
-    marker = None
-    for i, line in enumerate(lines := text.splitlines()):
+_GRAV_RE = re.compile(r"(-?\d+\.?\d*)\s*,\s*(-?\d+\.?\d*)\s*,\s*(-?\d+\.?\d*)")
+_WALL_RE = re.compile(r"wall=(\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
+
+
+def _parse_gravity_events(text: str) -> list:
+    """[(wall_str, [gx, gy, gz]), ...] from `dumpsys sensorservice`, newest
+    first. The gravity block reads `gravity  Non-wakeup: last N events`
+    followed by `1 (ts=..., wall=...) x, y, z,` lines. Only triples with
+    norm ~9.81 count. TYPE_GRAVITY reports the UP direction (accelerometer
+    convention)."""
+    out = []
+    in_block = False
+    for line in text.splitlines():
         low = line.lower()
         if low.strip().startswith("gravity") and "last" in low:
-            marker = i
-        elif "sensortype=9" in low or "sensortype=gravity" in low:
-            marker = i
-        if marker is not None and i > marker and marker >= 0:
-            m = re.search(r"(-?\d+\.?\d*)\s*,\s*(-?\d+\.?\d*)\s*,\s*"
-                          r"(-?\d+\.?\d*)", line)
-            if m and i > marker:
-                a, b, c = (float(m.group(1)), float(m.group(2)),
-                           float(m.group(3)))
-                n = (a * a + b * b + c * c) ** 0.5
-                if 8.0 < n < 11.0:
-                    return [a, b, c]
-    return None
+            in_block = True
+            continue
+        if "sensortype=9" in low or "sensortype=gravity" in low:
+            in_block = True
+            continue
+        if not in_block:
+            continue
+        g = _GRAV_RE.search(line)
+        if not g:
+            continue
+        a, b, c = (float(g.group(1)), float(g.group(2)), float(g.group(3)))
+        n = (a * a + b * b + c * c) ** 0.5
+        if not 8.0 < n < 11.0:
+            continue
+        w = _WALL_RE.search(line)
+        out.append((w.group(1) if w else None, [a, b, c]))
+    return out
+
+
+def _parse_gravity(text: str) -> list | None:
+    ev = _parse_gravity_events(text)
+    return ev[0][1] if ev else None
 
 
 def create_app(camera, camera_cfg, pose_worker=None, solver=None,
@@ -525,11 +541,31 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                                            timeout=20.0)
         except Exception as e:
             return JSONResponse({"error": str(e)[:200]}, status_code=502)
-        g = _parse_gravity(text)
-        if g is None:
+        events = _parse_gravity_events(text)
+        if not events:
             return JSONResponse({"error": "gravity sensor not found in "
                                           "dumpsys output", "gravity": None},
                                 status_code=409)
+        # sensors sleep with the screen: the last event can be hours old and
+        # would silently describe a phone pose that no longer exists
+        from datetime import datetime
+        wall, g = events[0]
+        age = None
+        try:
+            dev_now = int((await asyncio.to_thread(
+                adb._run, "shell", "date +%s", timeout=10.0)).strip())
+            ev_epoch = datetime.strptime(
+                f"{datetime.now().year}-{wall}", "%Y-%m-%d %H:%M:%S")                 .timestamp()
+            age = dev_now - ev_epoch
+        except (ValueError, AdbError):
+            pass
+        if age is not None and age > 120:
+            return JSONResponse(
+                {"error": f"gravity data is STALE ({age // 60} min old, "
+                          f"last event {wall}) — unlock the phone screen "
+                          "and press again",
+                 "stale_s": age, "gravity": g},
+                status_code=409)
         import math
         n = (g[0] ** 2 + g[1] ** 2 + g[2] ** 2) ** 0.5
         # TYPE_GRAVITY points UP (accelerometer convention); the rear camera
