@@ -1,0 +1,127 @@
+"""SlimeVR feeder: coordinate conversion + packet framing tests."""
+
+import struct
+
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation as Rot
+
+from mlbodytracking.output.slimevr import (
+    PACKET_POSITION, PACKET_ROTATION, SlimeVRFeeder, TRACKER_MAP,
+    quat_to_slimevr, vec_to_slimevr)
+from mlbodytracking.solve.skeleton import TrackerPose
+
+HOLE = BlockingIOError()
+
+
+class FakeSock:
+    """Records sendto, replays canned recvfrom data."""
+
+    def __init__(self, recv=()):
+        self.sent: list[bytes] = []
+        self._recv = list(recv)
+
+    def sendto(self, data, addr):
+        self.sent.append(bytes(data))
+
+    def recvfrom(self, n):
+        if self._recv:
+            return self._recv.pop(0), ("127.0.0.1", 6969)
+        raise HOLE
+
+
+def _rot_close(q1, q2):
+    """Quaternions double-cover: compare rotations, not component signs."""
+    m1 = Rot.from_quat(np.asarray(q1, dtype=float)).as_matrix()
+    m2 = Rot.from_quat(np.asarray(q2, dtype=float)).as_matrix()
+    return np.allclose(m1, m2, atol=1e-6)
+
+
+def test_coordinate_relabel():
+    # identity stays identity
+    assert _rot_close(quat_to_slimevr([0, 0, 0, 1]), [0, 0, 0, 1])
+    # our yaw +90 about +y (forward z rotates toward right x) must become
+    # a rotation about the SlimeVR up axis (+z) mapping forward y -> right x
+    q = quat_to_slimevr(Rot.from_euler("y", 90).as_quat())
+    assert _rot_close(q, Rot.from_euler("z", -90).as_quat())
+    # positions: our (x, y up, z forward) -> sv (x, y forward, z up)
+    assert np.allclose(vec_to_slimevr([0.1, 1.0, 2.0]), [0.1, 2.0, 1.0])
+
+
+def test_packet_framing_is_u32_id_plus_u64_number():
+    feeder = SlimeVRFeeder(mac="01:02:03:04:05:06")
+    p1 = feeder._packet(17, b"abc")
+    p2 = feeder._packet(17, b"abc")
+    assert p1 == struct.pack(">iq", 17, 1) + b"abc"
+    assert p2 == struct.pack(">iq", 17, 2) + b"abc"
+
+
+def test_handshake_payload_layout():
+    feeder = SlimeVRFeeder(mac="01:02:03:04:05:06", name="MLBT")
+    p = feeder.handshake_payload()
+    board, imu, mcu = struct.unpack(">III", p[0:12])
+    proto = struct.unpack(">I", p[24:28])[0]
+    str_len = p[28]
+    fw = p[29:29 + str_len]
+    mac = p[29 + str_len:35 + str_len]
+    assert (board, imu, mcu) == (0, 0, 0)
+    assert proto == 7
+    assert fw == b"MLBT\x00"
+    assert mac == bytes.fromhex("010203040506")
+    assert len(p) == 35 + str_len
+
+
+def test_connect_and_update_stream(monkeypatch):
+    feeder = SlimeVRFeeder(mac="01:02:03:04:05:06")
+    magic = b"\x03Hey OVR =D 5" + b"\x00" * 52
+    fake = FakeSock(recv=[magic])
+    feeder._sock = fake
+    assert feeder.connect() is True
+    # 6 sensor info packets after the handshake
+    infos = [d for d in fake.sent
+             if struct.unpack(">i", d[:4])[0] == 15]
+    assert len(infos) == len(TRACKER_MAP)
+
+    fake.sent.clear()
+    trackers = [
+        TrackerPose("hip", np.array([0.0, 1.0, 2.0]),
+                    Rot.from_euler("y", 10, degrees=True).as_quat()),
+        TrackerPose("r_foot", np.array([0.15, 0.05, 2.0]),
+                    Rot.from_euler("y", -5, degrees=True).as_quat()),
+    ]
+    feeder.update(trackers, t=1.0)
+    rotations = [d for d in fake.sent
+                 if struct.unpack(">i", d[:4])[0] == PACKET_ROTATION]
+    positions = [d for d in fake.sent
+                 if struct.unpack(">i", d[:4])[0] == PACKET_POSITION]
+    assert len(rotations) == 2 and len(positions) == 2
+    # sensor id + data type prefix of the first rotation packet
+    assert rotations[0][12:14] == bytes([0, 1])
+    # position payload: sensor id + xyz, our y (up 1.0) maps to sv z
+    xyz = struct.unpack(">fff", positions[0][13:25])
+    assert np.allclose(xyz, [0.0, 2.0, 1.0], atol=1e-6)
+
+
+def test_ping_gets_ponged():
+    feeder = SlimeVRFeeder(mac="01:02:03:04:05:06")
+    ping = struct.pack(">iq", 10, 5) + struct.pack(">i", 1234)
+    fake = FakeSock(recv=[ping])
+    feeder._sock = fake
+    feeder._pump_rx()
+    pongs = [d for d in fake.sent if struct.unpack(">i", d[:4])[0] == 10]
+    assert len(pongs) == 1
+    assert struct.unpack(">i", pongs[0][12:16])[0] == 1234
+
+
+def test_untrusted_handshake_fails_cleanly():
+    feeder = SlimeVRFeeder(mac="01:02:03:04:05:06")
+    feeder._sock = FakeSock()               # server ignores us: nothing back
+    assert feeder.connect(timeout=0.2) is False
+    assert feeder.connected is False
+    # and update() does not stream until connected
+    fake2 = FakeSock()
+    feeder._sock = fake2
+    feeder.update([], t=1.0)
+    feeder.update([], t=1.1)
+    assert all(struct.unpack(">i", d[:4])[0] != PACKET_ROTATION
+               for d in fake2.sent)

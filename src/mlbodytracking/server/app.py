@@ -351,6 +351,13 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 "connected": False,
                 "calibrated": False,
             }),
+            "slimevr": ({
+                "enabled": True,
+                "connected": runtime["slimevr"].connected,
+            } if (runtime or {}).get("slimevr") is not None else {
+                "enabled": False,
+                "connected": False,
+            }),
         }
 
     @app.get("/api/status")

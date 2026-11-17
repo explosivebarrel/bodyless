@@ -35,9 +35,9 @@ def main() -> None:
     # the frame hook reads them through `runtime`, so /api/config/reload can
     # swap them without touching the running thread
     runtime = {"config": config, "solver": None, "sender": None,
-               "steamvr": None, "filters": None, "camera": camera,
-               "pattern": None, "telemetry": None, "anthro_collect": None,
-               "anthro_result": None}
+               "steamvr": None, "slimevr": None, "filters": None,
+               "camera": camera, "pattern": None, "telemetry": None,
+               "anthro_collect": None, "anthro_result": None}
     if config.pose.enabled:
         if os.path.exists(config.pose.model_path):
             try:
@@ -52,6 +52,7 @@ def main() -> None:
                 from mlbodytracking.debug import Telemetry, TestPattern
                 from mlbodytracking.filter.one_euro import TrackerFilterSet
                 from mlbodytracking.output.osc import OSCTrackerSender
+                from mlbodytracking.output.slimevr import SlimeVRFeeder
                 from mlbodytracking.output.steamvr import SteamVRDriver
                 from mlbodytracking.solve.skeleton import SkeletonSolver, TrackerPose
 
@@ -81,6 +82,10 @@ def main() -> None:
                                         latency=config.steamvr.latency,
                                         scale=config.steamvr.scale,
                                         yaw_deg=config.steamvr.yaw_deg) if config.steamvr.enabled else None
+                slimevr = SlimeVRFeeder(host=config.slimevr.host,
+                                        port=config.slimevr.port,
+                                        mac=config.slimevr.mac) \
+                    if config.slimevr.enabled else None
 
                 filters = TrackerFilterSet(min_cutoff=config.filt.min_cutoff,
                                            beta=config.filt.beta,
@@ -91,14 +96,19 @@ def main() -> None:
                     jsonl_path="debug/telemetry.jsonl"
                     if config.debug.jsonl else None)
                 runtime.update({"solver": solver, "sender": sender,
-                                "steamvr": steamvr, "filters": filters,
-                                "pattern": pattern, "telemetry": telemetry})
+                                "steamvr": steamvr, "slimevr": slimevr,
+                                "filters": filters, "pattern": pattern,
+                                "telemetry": telemetry})
                 if sender:
                     log.info("osc: sending 6 trackers to %s:%s (filter %s)",
                              config.osc.ip, config.osc.port,
                              "on" if filters else "off")
                 if steamvr:
                     log.info("steamvr: driver pipe %s enabled", config.steamvr.pipe_name)
+                if slimevr:
+                    log.info("slimevr: feeder to %s:%s enabled (MAC %s)",
+                             config.slimevr.host, config.slimevr.port,
+                             config.slimevr.mac)
 
                 # debug pattern sends from its OWN thread: it must work
                 # even when the camera chain is offline (that's the whole
@@ -145,6 +155,8 @@ def main() -> None:
                         if steamvr and solver.last_metric is not None:
                             steamvr.update_trackers(solver.last_metric,
                                                    config.steamvr.hmd_to_neck_offset)
+                        if slimevr:
+                            slimevr.update(trackers, time.time())
                     stats["gate"] = gate
                     stats["trackers_sent"] = len(trackers) if gate == "sent" else 0
                     stats["steamvr_connected"] = steamvr.connected if steamvr else False

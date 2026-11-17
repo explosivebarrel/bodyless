@@ -1,0 +1,195 @@
+"""SlimeVR feeder: 6DoF trackers to SlimeVR Server over UDP 6969.
+
+SlimeVR Server relays them to the SteamVR driver (\\.\pipe\SlimeVRDriver),
+so VRChat sees real SteamVR trackers — the output path chosen after the
+aprilTag-trackers driver was deprecated (docs/00 history, 2026-11-17).
+
+Wire protocol (verified against SlimeVR-Server v21.1.0 source, big-endian):
+  packet = u32 packet id + u64 sequential packet number + payload
+  handshake (3):  boardType u32, imuType u32, mcuType u32, imu info 12B,
+                  protocolVersion u32, u8 len + nul-terminated fw string,
+                  MAC 6B. The server only answers for MACs in
+                  `knownDevices` (vrconfig.yml / GUI trust dialog) — until
+                  the device is trusted, handshakes are silently ignored.
+  sensorInfo (15): sensorId u8, status u8 (1 = OK), sensorType u8,
+                  sensorConfig u16, restCalibration u8, trackerPosition u8,
+                  trackerDataType u8
+  rotation (17):  sensorId u8, dataType u8 (1 = normal),
+                  quaternion x y z w f32, calibrationInfo u8
+  position (27):  sensorId u8, x y z f32 (meters)
+
+Coordinates: SlimeVR is x right / y forward / z up; our solver space is
+x right / y up / z forward. The y/z relabel (improper matrix S) maps one
+to the other: R_sv = S @ R_ours @ S, pos_sv = S @ pos_ours. S swaps the
+y and z axes; improper similarity keeps rotation matrices proper.
+"""
+
+import logging
+import secrets
+import socket
+import struct
+import time
+
+import numpy as np
+from scipy.spatial.transform import Rotation as Rot
+
+log = logging.getLogger(__name__)
+
+# SlimeVR TrackerPosition ids (TrackerPosition.kt)
+POSITION_HIP = 6
+POSITION_CHEST = 4
+POSITION_LEFT_UPPER_LEG = 7
+POSITION_RIGHT_UPPER_LEG = 8
+POSITION_LEFT_FOOT = 11
+POSITION_RIGHT_FOOT = 12
+
+# our tracker name -> (sensor id, SlimeVR TrackerPosition)
+TRACKER_MAP = {
+    "hip": (0, POSITION_HIP),
+    "chest": (1, POSITION_CHEST),
+    "r_foot": (2, POSITION_RIGHT_FOOT),
+    "l_foot": (3, POSITION_LEFT_FOOT),
+    "r_knee": (4, POSITION_RIGHT_UPPER_LEG),
+    "l_knee": (5, POSITION_LEFT_UPPER_LEG),
+}
+
+# coordinate relabel: our (x right, y up, z forward) -> SlimeVR
+# (x right, y forward, z up)
+RELABEL = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]])
+
+PACKET_HEARTBEAT = 0
+PACKET_HANDSHAKE = 3
+PACKET_SENSOR_INFO = 15
+PACKET_ROTATION = 17
+PACKET_POSITION = 27
+PACKET_PING_PONG = 10
+PROTOCOL_VERSION = 7
+
+
+def quat_to_slimevr(q_xyzw: np.ndarray) -> np.ndarray:
+    """Express a solver-space rotation in SlimeVR coordinates."""
+    mat = Rot.from_quat(np.asarray(q_xyzw, dtype=float)).as_matrix()
+    return Rot.from_matrix(RELABEL @ mat @ RELABEL).as_quat()
+
+
+def vec_to_slimevr(v: np.ndarray) -> np.ndarray:
+    return RELABEL @ np.asarray(v, dtype=float)
+
+
+class SlimeVRFeeder:
+    """Sends our 6 trackers to the SlimeVR server; must be trusted once in
+    the SlimeVR GUI (unknown MACs are silently ignored)."""
+
+    def __init__(self, host: str = "127.0.0.1", port: int = 6969,
+                 mac: str | None = None, name: str = "MLBT"):
+        self.host = host
+        self.port = port
+        self.mac = mac or "".join(f"{b:02X}" for b in secrets.token_bytes(6))
+        self.name = name
+        self.connected = False
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._sock.bind(("127.0.0.1", 0))   # fixed local port: the server
+        self._sock.setblocking(False)       # tracks devices by address+MAC
+        self._packet_number = 0
+        self._last_connect_try = 0.0
+        self._last_heartbeat = 0.0
+
+    # -- packet framing ------------------------------------------------------
+
+    def _packet(self, packet_id: int, payload: bytes) -> bytes:
+        self._packet_number += 1
+        return struct.pack(">iq", packet_id, self._packet_number) + payload
+
+    def _send(self, packet_id: int, payload: bytes) -> None:
+        try:
+            self._sock.sendto(self._packet(packet_id, payload),
+                              (self.host, self.port))
+        except OSError as e:
+            log.warning("slimevr: send failed: %s", e)
+
+    # -- handshake / sensors -------------------------------------------------
+
+    def handshake_payload(self) -> bytes:
+        fw = f"{self.name}\x00".encode("ascii")
+        # boardType=0 (unknown), imuType=0, mcuType=0, 12B imu info,
+        # protocolVersion, fw string, MAC
+        mac_bytes = bytes.fromhex(self.mac.replace(":", ""))
+        return (struct.pack(">III", 0, 0, 0) + b"\x00" * 12 +
+                struct.pack(">I", PROTOCOL_VERSION) +
+                bytes([len(fw)]) + fw + mac_bytes)
+
+    def sensor_info_payload(self, sensor_id: int, position: int) -> bytes:
+        # status 1 = OK, sensorType 0 = UNKNOWN, config 0, restCalibration 1,
+        # trackerPosition, trackerDataType 0 (rotation; positions are taken
+        # from packet 27 regardless)
+        return bytes([sensor_id, 1, 0, 0, 0, 1, position, 0])
+
+    def connect(self, timeout: float = 2.0) -> bool:
+        """Send the handshake and wait for the server magic response."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            self._packet_number = 0
+            self._send(PACKET_HANDSHAKE, self.handshake_payload())
+            time.sleep(0.3)
+            if self._pump_rx(expect_handshake=True):
+                self.connected = True
+                for _name, (sid, pos) in TRACKER_MAP.items():
+                    self._send(PACKET_SENSOR_INFO,
+                               self.sensor_info_payload(sid, pos))
+                log.info("slimevr: connected to %s:%s as %s (%s trackers)",
+                         self.host, self.port, self.mac, len(TRACKER_MAP))
+                return True
+        log.warning("slimevr: no handshake response — is the device trusted "
+                    "in the SlimeVR GUI (MAC %s)?", self.mac)
+        return False
+
+    # -- runtime -------------------------------------------------------------
+
+    def update(self, trackers, t: float) -> None:
+        """Send rotation+position for every mapped tracker. Reconnects if
+        the handshake never happened or the server went silent too long."""
+        if not self.connected:
+            if t - self._last_connect_try < 3.0:
+                return
+            self._last_connect_try = t
+            if not self.connect():
+                return
+        self._pump_rx()
+        # heartbeat every second on top of the data packets
+        if t - self._last_heartbeat > 1.0:
+            self._last_heartbeat = t
+            self._send(PACKET_HEARTBEAT, b"")
+        for tr in trackers:
+            mapping = TRACKER_MAP.get(tr.name)
+            if mapping is None:
+                continue
+            sid, _pos = mapping
+            q = quat_to_slimevr(tr.quat_xyzw)
+            self._send(PACKET_ROTATION,
+                       bytes([sid, 1]) + struct.pack(">ffff", *q) + b"\x00")
+            p = vec_to_slimevr(tr.position)
+            self._send(PACKET_POSITION,
+                       bytes([sid]) + struct.pack(">fff", *p))
+
+    def _pump_rx(self, expect_handshake: bool = False) -> bool:
+        """Drain the socket; answers pings, detects the handshake magic."""
+        got_handshake = False
+        for _ in range(50):
+            try:
+                data, _addr = self._sock.recvfrom(4096)
+            except (BlockingIOError, InterruptedError, OSError):
+                break
+            if b"Hey OVR =D 5" in data:
+                got_handshake = True
+                continue
+            if len(data) >= 16:
+                packet_id = struct.unpack(">i", data[:4])[0]
+                if packet_id == PACKET_PING_PONG:
+                    # ping: echo the ping id back
+                    self._sock.sendto(
+                        struct.pack(">iq", PACKET_PING_PONG, 0) +
+                        data[12:16], (self.host, self.port))
+        return got_handshake or not expect_handshake
+
+    def close(self) -> None:
+        self._sock.close()

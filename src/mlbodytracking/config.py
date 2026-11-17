@@ -112,12 +112,24 @@ class SteamVRConfig:
 
 
 @dataclass
+class SlimeVRConfig:
+    """Feeder to SlimeVR Server (UDP 6969) -> SteamVR driver -> VRChat.
+    The MAC must be trusted once in the SlimeVR GUI (unknown devices are
+    silently ignored); it is persisted so approval happens only once."""
+    enabled: bool = True
+    host: str = "127.0.0.1"
+    port: int = 6969
+    mac: str = "01:02:03:04:05:06"
+
+
+@dataclass
 class AppConfig:
     camera: CameraConfig = field(default_factory=CameraConfig)
     pose: PoseConfig = field(default_factory=PoseConfig)
     solve: SolveConfig = field(default_factory=SolveConfig)
     osc: OSCConfig = field(default_factory=OSCConfig)
     steamvr: SteamVRConfig = field(default_factory=SteamVRConfig)
+    slimevr: SlimeVRConfig = field(default_factory=SlimeVRConfig)
     filt: FilterConfig = field(default_factory=FilterConfig)
     anthro: AnthroConfig = field(default_factory=AnthroConfig)
     debug: DebugConfig = field(default_factory=DebugConfig)
@@ -154,6 +166,7 @@ class AppConfig:
             cfg.solve = merge("solve", cfg.solve)
             cfg.osc = merge("osc", cfg.osc)
             cfg.steamvr = merge("steamvr", cfg.steamvr)
+            cfg.slimevr = merge("slimevr", cfg.slimevr)
             cfg.filt = merge("filt", cfg.filt)
             cfg.anthro = merge("anthro", cfg.anthro)
             cfg.debug = merge("debug", cfg.debug)

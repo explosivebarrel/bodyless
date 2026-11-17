@@ -50,6 +50,11 @@ export interface SteamVRStatus {
   yaw_deg?: number;
 }
 
+export interface SlimeVRStatus {
+  enabled: boolean;
+  connected: boolean;
+}
+
 export interface Status {
   version: string;
   uptime_s: number;
@@ -58,6 +63,7 @@ export interface Status {
   solve: SolveStatus | null;
   osc?: unknown;
   steamvr?: SteamVRStatus;
+  slimevr?: SlimeVRStatus;
   debug: DebugStatus;
   telemetry: TelemetryState;
   anthro: AnthroState | null;

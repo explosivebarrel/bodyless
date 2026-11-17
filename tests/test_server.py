@@ -161,7 +161,7 @@ def test_ws_status_parity_with_rest(app_client):
     with client.websocket_connect("/ws/status") as ws:
         ws_payload = ws.receive_json()
     for key in ("version", "uptime_s", "camera", "pose", "solve", "debug",
-                "steamvr", "telemetry", "anthro"):
+                "steamvr", "slimevr", "telemetry", "anthro"):
         assert key in ws_payload, f"/ws/status is missing '{key}'"
         assert key in rest, f"/api/status is missing '{key}'"
     for key in ("index", "opened", "fps", "width", "height", "requested",

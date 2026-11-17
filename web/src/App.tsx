@@ -70,6 +70,18 @@ export default function App() {
         <span
           className="chip"
           style={{
+            borderColor: status?.slimevr?.connected ? "#4caf50" : "#777",
+            color: status?.slimevr?.connected ? "#a5d6a7" : "#aaa",
+          }}
+        >
+          {status?.slimevr?.enabled
+            ? (status.slimevr.connected ? "SlimeVR: Connected"
+                                        : "SlimeVR: Not Trusted/Offline")
+            : ""}
+        </span>
+        <span
+          className="chip"
+          style={{
             borderColor: status?.steamvr?.connected ? "#4caf50" : "#777",
             color: status?.steamvr?.connected ? "#a5d6a7" : "#aaa",
           }}
