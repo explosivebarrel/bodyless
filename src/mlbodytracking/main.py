@@ -155,8 +155,12 @@ def main() -> None:
                         if steamvr and solver.last_metric is not None:
                             steamvr.update_trackers(solver.last_metric,
                                                    config.steamvr.hmd_to_neck_offset)
-                        if slimevr:
-                            slimevr.update(trackers, time.time())
+                    if slimevr:
+                        # connection liveness is independent of the gate:
+                        # heartbeats keep the SteamVR trackers alive, but
+                        # tracker data only flows for gated frames
+                        slimevr.update(trackers if gate == "sent" else [],
+                                       time.time())
                     stats["gate"] = gate
                     stats["trackers_sent"] = len(trackers) if gate == "sent" else 0
                     stats["steamvr_connected"] = steamvr.connected if steamvr else False

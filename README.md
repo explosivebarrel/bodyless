@@ -17,11 +17,10 @@ the prototype pipeline), then rebuilt on a modern stack:
 - **Model**: RTMW3D — 133 whole-body 3D keypoints, one pass, Apache-2.0
 - **Runtime**: ONNX Runtime CUDA EP on an NVIDIA RTX GPU (~20 ms/frame;
   TensorRT opt-in; DirectML/OpenVINO fallbacks in the same code path)
-- **Output**: 6 trackers (hips, chest, 2 feet, 2 knees) over **VRChat OSC** —
-  zero-install, works on PC and standalone Quest. A SteamVR-driver path
-  (aprilTag-trackers pipe → deprecated; SlimeVR driver feeder — planned) is
-  the phase-2 goal; the installed SteamVR-side SlimeVR driver is loaded but
-  nothing feeds it yet
+- **Output**: 6 trackers (hips, chest, 2 feet, 2 knees) over **VRChat OSC**
+  (zero-install, PC + standalone Quest) **and** as SteamVR trackers via a
+  SlimeVR feeder (`output/slimevr.py` → SlimeVR Server → SteamVR driver;
+  verified end-to-end). Enable one output at a time in VRChat
 - **Offline testing**: recorded motion clips in `assets/test/actions_footage`
   replay through the real pipeline with `python scripts/run_footage.py`
   (stats per clip, optional `--send-osc`) — no camera or phone needed

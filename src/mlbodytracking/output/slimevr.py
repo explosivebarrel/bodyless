@@ -25,7 +25,7 @@ y and z axes; improper similarity keeps rotation matrices proper.
 """
 
 import logging
-import secrets
+import secrets  # noqa: F401  (kept for real-MAC setups)
 import socket
 import struct
 import time
@@ -77,14 +77,15 @@ def vec_to_slimevr(v: np.ndarray) -> np.ndarray:
 
 
 class SlimeVRFeeder:
-    """Sends our 6 trackers to the SlimeVR server; must be trusted once in
-    the SlimeVR GUI (unknown MACs are silently ignored)."""
+    """Sends our 6 trackers to the SlimeVR server. With the default zero MAC
+    the server treats us as an anonymous legacy device and skips the GUI
+    trust gate; a real MAC would need one-time approval in the GUI."""
 
     def __init__(self, host: str = "127.0.0.1", port: int = 6969,
                  mac: str | None = None, name: str = "MLBT"):
         self.host = host
         self.port = port
-        self.mac = mac or "".join(f"{b:02X}" for b in secrets.token_bytes(6))
+        self.mac = mac or "00:00:00:00:00:00"
         self.name = name
         self.connected = False
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -139,8 +140,7 @@ class SlimeVRFeeder:
                 log.info("slimevr: connected to %s:%s as %s (%s trackers)",
                          self.host, self.port, self.mac, len(TRACKER_MAP))
                 return True
-        log.warning("slimevr: no handshake response — is the device trusted "
-                    "in the SlimeVR GUI (MAC %s)?", self.mac)
+        log.warning("slimevr: no handshake response — server offline?")
         return False
 
     # -- runtime -------------------------------------------------------------

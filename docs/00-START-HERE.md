@@ -40,13 +40,16 @@ solve → filtered OSC to VRChat, served with a React dashboard.
 - ✅ Offline footage replay: recorded clips in `assets/test/actions_footage`
   run through the real pipeline via `scripts/run_footage.py` (per-clip stats,
   optional `--send-osc`) — regression testing without the phone/OBS chain
-- ⚠️ SteamVR output: the aprilTag-trackers pipe driver (ApriltagPipeIn) is
-  DEPRECATED/uninstalled; `output/steamvr.py` still speaks its protocol and is
-  disabled in config (`steamvr.enabled: false`). The SlimeVR SteamVR driver is
-  installed and loaded (bridge on `\\.\pipe\SlimeVRDriver`), SlimeVR Server
-  listens on UDP 6969 — but nothing feeds it yet: a Python feeder client
-  (handshake → sensorinfo → rotation/position packets, ref SlimeVR-Feeder-App)
-  is the pending implementation step
+- ✅ SteamVR output via SlimeVR: `output/slimevr.py` feeds 6 trackers to
+  SlimeVR Server over UDP 6969 (SlimeVR wire protocol, big-endian, u32 id +
+  u64 packet number; zero MAC skips the GUI trust gate — verified live:
+  SteamVR spawned human://WAIST/CHEST/FEET/KNEE). Chain: feeder → SlimeVR
+  Server → \\.\pipe\SlimeVRDriver → SteamVR → VRChat. The old aprilTag
+  pipe driver (ApriltagPipeIn, `output/steamvr.py`) is deprecated and
+  disabled in config (`steamvr.enabled: false`)
+- ⚠️ Two outputs run simultaneously (VRChat OSC + SlimeVR/SteamVR trackers):
+  enable only ONE of them in VRChat at a time (OSC trackers vs SteamVR
+  trackers in Tracking settings), otherwise trackers double up
 - ✅ Persist calibration (scale/yaw/hip_y_offset auto-save on calibrate;
   anthro segments, height, camera settings were already persisted)
 - ⬜ One Euro parameter sliders in web UI
@@ -166,6 +169,13 @@ The project is personal; the target machine and play setup matter for testing:
    `solve.min_mean_score` (a stray config save had also wiped the calibrated
    anthropometry — restored manually; config saves are now atomic with .bak),
    recorded-footage replay harness added (`scripts/run_footage.py`).
+10. SlimeVR feeder implemented (same day): SlimeVR UDP protocol client
+    (handshake/sensorInfo/rotation/position, zero-MAC anonymous device
+    skips the GUI trust gate — verified against SlimeVR-Server v21.1.0
+    live), wired as a third output with gate-independent connection
+    liveness. SteamVR spawned 6 trackers (human://WAIST/CHEST/FEET/KNEE).
+    Depth reworked to a multi-segment vote (held bow 1.0 -> 0.17 m), foot
+    ground constraint (ZUPT) + yaw clamp added, calibration persisted.
 
 Full operational runbook of the prototype chain: `X:\Games\VRCHAT_TOOLS\BodyTracking\SETUP-FBT.md`.
 
