@@ -112,7 +112,8 @@ export default function App() {
             onMirror={(v) => api.setMirror(v).catch(() => undefined)}
             onResolution={(w, h) => api.setResolution(w, h).catch(() => undefined)}
           />
-          <CalibrationPanel height={solve?.user_height_m} steamvr={status?.steamvr} />
+          <CalibrationPanel height={solve?.user_height_m} steamvr={status?.steamvr}
+                            solve={solve} />
         </div>
 
         <div className="col">

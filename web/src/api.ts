@@ -97,6 +97,12 @@ export interface SolveStatus {
   yaw_offset_deg: number;
   user_height_m: number;
   depth_mode: string;
+  fov_deg?: number;
+  camera_height_m?: number;
+  camera_pitch_deg?: number;
+  hip_height_m?: number;
+  hip_depth_m?: number;
+  dz_gain?: number;
 }
 
 export interface DebugStatus {
@@ -198,6 +204,12 @@ export const api = {
   calibScale: () => post<Record<string, unknown>>("/api/calib/scale"),
   calibYaw: () => post<Record<string, unknown>>("/api/calib/yaw"),
   calibReset: () => post<Record<string, unknown>>("/api/calib/reset"),
+  cameraGeometry: (patch: Record<string, unknown>) =>
+    postJson<{ applied: Record<string, unknown> }>("/api/config/camera-geometry", patch),
+  calibFov: (distance: number) =>
+    post<{ fov_deg?: number; error?: string }>(`/api/calib/fov?distance_m=${distance}`),
+  phoneTilt: () =>
+    get<{ serial: string; gravity: [number, number, number]; pitch_deg_est: number }>("/api/source/phone-tilt"),
   steamvrCalibrate: () =>
     post<{ success?: boolean; error?: string; scale?: number; yaw_deg?: number; hmd_height_m?: number }>(
       "/api/steamvr/calibrate"

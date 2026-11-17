@@ -1,13 +1,15 @@
 import { useState } from "react";
-import { api, SteamVRStatus } from "../api";
+import { api, SolveStatus, SteamVRStatus } from "../api";
 import { Panel } from "./Panel";
 
 export function CalibrationPanel({
   height,
   steamvr,
+  solve,
 }: {
   height: number | undefined;
   steamvr?: SteamVRStatus;
+  solve?: SolveStatus | null;
 }) {
   const [msg, setMsg] = useState("");
   const [h, setH] = useState<string>("");
@@ -18,6 +20,37 @@ export function CalibrationPanel({
       .catch((e) => setMsg(String(e)));
 
   const shown = h !== "" ? h : height != null ? String(height) : "";
+
+  // camera geometry inputs: empty string = follow what the server runs now
+  const [camH, setCamH] = useState("");
+  const [pitch, setPitch] = useState("");
+  const [hipH, setHipH] = useState("");
+  const [anchor, setAnchor] = useState("");
+  const [dzGain, setDzGain] = useState("");
+  const cur: Partial<SolveStatus> = solve ?? {};
+  const geomVal = (input: string, fallback?: number) =>
+    input !== "" ? parseFloat(input) : fallback;
+  const applyGeometry = () => {
+    const patch: Record<string, unknown> = {};
+    for (const [k, v] of [
+      ["camera_height_m", geomVal(camH, cur.camera_height_m)],
+      ["camera_pitch_deg", geomVal(pitch, cur.camera_pitch_deg)],
+      ["hip_height_m", geomVal(hipH, cur.hip_height_m)],
+      ["hip_depth_m", geomVal(anchor, cur.hip_depth_m)],
+      ["dz_gain", geomVal(dzGain, cur.dz_gain)],
+    ] as const) {
+      if (v !== undefined && !isNaN(v)) patch[k] = v;
+    }
+    if (Object.keys(patch).length > 0) act(() => api.cameraGeometry(patch));
+  };
+
+  // fov anchor calibration
+  const [fovDist, setFovDist] = useState("");
+  const calibFov = () => {
+    const d = parseFloat(fovDist);
+    if (isNaN(d) || d <= 0) { setMsg("invalid anchor distance"); return; }
+    act(() => api.calibFov(d));
+  };
 
   return (
     <Panel title="Calibration">
@@ -75,6 +108,61 @@ export function CalibrationPanel({
         SteamVR-tracker calibration lives in VRChat (Tracker: System →
         Calibrate); these buttons tune the solver itself.
       </div>
+
+      <div className="sep" />
+      <div className="panel-title" style={{ fontSize: "0.95em" }}>Camera geometry (depth anchor)</div>
+      <div className="row">
+        <span className="hint">mode</span>
+        <select
+          value={cur.depth_mode ?? "body_size"}
+          onChange={(e) => act(() => api.cameraGeometry({ depth_mode: e.target.value }))}
+        >
+          <option value="body_size">body_size</option>
+          <option value="ground">ground</option>
+          <option value="fixed">fixed</option>
+        </select>
+      </div>
+      <div className="row">
+        <span className="hint">cam height</span>
+        <input className="num" value={camH} placeholder={cur.camera_height_m != null ? String(cur.camera_height_m) : "1.2"}
+               onChange={(e) => setCamH(e.target.value)} />
+        <span className="hint">pitch °</span>
+        <input className="num" value={pitch} placeholder={cur.camera_pitch_deg != null ? String(cur.camera_pitch_deg) : "0"}
+               onChange={(e) => setPitch(e.target.value)} />
+      </div>
+      <div className="row">
+        <span className="hint">hip height</span>
+        <input className="num" value={hipH} placeholder={cur.hip_height_m != null ? String(cur.hip_height_m) : "1.0"}
+               onChange={(e) => setHipH(e.target.value)} />
+        <span className="hint">anchor m</span>
+        <input className="num" value={anchor} placeholder={cur.hip_depth_m != null ? String(cur.hip_depth_m) : "2.5"}
+               onChange={(e) => setAnchor(e.target.value)} />
+      </div>
+      <div className="row">
+        <span className="hint">dz gain</span>
+        <input className="num" value={dzGain} placeholder={cur.dz_gain != null ? String(cur.dz_gain) : "1.0"}
+               onChange={(e) => setDzGain(e.target.value)} />
+        <button onClick={applyGeometry}>Apply</button>
+      </div>
+      <div className="hint">
+        ground mode: camera above hip level, height+pitch below must match the
+        real stand. dz gain: RTMW3D reports depth offsets 2–4× small — raise
+        until forward leg lifts look right (iso view).
+      </div>
+
+      <div className="sep" />
+      <div className="panel-title" style={{ fontSize: "0.95em" }}>FOV calibration (zoom-proof)</div>
+      <div className="row">
+        <span className="hint">stand at</span>
+        <input className="num" value={fovDist} placeholder="2.5" onChange={(e) => setFovDist(e.target.value)} />
+        <span className="hint">m, face the camera</span>
+        <button onClick={calibFov}>Calibrate FOV</button>
+      </div>
+      <div className="hint">
+        Measures the real focal length from your torso size at a known
+        distance — compensates any phone zoom.
+      </div>
+
       <div className="msg">{msg}</div>
     </Panel>
   );

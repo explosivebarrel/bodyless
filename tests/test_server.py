@@ -354,3 +354,92 @@ def test_source_adb_connect_endpoint(app_client, monkeypatch):
 
     bad = client.post("/api/source/adb/connect", json={})
     assert bad.status_code == 400
+
+
+def test_camera_geometry_endpoint(app_client):
+    """Geometry patch: solver + config + persisted file, with clamps."""
+    client, runtime, _ = app_client
+    res = client.post("/api/config/camera-geometry", json={
+        "camera_height_m": 1.6, "camera_pitch_deg": -12.0,
+        "hip_height_m": 0.95, "hip_depth_m": 2.8, "dz_gain": 2.5,
+        "depth_mode": "ground"})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["applied"]["depth_mode"] == "ground"
+    assert body["applied"]["dz_gain"] == 2.5
+
+    solver = runtime["solver"]
+    assert solver.depth_mode == "ground"
+    assert solver.camera_height_m == pytest.approx(1.6)
+    assert solver.camera_pitch_deg == pytest.approx(-12.0)
+    assert solver.hip_depth_m == pytest.approx(2.8)
+    assert solver.dz_gain == pytest.approx(2.5)
+
+    saved = json.loads(
+        open(runtime["config"]._path, encoding="utf-8").read())
+    assert saved["solve"]["depth_mode"] == "ground"
+    assert saved["solve"]["dz_gain"] == pytest.approx(2.5)
+
+    # unknown keys ignored, bad mode ignored
+    res = client.post("/api/config/camera-geometry", json={
+        "depth_mode": "hax", "camera_height_m": 999})
+    assert res.json()["applied"].get("depth_mode") is None
+    assert runtime["config"].solve.camera_height_m == pytest.approx(3.0)  # clamped
+
+
+def test_calib_fov_endpoint(app_client):
+    """FOV calibration from a known anchor distance."""
+    client, runtime, _ = app_client
+    res = client.post("/api/calib/fov?distance_m=0.1")
+    assert res.status_code == 400   # out of range
+
+    res = client.post("/api/calib/fov?distance_m=2.5")
+    assert res.status_code == 409   # no torso measured yet
+
+    solver = runtime["solver"]
+    # feed a synthetic torso: torso real 0.49 m at 2.5 m, fov 113 -> px 83.7
+    from mlbodytracking.solve.skeleton import L_HIP, L_SHOULDER, R_HIP, R_SHOULDER
+    import numpy as np
+    fx = 423.6
+    torso_px = 0.49 * fx / 2.5
+    k2 = np.zeros((133, 2))
+    k2[L_HIP] = (620, 460)
+    k2[R_HIP] = (660, 460)
+    k2[L_SHOULDER] = (620, 460 - torso_px)
+    k2[R_SHOULDER] = (660, 460 - torso_px)
+    k3 = np.zeros((133, 3))
+    solver.solve(k3, k2, 1280, 720)
+    assert solver._last_torso_px is not None
+
+    res = client.post("/api/calib/fov?distance_m=2.5")
+    assert res.status_code == 200
+    fov = res.json()["fov_deg"]
+    assert 100 < fov < 130, fov   # back around the 113 default
+    saved = json.loads(
+        open(runtime["config"]._path, encoding="utf-8").read())
+    assert saved["solve"]["fov_deg"] == pytest.approx(solver.fov_deg)
+
+
+def test_phone_tilt_endpoint_no_device(app_client, monkeypatch):
+    client, _, _ = app_client
+
+    class FakeAdb:
+        def __init__(self, adb_path):
+            self.adb_path = adb_path
+
+        def devices(self):
+            return []
+
+    monkeypatch.setattr("mlbodytracking.capture.scrcpy.AdbTool", FakeAdb)
+    res = client.get("/api/source/phone-tilt")
+    assert res.status_code == 409   # no adb device
+
+
+def test_parse_gravity():
+    from mlbodytracking.server.app import _parse_gravity
+    text = ("gravity  Non-wakeup: last 50 events\n"
+            "\t 1 (ts=230.13, wall=...) 0.0, 0.45, 9.80,\n"
+            "\t 2 (ts=230.34, wall=...) 0.01, 0.44, 9.81,\n")
+    g = _parse_gravity(text)
+    assert g is not None and abs(g[2] - 9.8) < 0.01, g
+    assert _parse_gravity("nothing here") is None

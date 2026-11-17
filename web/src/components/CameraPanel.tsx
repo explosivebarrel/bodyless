@@ -131,6 +131,17 @@ export function CameraPanel({
     }
   };
 
+  const [tiltMsg, setTiltMsg] = useState<string | null>(null);
+  const readTilt = async () => {
+    setTiltMsg(null);
+    try {
+      const r = await api.phoneTilt();
+      setTiltMsg(`pitch ${r.pitch_deg_est}° — enter it in Calibration → Camera geometry`);
+    } catch (e) {
+      setTiltMsg(String(e));
+    }
+  };
+
   const camLabel = cam?.kind === "scrcpy"
     ? `phone (${src?.transport ?? "?"}/${src?.mode ?? "?"})`
     : `webcam ${cam?.index ?? "?"}`;
@@ -255,6 +266,12 @@ export function CameraPanel({
             <button onClick={applyPhone} disabled={busy}>
               {busy ? "…" : "Apply phone"}
             </button>
+          </div>
+          <div className="row">
+            <button onClick={readTilt} disabled={busy}>
+              Read phone tilt
+            </button>
+            {tiltMsg && <span className="hint">{tiltMsg}</span>}
           </div>
           <div className="hint">
             Apply restarts the phone stream with these settings (persisted).

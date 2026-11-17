@@ -6,6 +6,7 @@ proxies /api to this server for frontend development (decision D8).
 """
 
 import os
+import re
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -24,6 +25,31 @@ def _no_solver():
     from fastapi.responses import JSONResponse
     return JSONResponse({"error": "solver not initialized (pose disabled?)"},
                         status_code=400)
+
+
+def _parse_gravity(text: str) -> list | None:
+    """Extract the gravity vector from `dumpsys sensorservice` output.
+    The gravity block reads `gravity  Non-wakeup: last N events` followed
+    by event lines `1 (ts=...) x, y, z,` — take the last event triple with
+    norm ~9.81. Note: TYPE_GRAVITY reports the UP direction (like an
+    accelerometer at rest)."""
+    marker = None
+    for i, line in enumerate(lines := text.splitlines()):
+        low = line.lower()
+        if low.strip().startswith("gravity") and "last" in low:
+            marker = i
+        elif "sensortype=9" in low or "sensortype=gravity" in low:
+            marker = i
+        if marker is not None and i > marker and marker >= 0:
+            m = re.search(r"(-?\d+\.?\d*)\s*,\s*(-?\d+\.?\d*)\s*,\s*"
+                          r"(-?\d+\.?\d*)", line)
+            if m and i > marker:
+                a, b, c = (float(m.group(1)), float(m.group(2)),
+                           float(m.group(3)))
+                n = (a * a + b * b + c * c) ** 0.5
+                if 8.0 < n < 11.0:
+                    return [a, b, c]
+    return None
 
 
 def create_app(camera, camera_cfg, pose_worker=None, solver=None,
@@ -217,6 +243,61 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         runtime["config"].save()
         return {"segments_m": ac.segments_m, "source": ac.source}
 
+    @app.post("/api/config/camera-geometry")
+    async def camera_geometry(request: Request):
+        """Camera placement vs the person (the depth anchor): mode, camera
+        height/pitch, hip height, assumed distance, dz gain. Applied live,
+        persisted."""
+        import math
+        if runtime.get("solver") is None:
+            return _no_solver()
+        body = await request.json()
+        cfg, s = runtime["config"].solve, runtime["solver"]
+        clamps = {
+            "camera_height_m": (0.2, 3.0),
+            "camera_pitch_deg": (-45.0, 45.0),
+            "hip_height_m": (0.3, 1.5),
+            "hip_depth_m": (0.5, 8.0),
+            "dz_gain": (0.5, 4.0),
+        }
+        applied = {}
+        for k, (lo, hi) in clamps.items():
+            if k in body:
+                try:
+                    v = float(body[k])
+                except (TypeError, ValueError):
+                    continue
+                if math.isnan(v):
+                    continue
+                v = float(min(hi, max(lo, v)))
+                setattr(cfg, k, v)
+                setattr(s, k, v)
+                applied[k] = v
+        if body.get("depth_mode") in ("body_size", "ground", "fixed"):
+            cfg.depth_mode = body["depth_mode"]
+            s.depth_mode = body["depth_mode"]
+            applied["depth_mode"] = cfg.depth_mode
+        runtime["config"].save()
+        return {"applied": applied, "saved": True}
+
+    @app.post("/api/calib/fov")
+    async def calib_fov(distance_m: float = 0.0):
+        """FOV from the anchor point: user stands at a KNOWN distance,
+        the torso pixel height pins the focal length (zoom-independent)."""
+        import math
+        if runtime.get("solver") is None:
+            return _no_solver()
+        if not 0.5 <= distance_m <= 10.0:
+            return JSONResponse({"error": "distance_m 0.5..10 required"},
+                                status_code=400)
+        res = runtime["solver"].calibrate_fov(float(distance_m))
+        if "error" in res:
+            return JSONResponse(res, status_code=409)
+        cfg = runtime["config"].solve
+        cfg.fov_deg = runtime["solver"].fov_deg
+        runtime["config"].save()
+        return res
+
     @app.post("/api/config/reload")
     async def reload_config():
         """Re-read config.json and apply solve/osc/filter sections live
@@ -244,6 +325,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         s.invert_z = c.invert_z
         s.flip_x = c.flip_x
         s.depth_slew_mps = c.depth_slew_mps
+        s.dz_gain = c.dz_gain
         applied = ["solve"]
         if runtime.get("sender") is not None:
             runtime["sender"].reconnect(cfg.osc.ip, cfg.osc.port)
@@ -372,6 +454,44 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             return JSONResponse({"error": str(e)[:200]}, status_code=502)
         return {"connected": addr, "output": out}
 
+    @app.get("/api/source/phone-tilt")
+    async def source_phone_tilt():
+        """Phone camera pitch from the gravity sensor (best-effort). The
+        rear camera is the -Z screen axis, so pitch = asin(-gz/|g|) holds
+        for any portrait/landscape rotation about the screen normal."""
+        cfg = runtime["config"]
+        adb = _adb_for(cfg)
+        serial = cfg.source.device_serial
+        if not serial:
+            try:
+                devs = await asyncio.to_thread(adb.devices)
+                devs = [s for s, st in devs if st == "device"]
+            except Exception as e:
+                return JSONResponse({"error": str(e)[:200]}, status_code=502)
+            if not devs:
+                return JSONResponse({"error": "no adb device attached"},
+                                    status_code=409)
+            serial = devs[0]
+        try:
+            text = await asyncio.to_thread(adb._run, "shell",
+                                           "dumpsys sensorservice",
+                                           timeout=20.0)
+        except Exception as e:
+            return JSONResponse({"error": str(e)[:200]}, status_code=502)
+        g = _parse_gravity(text)
+        if g is None:
+            return JSONResponse({"error": "gravity sensor not found in "
+                                          "dumpsys output", "gravity": None},
+                                status_code=409)
+        n = (g[0] ** 2 + g[1] ** 2 + g[2] ** 2) ** 0.5
+        import math
+        # TYPE_GRAVITY points UP (accelerometer convention); the rear camera
+        # is the -Z screen axis, so camera pitch (down positive) =
+        # asin(gz/|g|). Invariant to landscape/portrait rotation about Z.
+        pitch = math.degrees(math.asin(max(-1.0, min(1.0, g[2] / n))))
+        return {"serial": serial, "gravity": g,
+                "pitch_deg_est": round(pitch, 1)}
+
     @app.get("/api/source/cameras")
     async def source_cameras():
         """Phone camera inventory for the source picker (scrcpy list)."""
@@ -468,7 +588,13 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             "solve": ({"scale_m": round(solver.scale_m, 3),
                        "yaw_offset_deg": round(solver.yaw_offset_deg, 1),
                        "user_height_m": solver.user_height_m,
-                       "depth_mode": solver.depth_mode}
+                       "depth_mode": solver.depth_mode,
+                       "fov_deg": solver.fov_deg,
+                       "camera_height_m": solver.camera_height_m,
+                       "camera_pitch_deg": solver.camera_pitch_deg,
+                       "hip_height_m": solver.hip_height_m,
+                       "hip_depth_m": solver.hip_depth_m,
+                       "dz_gain": solver.dz_gain}
                       if solver is not None else None),
             "debug": {
                 "pattern_active": ((runtime or {}).get("pattern") is not None
