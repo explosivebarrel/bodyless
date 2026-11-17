@@ -183,7 +183,7 @@ export default function App() {
           predictMs={status?.filter?.predict_ms}
         />
         <MemoModel model={status?.model ?? null} timing={status?.timing ?? null} />
-        <TelemetryPanel telemetry={telemetry} />
+        <TelemetryPanel telemetry={telemetry} timing={status?.timing ?? null} />
         <MemoAnthro
           segments={anthroSegments}
           source={anthroSource}

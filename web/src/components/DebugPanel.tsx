@@ -1,5 +1,6 @@
 import { api } from "../api";
-import type { Status, TelemetryState } from "../api";
+import type { Status, TelemetryState, TimingBlock } from "../api";
+import { Fragment } from "react";
 import { Panel } from "./Panel";
 import { TelemetryCharts } from "./TelemetryCharts";
 
@@ -47,16 +48,38 @@ export function DebugPanel({
 }
 
 export function TelemetryPanel({
-  telemetry, collapsible = true, defaultOpen = true,
+  telemetry, timing, collapsible = true, defaultOpen = true,
 }: {
   telemetry: TelemetryState | null;
+  timing?: Record<string, TimingBlock> | null;
   collapsible?: boolean;
   defaultOpen?: boolean;
 }) {
   const records = telemetry?.records ?? [];
+  const rows: [string, TimingBlock | undefined][] = [
+    ["infer (model)", timing?.infer_ms],
+    ["solve", timing?.solve_ms],
+    ["filter", timing?.filt_ms],
+    ["osc send", timing?.osc_ms],
+    ["slimevr send", timing?.slimevr_ms],
+    ["steamvr send", timing?.steamvr_ms],
+    ["e2e (decode→send)", timing?.e2e_ms],
+  ];
   return (
     <Panel title="Telemetry" collapsible={collapsible} defaultOpen={defaultOpen}>
       <TelemetryCharts records={records} />
+      <div className="sep" />
+      <div className="section-title">stage timings p1/p50/p90/p99 ms</div>
+      <div className="kv">
+        {rows.map(([label, t]) => (
+          <Fragment key={label}>
+            <span>{label}</span>
+            <span>
+              {t ? `${t.p1} / ${t.p50} / ${t.p90} / ${t.p99} (n=${t.n})` : "—"}
+            </span>
+          </Fragment>
+        ))}
+      </div>
     </Panel>
   );
 }

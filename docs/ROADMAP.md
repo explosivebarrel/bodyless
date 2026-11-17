@@ -47,6 +47,26 @@ Not caused by the optimization round (solve math untouched).
 - [ ] RTMW3D-l via our own mmpose/MMDeploy ONNX export (accuracy upside;
   blocked on public ONNX incompatibility — see memory mlbt_rtmw3d_l_blocked).
 
+### Model research (2026-11-18)
+
+- **Multi-HMR 2** (NAVER) — single-camera SMPL-X whole-body mesh + tracking,
+  ~30 fps on V100, scene-consistent metric 3D. PyTorch only, no official
+  ONNX (DETR-style head export is on us). The strongest candidate to replace
+  RTMW3D when accuracy work resumes.
+  https://europe.naverlabs.com/research/computer-vision/multi-hmr-2 ,
+  https://github.com/naver/multi-hmr
+- **MetricHMSR** (CVPR 2026) — metric shape + global position + scene from
+  one image; explicitly targets the depth weakness of HMR2/4DHumans.
+- **InstantHMR** (2026) — real-time SMPL/SMPL-X ~5.5 ms/person, mobile-class.
+- Nature Sci Reports 2025 benchmark: ALL monocular 3D models have
+  significantly larger depth errors than in-plane — our leg-z bias is a
+  field-wide limitation, not an RTMW3D bug. Mitigations are post-model:
+  foot-ground contact + physics (Yi et al. 2021), temporal filters
+  (Savitzky-Golay instead of moving average).
+- Practical conclusion: next accuracy lever is a SMPL-X mesh model +
+  extracting trackers from the mesh (feet/knees become mesh-anchored, much
+  more stable than per-joint z), plus foot-contact ground snapping.
+
 ## 3. Product
 
 - [ ] Stable server port (8103/8104 drifts when a stale instance lingers);

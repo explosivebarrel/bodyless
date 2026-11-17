@@ -664,6 +664,49 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             solver.user_height_m = h
         return {"user_height_m": h, "saved": True}
 
+    _model_meta_cache: dict = {}
+
+    def _scan_models() -> list[dict]:
+        """Inventory of models/*.onnx for the ModelPanel selector: file,
+        size, quantization variants (fp32 base + optional *.fp16.onnx), and
+        whether the graph has a baked-in decoder (keypoints+scores outputs
+        instead of simcc). Results cached by (path, size, mtime)."""
+        import glob as _glob
+        import onnx
+        out = []
+        for path in sorted(_glob.glob("models/*.onnx")):
+            base = os.path.basename(path)
+            if "yolox" in base.lower() or base.endswith(".fp16.onnx"):
+                continue  # detector, or a quantization variant (shown via
+                # the base file's `precisions` list, not a separate model)
+            try:
+                st = os.stat(path)
+                key = (path, st.st_size, st.st_mtime)
+                meta = _model_meta_cache.get(key)
+                if meta is None:
+                    m = onnx.load(path)
+                    onames = sorted(o.name for o in m.graph.output)
+                    meta = {"baked": "keypoints" in onames
+                            and "scores" in onames}
+                    _model_meta_cache[key] = meta
+                stem = base[:-len(".onnx")]
+                fp16 = os.path.join("models", stem + ".fp16.onnx")
+                precisions = ["fp32"] + (["fp16"] if os.path.exists(fp16)
+                                         else [])
+                out.append({"file": path.replace("\\", "/"),
+                            "name": stem,
+                            "size_mb": round(st.st_size / 1e6),
+                            "baked": meta["baked"],
+                            "precisions": precisions})
+            except Exception as e:
+                log.warning("model scan skipped %s: %s", path, e)
+        return out
+
+    @app.get("/api/config/models")
+    async def config_models():
+        return {"models": _scan_models(),
+                "current": runtime["config"].pose.model_path}
+
     @app.post("/api/config/model")
     async def config_model(request: Request):
         """Switch model precision/variant live: rebuilds the RTMW3D session
@@ -672,6 +715,11 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         cfg = runtime["config"]
         if (body or {}).get("model_path"):
             cfg.pose.model_path = str(body["model_path"])
+            # baked-decoder flag follows the model file (scan metadata)
+            for m in _scan_models():
+                if m["file"] == cfg.pose.model_path.replace("\\", "/"):
+                    cfg.pose.baked_decoder = m["baked"]
+                    break
         precision = (body or {}).get("precision")
         if precision is not None:
             if precision not in ("fp32", "fp16"):

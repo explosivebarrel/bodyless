@@ -57,8 +57,9 @@ class Telemetry:
             items = list(self._buf)[-n:]
         return items
 
-    def percentiles(self, keys=("infer_ms", "solve_ms", "e2e_ms")
-                    ) -> dict[str, dict]:
+    def percentiles(self, keys=("infer_ms", "solve_ms", "filt_ms",
+                                "osc_ms", "slimevr_ms", "steamvr_ms",
+                                "e2e_ms")) -> dict[str, dict]:
         """p1/p50/p90/p99 over the ring buffer, skipping zero values (the
         motion gate records infer_ms=0 for skipped frames)."""
         with self._lock:

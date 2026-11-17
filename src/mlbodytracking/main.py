@@ -158,18 +158,24 @@ def main() -> None:
                     t_solve = time.perf_counter()
                     trackers = solver.solve(raw["keypoints"], raw["kpt2d"],
                                             raw["frame_w"], raw["frame_h"])
+                    solve_ms = (time.perf_counter() - t_solve) * 1000
                     flt = runtime.get("filters")
                     now = time.time()
+                    t_f = time.perf_counter()
                     if flt is not None:
                         trackers = flt.apply(trackers, now)
+                    filt_ms = (time.perf_counter() - t_f) * 1000
                     # predictive compensation: shift poses forward by the
                     # measured pipeline latency (0 = passthrough)
                     predict_ms = config.filt.predict_ms
+                    t_p = time.perf_counter()
                     trackers = predictor.apply(trackers, now, predict_ms)
+                    pred_us = (time.perf_counter() - t_p) * 1e6
                     stats["predict_ms"] = predict_ms
                     # hard floor only: really garbage frames are not sent;
                     # gating on the 133-landmark mean froze the trackers, the
                     # body_score floor (14 body joints) is the proven variant
+                    osc_ms = steamvr_ms = slimevr_ms = None
                     gate = "sent"
                     if (stats.get("body_score") or 0.0) < config.solve.min_mean_score:
                         gate = "low_score"
@@ -177,17 +183,23 @@ def main() -> None:
                         if sender:
                             # VRChat OSC/legacy calibration has no ankle role:
                             # keep the classic 6-tracker set on this path
+                            t_o = time.perf_counter()
                             sender.send([t for t in trackers
                                          if not t.name.endswith("_ankle")])
+                            osc_ms = (time.perf_counter() - t_o) * 1000
                         if steamvr and solver.last_metric is not None:
+                            t_sv = time.perf_counter()
                             steamvr.update_trackers(solver.last_metric,
                                                    config.steamvr.hmd_to_neck_offset)
+                            steamvr_ms = (time.perf_counter() - t_sv) * 1000
                     if slimevr:
                         # connection liveness is independent of the gate:
                         # heartbeats keep the SteamVR trackers alive, but
                         # tracker data only flows for gated frames
+                        t_sl = time.perf_counter()
                         slimevr.update(trackers if gate == "sent" else [],
                                        time.time())
+                        slimevr_ms = (time.perf_counter() - t_sl) * 1000
                     stats["gate"] = gate
                     stats["trackers_sent"] = len(trackers) if gate == "sent" else 0
                     stats["steamvr_connected"] = steamvr.connected if steamvr else False
@@ -199,8 +211,14 @@ def main() -> None:
                          "qy": round(float(t.quat_xyzw[1]), 3),
                          "qz": round(float(t.quat_xyzw[2]), 3),
                          "qw": round(float(t.quat_xyzw[3]), 3)} for t in trackers]
-                    solve_ms = (time.perf_counter() - t_solve) * 1000
                     stats["solve_ms"] = round(solve_ms, 1)
+                    stats["filt_ms"] = round(filt_ms, 2)
+                    if osc_ms is not None:
+                        stats["osc_ms"] = round(osc_ms, 2)
+                    if steamvr_ms is not None:
+                        stats["steamvr_ms"] = round(steamvr_ms, 2)
+                    if slimevr_ms is not None:
+                        stats["slimevr_ms"] = round(slimevr_ms, 2)
                     # decode-to-send latency: the Wi-Fi/capture leg before the
                     # decode is not visible here (phone-side timestamps are not)
                     frame_ts = raw.get("frame_ts")
@@ -210,6 +228,10 @@ def main() -> None:
                     rec = {"body_score": stats.get("body_score"),
                            "infer_ms": stats.get("infer_ms"),
                            "solve_ms": stats.get("solve_ms"),
+                           "filt_ms": stats.get("filt_ms"),
+                           "osc_ms": stats.get("osc_ms"),
+                           "steamvr_ms": stats.get("steamvr_ms"),
+                           "slimevr_ms": stats.get("slimevr_ms"),
                            "e2e_ms": stats.get("e2e_ms"),
                            "predict_ms": predict_ms,
                            "gate": gate,
