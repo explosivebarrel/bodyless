@@ -291,8 +291,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
     # -- frame source (webcam | phone over scrcpy) ---------------------------
 
     _SOURCE_KEYS = {"type", "transport", "wifi_addr", "device_serial", "mode",
-                    "camera_facing", "camera_id", "max_size", "max_fps",
-                    "orientation", "server_version", "scrcpy_dir"}
+                    "camera_facing", "camera_id", "camera_zoom", "max_size",
+                    "max_fps", "orientation", "server_version", "scrcpy_dir"}
 
     def _adb_for(cfg):
         from mlbodytracking.capture.scrcpy import AdbTool

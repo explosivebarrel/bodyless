@@ -40,6 +40,7 @@ class SourceConfig:
     mode: str = "camera"           # camera | display (screen-mirror fallback)
     camera_facing: str = "back"
     camera_id: str = ""            # explicit camera id wins over camera_facing
+    camera_zoom: float = 1.0       # scrcpy camera zoom (0.6 widens the view)
     max_size: int = 1280           # scrcpy caps the larger video side
     max_fps: int = 30
     orientation: int = 0           # scrcpy rotation, degrees (0/90/180/270)

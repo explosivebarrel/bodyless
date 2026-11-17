@@ -25,6 +25,7 @@ def build_source(config) -> object:
             transport=s.transport, wifi_addr=s.wifi_addr,
             device_serial=s.device_serial, mode=s.mode,
             camera_facing=s.camera_facing, camera_id=s.camera_id,
+            camera_zoom=s.camera_zoom,
             max_size=s.max_size, max_fps=s.max_fps,
             orientation=s.orientation, server_version=s.server_version)
     return Camera(index=config.camera.index,

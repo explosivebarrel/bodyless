@@ -191,6 +191,7 @@ class ScrcpySource:
                  transport: str = "usb", wifi_addr: str = "",
                  device_serial: str = "", mode: str = "camera",
                  camera_facing: str = "back", camera_id: str = "",
+                 camera_zoom: float = 1.0,
                  max_size: int = 1280, max_fps: int = 30, orientation: int = 0,
                  server_version: str = ""):
         self._adb_path = adb_path
@@ -204,6 +205,7 @@ class ScrcpySource:
         self._mode = mode
         self._camera_facing = camera_facing
         self._camera_id = camera_id
+        self.camera_zoom = camera_zoom
         self.max_size = max_size
         self.max_fps = max_fps
         self._orientation = orientation
@@ -356,6 +358,8 @@ class ScrcpySource:
                 args.append(f"camera_id={self._camera_id}")
             else:
                 args.append(f"camera_facing={self._camera_facing}")
+            if self.camera_zoom and self.camera_zoom != 1.0:
+                args.append(f"camera_zoom={self.camera_zoom}")
         if self._orientation:
             args.append(f"orientation={self._orientation}")
         return " ".join(args)
