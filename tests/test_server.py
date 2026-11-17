@@ -445,6 +445,37 @@ def test_parse_gravity():
     assert _parse_gravity("nothing here") is None
 
 
+def test_geometry_pitch_not_clamped_at_45(app_client):
+    """A flat phone reads pitch ~90 deg: the clamp must not truncate it."""
+    client, runtime, _ = app_client
+    res = client.post("/api/config/camera-geometry", json={
+        "camera_pitch_deg": 89.6, "camera_roll_deg": -30.0})
+    assert res.status_code == 200
+    solver = runtime["solver"]
+    assert solver.camera_pitch_deg == pytest.approx(89.6)
+    assert solver.camera_roll_deg == pytest.approx(-30.0)
+
+
+def test_camera_geometry_none_hip_height_is_auto(app_client):
+    """hip_height_m null clears the override: the solver derives the value
+    from the measured leg segment + ankle height."""
+    client, runtime, _ = app_client
+    solver = runtime["solver"]
+    solver.segments_m["leg"] = 0.95
+    solver.user_height_m = 1.85
+    res = client.post("/api/config/camera-geometry", json={
+        "hip_height_m": None})
+    assert res.status_code == 200
+    assert runtime["config"].solve.hip_height_m is None
+    eff = solver.hip_height_eff
+    assert eff == pytest.approx(0.95 + 0.039 * 1.85, abs=1e-6)
+    # numeric value = explicit override
+    res = client.post("/api/config/camera-geometry", json={
+        "hip_height_m": 1.2})
+    assert runtime["config"].solve.hip_height_m == pytest.approx(1.2)
+    assert solver.hip_height_eff == pytest.approx(1.2)
+
+
 def test_camera_roll_endpoint_and_solver(app_client):
     """roll: geometry endpoint applies it; the solver ray tilts sideways."""
     client, runtime, _ = app_client

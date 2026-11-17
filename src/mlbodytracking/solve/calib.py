@@ -30,7 +30,7 @@ def calibrate_scale(solver: SkeletonSolver) -> dict:
     solver.scale_m = float(np.clip(solver.scale_m * factor, 0.3, 3.0))
     # Align standing hip height to expected hip height
     current_hip_y = float(hip_mid[1])
-    solver.hip_y_offset += (solver.hip_height_m - current_hip_y)
+    solver.hip_y_offset += (solver.hip_height_eff - current_hip_y)
     return {"leg_m": round(leg, 3), "expected_m": round(expected, 3),
             "factor": round(factor, 3), "scale_m": round(solver.scale_m, 3),
             "hip_y_offset": round(solver.hip_y_offset, 3)}

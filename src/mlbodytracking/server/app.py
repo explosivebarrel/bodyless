@@ -255,13 +255,28 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         cfg, s = runtime["config"].solve, runtime["solver"]
         clamps = {
             "camera_height_m": (0.2, 3.0),
-            "camera_pitch_deg": (-45.0, 45.0),
-            "camera_roll_deg": (-45.0, 45.0),
-            "hip_height_m": (0.3, 1.5),
+            "camera_pitch_deg": (-90.0, 90.0),
+            "camera_roll_deg": (-90.0, 90.0),
             "hip_depth_m": (0.5, 8.0),
             "dz_gain": (0.5, 4.0),
         }
         applied = {}
+        if "hip_height_m" in body:
+            v = body["hip_height_m"]
+            if v is None:
+                cfg.hip_height_m = None      # clear override -> auto
+                s.hip_height_m = None
+                applied["hip_height_m"] = None
+            else:
+                try:
+                    v = float(v)
+                except (TypeError, ValueError):
+                    v = None
+                if v is not None and not math.isnan(v):
+                    v = float(min(1.5, max(0.3, v)))
+                    cfg.hip_height_m = v
+                    s.hip_height_m = v
+                    applied["hip_height_m"] = v
         for k, (lo, hi) in clamps.items():
             if k in body:
                 try:
@@ -495,9 +510,16 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         # orientation setting) and the in-plane gravity projection. Gravity
         # constrains exactly two axes — pitch + roll; yaw is unobservable
         # without a magnetometer (and VRChat calibration absorbs it anyway).
+        # A nearly-flat phone (tilt < ~9°) gives no usable in-plane signal —
+        # the roll estimate would be pure gimbal noise, so return None.
         up_img = {0: (0.0, 1.0), 90: (1.0, 0.0),
                   180: (0.0, -1.0), 270: (-1.0, 0.0)}[
             int(cfg.source.orientation) % 360]
+        in_plane = math.hypot(g[0], g[1])
+        if in_plane < 0.15 * n:
+            return {"serial": serial, "gravity": g,
+                    "pitch_deg_est": round(pitch, 1), "roll_deg_est": None,
+                    "note": "phone appears flat — roll unavailable"}
         cross = up_img[0] * g[1] - up_img[1] * g[0]
         dot = up_img[0] * g[0] + up_img[1] * g[1]
         roll = math.degrees(math.atan2(cross, dot))
@@ -606,7 +628,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                        "camera_height_m": solver.camera_height_m,
                        "camera_pitch_deg": solver.camera_pitch_deg,
                        "camera_roll_deg": solver.camera_roll_deg,
-                       "hip_height_m": solver.hip_height_m,
+                       "hip_height_auto": solver.hip_height_m is None,
+                       "hip_height_m": round(solver.hip_height_eff, 3),
                        "hip_depth_m": solver.hip_depth_m,
                        "dz_gain": solver.dz_gain}
                       if solver is not None else None),

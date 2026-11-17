@@ -75,7 +75,7 @@ class SkeletonSolver:
     def __init__(self, fov_deg: float = 113.0,
                  camera_height_m: float = 1.2, camera_pitch_deg: float = 0.0,
                  camera_roll_deg: float = 0.0,
-                 hip_height_m: float = 1.0, hip_depth_m: float = 2.5,
+                 hip_height_m: float | None = None, hip_depth_m: float = 2.5,
                  yaw_offset_deg: float = 0.0, swap_feet: bool = False,
                  max_offset_m: float = 1.5, max_depth_delta_m: float = 1.0,
                  scale_m: float = 1.0, user_height_m: float = 1.75,
@@ -348,6 +348,16 @@ class SkeletonSolver:
 
     # ---- geometry helpers -------------------------------------------------
 
+    @property
+    def hip_height_eff(self) -> float:
+        """Standing hip height above the floor: an explicit override or the
+        derived value — measured leg (hip→ankle) + ankle joint height
+        (0.039*H per Drillis-Contini), falling back to the leg prior."""
+        if self.hip_height_m is not None:
+            return self.hip_height_m
+        leg = self.segments_m.get("leg") or 0.485 * self.user_height_m
+        return leg + 0.039 * self.user_height_m
+
     def calibrate_fov(self, distance_m: float) -> dict:
         """FOV from an anchor point: the user stands at a KNOWN distance,
         the current torso pixel height then pins the focal length
@@ -433,7 +443,7 @@ class SkeletonSolver:
         elif self.depth_mode == "ground":
             d = self._ray_dir(u_hip, v_hip, frame_w, frame_h, fx, fy)
             if d[1] < -1e-4:
-                z_raw = (self.hip_height_m - self.camera_height_m) / d[1] \
+                z_raw = (self.hip_height_eff - self.camera_height_m) / d[1] \
                         * d[2]
         # measure_px=None: the single-torso plausibility gate is superseded by
         # the per-segment trust checks inside _depth_from_segments — a gate on
