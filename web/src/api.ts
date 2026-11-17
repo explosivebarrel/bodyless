@@ -105,6 +105,7 @@ export interface ModelGate {
 
 export interface ModelState {
   precision: string;
+  engine: string;
   pose_file: string;
   det_file: string;
   input_size: number[];
@@ -272,9 +273,9 @@ export const api = {
   calibReset: () => post<Record<string, unknown>>("/api/calib/reset"),
   filterApply: (patch: Record<string, unknown>) =>
     postJson<{ applied: Record<string, unknown> }>("/api/config/filter", patch),
-  modelApply: (precision: string) =>
-    postJson<{ precision: string; pose_file: string; applied: boolean }>(
-      "/api/config/model", { precision }),
+  modelApply: (patch: { precision?: string; engine?: string }) =>
+    postJson<{ precision: string; engine: string; pose_file: string; applied: boolean }>(
+      "/api/config/model", patch),
   cameraGeometry: (patch: Record<string, unknown>) =>
     postJson<{ applied: Record<string, unknown> }>("/api/config/camera-geometry", patch),
   calibFov: (distance: number) =>

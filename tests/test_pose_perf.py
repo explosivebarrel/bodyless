@@ -13,6 +13,7 @@ from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
 def _bare_estimator(**kw) -> RTMW3D:
     """RTMW3D without model loading — gate/draw helpers only."""
     est = RTMW3D.__new__(RTMW3D)
+    est.engine = kw.get("engine", "cuda")
     est.motion_gate_enabled = kw.get("motion_gate_enabled", True)
     est.motion_gate_frac = kw.get("motion_gate_frac", 0.001)
     est.motion_gate_force = max(1, kw.get("motion_gate_force", 30))
@@ -161,3 +162,65 @@ def test_cached_yolox_preprocess_reuses_buffer():
     # padding region stays 114, the top-left holds resized content
     assert (padded2[-1, -1] == 114).all()
     assert (padded2[0, 0] != 114).any()
+
+
+# -- TensorRT engine option ---------------------------------------------------
+
+
+def test_engine_config_default():
+    assert PoseConfig().engine == "cuda"
+
+
+def test_trt_provider_options():
+    from mlbodytracking.pose.rtmw3d import trt_provider_options
+    o = trt_provider_options("cache/dir")
+    assert o["trt_fp16_enable"] is True
+    assert o["trt_engine_cache_path"] == "cache/dir"
+    assert o["trt_timing_cache_enable"] is True
+
+
+class _FakeSession:
+    def __init__(self, providers=("CUDAExecutionProvider",)):
+        self._providers = providers
+
+    def get_providers(self):
+        return self._providers
+
+
+class _FakeTool:
+    def __init__(self):
+        self.session = _FakeSession()
+
+
+def test_apply_trt_success_swaps_session():
+    est = _bare_estimator(engine="tensorrt")  # __init__ sets it before calling
+    est.tracker = type("T", (), {})()
+    est.tracker.pose_model = _FakeTool()
+    import mlbodytracking.pose.rtmw3d as mod
+    orig = mod._trt_session
+    mod._trt_session = lambda *a, **k: _FakeSession(("TensorrtExecutionProvider",))
+    try:
+        est._apply_trt("x.onnx", "cache")
+    finally:
+        mod._trt_session = orig
+    assert est.engine == "tensorrt"
+    assert est.tracker.pose_model.session.get_providers()[0] == \
+        "TensorrtExecutionProvider"
+
+
+def test_apply_trt_failure_falls_back_to_cuda():
+    est = _bare_estimator()
+    est.tracker = type("T", (), {})()
+    est.tracker.pose_model = _FakeTool()
+    original = est.tracker.pose_model.session
+    import mlbodytracking.pose.rtmw3d as mod
+    def boom(*a, **k):
+        raise RuntimeError("bad allocation")
+    orig = mod._trt_session
+    mod._trt_session = boom
+    try:
+        est._apply_trt("x.onnx", "cache")
+    finally:
+        mod._trt_session = orig
+    assert est.engine == "cuda"
+    assert est.tracker.pose_model.session is original

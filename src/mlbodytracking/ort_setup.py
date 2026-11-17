@@ -19,6 +19,9 @@ def setup_cuda_dlls(cuda_bin: str | None = None) -> list[str]:
     dirs: list[str] = []
     for sp in list(site.getsitepackages()) + [site.getusersitepackages()]:
         dirs += glob.glob(os.path.join(sp, "nvidia", "*", "bin"))
+        # TensorRT EP: pip tensorrt-cu12 wheels keep nvinfer_10.dll etc. in
+        # site-packages/tensorrt_libs (ORT links against the TRT 10 ABI)
+        dirs += glob.glob(os.path.join(sp, "tensorrt_libs"))
     dirs.append(cuda_bin or os.environ.get("MLBT_CUDA_BIN", DEFAULT_CUDA_BIN))
 
     added = []

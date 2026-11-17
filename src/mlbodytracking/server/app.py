@@ -671,13 +671,24 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                                "fp8/fp4 need a TensorRT stack)")},
                     status_code=400)
             cfg.pose.model_precision = precision
+        engine = (body or {}).get("engine")
+        if engine is not None:
+            if engine not in ("cuda", "tensorrt"):
+                return JSONResponse(
+                    {"error": f"unknown engine {engine!r} (cuda | tensorrt)"},
+                    status_code=400)
+            cfg.pose.engine = engine
         from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
         pose_path, used = resolve_precision(cfg.pose.model_path,
                                             cfg.pose.model_precision)
         det_path = cfg.pose.det_model_path or None
+        # TRT builds its fp16 engine from the fp32 graph — casting fp16 -> fp16
+        # would just add redundant Cast layers
+        trt_path = cfg.pose.model_path \
+            if os.path.exists(cfg.pose.model_path) else pose_path
         if pose_worker is None:
             cfg.save()
-            return {"saved": True, "precision": used,
+            return {"saved": True, "precision": used, "engine": cfg.pose.engine,
                     "pose_file": os.path.basename(pose_path), "applied": False,
                     "note": "pose disabled — applies on restart"}
 
@@ -689,7 +700,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 motion_gate_enabled=cfg.pose.motion_gate_enabled,
                 motion_gate_frac=cfg.pose.motion_gate_frac,
                 motion_gate_force=cfg.pose.motion_gate_force,
-                precision=used)
+                precision=used, engine=cfg.pose.engine,
+                trt_model_path=trt_path)
 
         try:
             est = await asyncio.to_thread(build)
@@ -697,7 +709,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             return JSONResponse({"error": str(e)[:300]}, status_code=502)
         pose_worker.estimator = est
         cfg.save()
-        return {"saved": True, "precision": used,
+        return {"saved": True, "precision": used, "engine": est.engine,
                 "pose_file": os.path.basename(pose_path),
                 "det_file": os.path.basename(det_path or ""),
                 "applied": True, "providers": est.providers}
@@ -737,6 +749,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             },
             "model": ({
                 "precision": est.precision,
+                "engine": est.engine,
                 "pose_file": os.path.basename(est.model_path),
                 "det_file": os.path.basename(est.det_model_path or ""),
                 "input_size": est.tracker.pose_model.model_input_size,

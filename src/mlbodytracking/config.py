@@ -56,6 +56,11 @@ class PoseConfig:
     # fp16 = tensor-core variant next to the fp32 file (models/*.fp16.onnx,
     # built by scripts/convert_model.py); falls back to fp32 when missing
     model_precision: str = "fp32"  # fp32 | fp16 (fp8: not supported by ORT CUDA here)
+    # inference engine for the POSE model: cuda = ORT CUDA EP; tensorrt =
+    # TensorRT EP with fp16 + engine cache (first build takes minutes and
+    # needs lots of free RAM; engines are cached in models/trt_cache). The
+    # detector stays on CUDA — YOLOX's exported TopK(8400) exceeds TRT's K cap.
+    engine: str = "cuda"          # cuda | tensorrt
     device: str = "cuda"          # onnxruntime execution device; CUDA EP via ort_setup
     det_frequency: int = 4        # run person detector every N frames
     kpt_thr: float = 0.5          # draw threshold for preview skeleton

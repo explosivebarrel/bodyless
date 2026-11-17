@@ -50,7 +50,10 @@ def main() -> None:
                     motion_gate_enabled=config.pose.motion_gate_enabled,
                     motion_gate_frac=config.pose.motion_gate_frac,
                     motion_gate_force=config.pose.motion_gate_force,
-                    precision=_precision)
+                    precision=_precision,
+                    engine=config.pose.engine,
+                    trt_model_path=config.pose.model_path
+                    if os.path.exists(config.pose.model_path) else None)
 
                 # solve + filter + OSC/SteamVR ride on the pose thread
                 frame_hook = None

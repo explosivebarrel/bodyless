@@ -10,22 +10,27 @@ const PRECISIONS = [
     disabled: true },
 ];
 
+const ENGINES = [
+  { id: "cuda", label: "CUDA (default)" },
+  { id: "tensorrt", label: "TensorRT FP16 (slow first build)" },
+];
+
 const fmtTiming = (t?: TimingBlock | null) =>
   t ? `${t.p50} / ${t.p99} ms (n=${t.n})` : "—";
 
-/** Model quality selector: switches the loaded ONNX variant live (fp32/fp16;
- * fp8 needs a TensorRT stack that ORT CUDA here doesn't have). Shows native
- * input size and the motion-gate counters. */
+/** Model quality selector: switches the loaded ONNX variant and the pose
+ * engine live. Shows native input size, the motion-gate counters and timing
+ * percentiles. */
 export const ModelPanel = memo(function ModelPanel({
   model, timing,
 }: {
   model?: ModelState | null;
   timing?: Record<string, TimingBlock> | null;
 }) {
-  const pick = (p: string) => {
-    api.modelApply(p)
+  const apply = (patch: { precision?: string; engine?: string }) => {
+    api.modelApply(patch)
       .then((r) => toast(
-        `model: ${r.pose_file} (${r.precision}) applied`, "ok"))
+        `model: ${r.pose_file} (${r.precision}, ${r.engine}) applied`, "ok"))
       .catch((e) => toast(String(e), "error"));
   };
 
@@ -40,7 +45,7 @@ export const ModelPanel = memo(function ModelPanel({
         <span className="hint">precision</span>
         <select
           value={model?.requested_precision ?? "fp32"}
-          onChange={(e) => pick(e.target.value)}
+          onChange={(e) => apply({ precision: e.target.value })}
         >
           {PRECISIONS.map((p) => (
             <option key={p.id} value={p.id} disabled={p.disabled}>
@@ -51,6 +56,23 @@ export const ModelPanel = memo(function ModelPanel({
         <span className="hint">
           {model ? `input ${model.input_size[2]}×${model.input_size[1]}` : ""}
         </span>
+      </div>
+      <div className="row">
+        <span className="hint">engine (pose)</span>
+        <select
+          value={model?.engine ?? "cuda"}
+          onChange={(e) => apply({ engine: e.target.value })}
+        >
+          {ENGINES.map((p) => (
+            <option key={p.id} value={p.id}>{p.label}</option>
+          ))}
+        </select>
+      </div>
+      <div className="hint">
+        TensorRT builds an fp16 engine for the pose model on first use —
+        minutes and several GB of free RAM required; afterwards it loads from
+        the cache (models/trt_cache). The detector always stays on CUDA (its
+        TopK exceeds TensorRT's limits).
       </div>
       <div className="hint">
         {model

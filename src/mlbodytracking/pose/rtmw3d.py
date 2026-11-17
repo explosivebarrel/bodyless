@@ -37,6 +37,30 @@ BODY_SCORE_INDICES = [5, 6, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
 _GATE_W, _GATE_H = 96, 72
 _GATE_PIX_DIFF = 10.0
 
+TRT_CACHE_DIR = "models/trt_cache"
+
+
+def trt_provider_options(cache_dir: str = TRT_CACHE_DIR) -> dict:
+    """TensorRT EP options: fp16 kernels + engine cache. The first build of
+    an engine takes minutes and needs several GB of free RAM (JIT compile for
+    the GPU arch); afterwards sessions load from the cache in seconds."""
+    return {"trt_fp16_enable": True,
+            "trt_max_workspace_size": 1024 * (1 << 20),
+            "trt_engine_cache_enable": True,
+            "trt_engine_cache_path": cache_dir,
+            "trt_timing_cache_enable": True,
+            "trt_timing_cache_path": cache_dir}
+
+
+def _trt_session(onnx_path: str, cache_dir: str = TRT_CACHE_DIR):
+    """TensorRT EP session (CUDA fallback inside the session for unsupported
+    subgraphs). Raises on engine build failure."""
+    import onnxruntime as ort
+    return ort.InferenceSession(
+        onnx_path,
+        providers=[("TensorrtExecutionProvider", trt_provider_options(cache_dir)),
+                   "CUDAExecutionProvider"])
+
 
 def resolve_precision(base_path: str, precision: str) -> tuple[str, str]:
     """Map model_precision to a real file -> (path, precision_used).
@@ -64,11 +88,15 @@ class RTMW3D:
                  motion_gate_enabled: bool = True,
                  motion_gate_frac: float = 0.001,
                  motion_gate_force: int = 30,
-                 precision: str = "fp32"):
+                 precision: str = "fp32",
+                 engine: str = "cuda",
+                 trt_model_path: str | None = None,
+                 trt_cache_dir: str = TRT_CACHE_DIR):
         setup_cuda_dlls()
         self.model_path = model_path
         self.det_model_path = det_model_path
         self.precision = precision
+        self.engine = engine
         # heavy imports deferred: rtmlib + onnxruntime must exist only when
         # pose is enabled
         from rtmlib import PoseTracker
@@ -111,6 +139,8 @@ class RTMW3D:
             device=device,
         )
         self.kpt_thr = kpt_thr
+        if engine == "tensorrt":
+            self._apply_trt(trt_model_path or model_path, trt_cache_dir)
         self.providers = self._session_providers()
 
         # motion gate state
@@ -133,6 +163,23 @@ class RTMW3D:
             sess = getattr(getattr(self.tracker, name, None), "session", None)
             out[name] = sess.get_providers()[0] if sess is not None else None
         return out
+
+    def _apply_trt(self, onnx_path: str, cache_dir: str) -> None:
+        """Swap the pose model's session to the TensorRT EP. The detector is
+        left on CUDA: YOLOX's exported TopK(8400) exceeds TRT's TopK cap and
+        its engine cannot be built (ORT re-export would fix, not worth it for
+        a model running every 8th frame). Falls back to CUDA on any build
+        failure so the pipeline never goes down because of TRT."""
+        try:
+            sess = _trt_session(onnx_path, cache_dir)
+        except Exception:
+            log.exception("TensorRT engine build failed for %s — pose stays "
+                          "on the CUDA EP", onnx_path)
+            self.engine = "cuda"
+            return
+        self.tracker.pose_model.session = sess
+        log.info("pose model session moved to TensorRT EP (fp16, engine "
+                 "cache %s)", cache_dir)
 
     def gate_stats(self) -> dict:
         return {"skipped_frames": self._skipped_frames,
