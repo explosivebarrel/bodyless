@@ -1,102 +1,88 @@
 # Roadmap
 
-Living document — update after each milestone. Baseline: v0.1.0 +
-optimization round (FP16, motion gate, TensorRT, telemetry percentiles).
+Living document — refresh after each milestone, mark done items instead of
+leaving them open. Last full refresh: 2026-11-18, after strategy
+architecture phases 1–4 (commit 27875fd).
 
-## Where we are (post-optimization, 2026-11-18)
+## Current state (2026-11-18, post phases 1–4)
 
-- Inference: TensorRT FP16, pose p50 ~7-11 ms (was ~20 CUDA); detector stays
-  on CUDA (YOLOX TopK(8400) > TRT cap 3840).
-- Motion gate: ~73-94% frames skipped on static scenes.
-- e2e latency (decode -> send) p50 ~20 ms; telemetry carries
-  p1/p50/p90/p99 for infer/solve/e2e.
-- Transport: USB confirmed (serial RFCY51HH88J); Wi-Fi removed jitter only —
-  arrival cadence was camera-bound even on Wi-Fi.
-- Latency budget now dominated by the camera frame interval (33 ms @ 30 fps)
-  + phone-side pipeline, NOT by our compute. Accuracy is the next big theme.
+- **Compute**: pose on TensorRT FP16, p50 ~7 ms (CUDA fp16 ~20–28 ms);
+  detector stays on CUDA (YOLOX TopK(8400) > TRT cap 3840). Motion gate
+  skips ~73–94% of static frames (changed-pixel fraction probe).
+- **Architecture**: detector and solver are separate switchable strategies
+  (contracts.py + factory). Detectors: `rtmw3d` (ONNX Runtime), `multihmr`
+  (PyTorch, NAVER SMPL-X mesh). Solver strategies: `keypoint_dz` (NN z +
+  DepthVote), `kinematic` (2D + anthropometry IK, NN z as weak prior),
+  `mesh` (SMPL-X metric joints). All hot-swappable from the ModelPanel;
+  model catalog with per-model quantization + baked-decoder autodetect.
+- **Accuracy**: monocular z bias is field-wide (Nature 2025) — RTMW3D legs
+  sit 13–20 cm off the hip plane. Shipped mitigations: leg_dz damping,
+  foot One Euro scales, predictive compensation (predict_ms), foot-ground
+  constraint, kinematic strategy, mesh strategy. Mesh foot stability
+  categorically better: walking foot_std 0.417 → 0.110 m (−74%), standing
+  0.003; sitting worse (0.079 → 0.245) — parked tuning item.
+- **Telemetry**: p1/p50/p90/p99 for infer/solve/filt/osc/steamvr/slimevr/
+  e2e in the status panel.
+- **Transport**: USB confirmed; arrival cadence is camera-bound
+  (33 ms @ 30 fps — S24 streams 30 at every size despite the 60 entry),
+  so with TRT on, compute is no longer the latency bottleneck.
+- **Known limits**: Multi-HMR ~230 ms/frame PyTorch (NOW item), seated
+  mesh wobble, RTMW3D-l public ONNX rejected by the footage gate
+  (baked decoder).
 
-## 1. Latency: finish the theme
+## NOW — optimization & tuning round
 
-- [x] **60 fps mode** — BLOCKED BY DEVICE: the S24 camera streams 30 fps at
-  every size (1280/720 tested) despite the 60 entry at full resolution;
-  fps_clamped diagnostics + UI banner added. `max_fps=60` left in config
-  (harmless). The remaining latency lever was predictive compensation.
-- [ ] **Predictive compensation** — extrapolate tracker pos/rot by the
-  measured e2e latency (~20 ms) before sending: classic VR trick, kills
-  perceived lag. Config knob, default off.
-- [ ] H.265 stream (halves Wi-Fi/USB bitrate, smaller phone encode cost) —
-  only if scrcpy raw_stream supports it cleanly.
-- [ ] TRT warmup at startup (first frame currently eats a compile spike).
+- [ ] **Multi-HMR ONNX export** (top item): ~230 ms PyTorch → ONNX CUDA EP
+  (~30–60 ms target) → TRT if the DETR-style head cooperates. Keep the
+  SMPL-X regression/skinning layer outside the graph if it blocks export
+  (it is cheap); export backbone+transformer+heads, decode j3d in Python.
+  Gate: footage accuracy must match PyTorch (foot_std within ~10%, clip
+  set identical). Cache/benchmark scripts mirror convert_model.py.
+- [ ] **Seated mesh tuning**: sitting got worse under mesh (0.079 → 0.245)
+  — suspicion: FootGroundConstraint fighting bent-leg SMPL-X ankles.
+  Contact detection or per-strategy ground gate.
+- [ ] TRT warmup at startup (first-frame compile spike; cached engine
+  loads 2.4 s but the first inference still spikes).
+- [ ] Tuning pass: kin_z_prior / kin_flip_deg / foot filter scales
+  exposed in UI and defaults verified on footage.
 
-## 2. Accuracy (the big one)
+## NEXT
 
-Opening symptom (2026-11-18, dz_gain=4 to exaggerate): from a side view the
-legs render far off the body axis — per-joint root-relative z of the lower
-body is unreliable in RTMW3D; hip anchors most of the depth, feet swing.
-Not caused by the optimization round (solve math untouched).
-
-- [ ] Diagnose: measure per-joint z noise on footage (feet/knees vs hip) at
-  dz_gain=1; quantify what the model actually outputs vs what solve assumes.
-- [ ] Leg depth strategy: per-leg z voting exists — evaluate tightening it
-  (knee+ankle planar constraints, foot-plant windows) vs damping lower-body
-  dz toward the hip plane.
-- [ ] Jitter at rest: One Euro tuning per tracker class (feet tighter than
-  hands), ZUPT review.
 - [ ] In-game calibration loop (VRChat touch-points) instead of purely
   offline calibration.
 - [ ] RTMW3D-l via our own mmpose/MMDeploy ONNX export (accuracy upside;
-  blocked on public ONNX incompatibility — see memory mlbt_rtmw3d_l_blocked).
+  public ONNX with baked decoder failed the gate: jumping +59%, hands 2×).
+- [ ] H.265 stream (halves bitrate, phone encode cost) — only if scrcpy
+  raw_stream supports it cleanly.
+- [ ] 60 fps re-test on another device (current S24 blocked at 30).
 
-### Model research (2026-11-18)
+## PARKED — audit leftovers (fresh-eyes pass found, not top-5)
 
-- **Multi-HMR 2** (NAVER) — single-camera SMPL-X whole-body mesh + tracking,
-  ~30 fps on V100, scene-consistent metric 3D. PyTorch only, no official
-  ONNX (DETR-style head export is on us). The strongest candidate to replace
-  RTMW3D when accuracy work resumes.
-  https://europe.naverlabs.com/research/computer-vision/multi-hmr-2 ,
-  https://github.com/naver/multi-hmr
-- **MetricHMSR** (CVPR 2026) — metric shape + global position + scene from
-  one image; explicitly targets the depth weakness of HMR2/4DHumans.
-- **InstantHMR** (2026) — real-time SMPL/SMPL-X ~5.5 ms/person, mobile-class.
-- Nature Sci Reports 2025 benchmark: ALL monocular 3D models have
-  significantly larger depth errors than in-plane — our leg-z bias is a
-  field-wide limitation, not an RTMW3D bug. Mitigations are post-model:
-  foot-ground contact + physics (Yi et al. 2021), temporal filters
-  (Savitzky-Golay instead of moving average).
-- Practical conclusion: next accuracy lever is a SMPL-X mesh model +
-  extracting trackers from the mesh (feet/knees become mesh-anchored, much
-  more stable than per-joint z), plus foot-contact ground snapping.
+- depth_mode "fixed" has no live path; calibrate_fov dead outside
+  body_size mode.
+- Phone-tilt regression stores year/tz-naive time.
+- MJPEG mirror toggle needs scrcpy reconnect (currently silently wrong).
+- Status payload rot: hardcoded enabled:true in places.
+- Validation style inconsistencies across config fields.
+- Magic numbers → config (ground snap thresholds, gate params, IK fov).
 
-### Architecture + strategy results (2026-11-18, phases 1-4 done)
-
-- Audit top-5 fixed (config identity / save race / unified Pipeline /
-  scrcpy races / monotonic clock); commit 93e508f.
-- Detector/Solver split with factory (contracts.py, strategies.py);
-  kinematic IK strategy (2D + anthropometry, NN z as weak prior) —
-  footage PASS, commit abe1b98.
-- Multi-HMR mesh detector + MeshSolver (caae14e): foot stability
-  categorically better (walking 0.417->0.110 m, standing 0.003) but
-  ~230 ms/frame PyTorch and sitting wobbles. Backlog for it: ONNX/TRT
-  export, seated tuning. Assets: ../multi-hmr checkout + HF downloads
-  (see memory mlbt_multihmr_mesh).
-- Remaining audit items parked here: depth_mode "fixed" has no live path;
-  calibrate_fov dead outside body_size mode; phone-tilt year/tz bug;
-  MJPEG mirror toggle needs scrcpy reconnect; status payload rot
-  (hardcoded enabled:true); validation style inconsistencies; magic
-  numbers -> config (see audit session notes).
-
-## 3. Product
+## LATER — product
 
 - [ ] Stable server port (8103/8104 drifts when a stale instance lingers);
-  kill-orphan-on-start already exists, make it airtight.
-- [ ] Auto-start server (service/scheduled task), config profiles
+  kill-orphan-on-start airtight.
+- [ ] Auto-start (service/scheduled task), config profiles
   (standing / seated / tracking-off presets).
-- [ ] Packaging: single-exe distribution (PyInstaller) for non-dev users.
+- [ ] Single-exe packaging (PyInstaller) for non-dev users.
+- [ ] Status WebSocket: deltas only; adb transport honesty (USB serial vs
+  mDNS TLS label) warning.
 
-## 4. Backlog (small)
+## History (kept for context)
 
-- [ ] Telemetry coverage for every stage (user request: p1/p50/p90/p99
-  everywhere).
-- [ ] Status WebSocket: send deltas only when payload changed.
-- [ ] adb connections: verify transport honesty (USB serial vs mDNS TLS
-  name) and warn when transport label disagrees with the actual serial.
+- Optimization round: FP16 conversion tooling, TRT live-switchable engine
+  (build 73 s needs >10 GB free RAM, cached load 2.4 s), motion gate,
+  telemetry percentiles, USB transport diagnosis.
+- Leg-z crisis (dz_gain=4 screenshot): diagnosed via scripts/
+  diagnose_leg_z.py → leg_dz damping (gate PASS), then kinematic +
+  mesh strategies as structural fixes.
+- RTMW3D-l baked-decoder export: adapter written (baked_rtmpose3d.py),
+  rejected by gate — kept for future own exports.
