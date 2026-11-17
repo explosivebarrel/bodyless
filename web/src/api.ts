@@ -134,6 +134,8 @@ export interface SolveStatus {
   hip_height_auto?: boolean;
   hip_depth_m?: number;
   dz_gain?: number;
+  leg_dz_gain?: number;
+  leg_dz_max_m?: number;
 }
 
 export interface FilterStatus {

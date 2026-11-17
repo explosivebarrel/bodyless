@@ -276,6 +276,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             "camera_roll_deg": (-90.0, 90.0),
             "hip_depth_m": (0.5, 8.0),
             "dz_gain": (0.5, 4.0),
+            "leg_dz_gain": (0.0, 2.0),
+            "leg_dz_max_m": (0.05, 1.0),
         }
         applied = {}
         if "hip_height_m" in body:
@@ -390,6 +392,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         s.flip_x = c.flip_x
         s.depth_slew_mps = c.depth_slew_mps
         s.dz_gain = c.dz_gain
+        s.leg_dz_gain = c.leg_dz_gain
+        s.leg_dz_max_m = c.leg_dz_max_m
         applied = ["solve"]
         if runtime.get("sender") is not None:
             runtime["sender"].reconnect(cfg.osc.ip, cfg.osc.port)
@@ -768,7 +772,9 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                        "hip_height_auto": solver.hip_height_m is None,
                        "hip_height_m": round(solver.hip_height_eff, 3),
                        "hip_depth_m": solver.hip_depth_m,
-                       "dz_gain": solver.dz_gain}
+                       "dz_gain": solver.dz_gain,
+                       "leg_dz_gain": solver.leg_dz_gain,
+                       "leg_dz_max_m": solver.leg_dz_max_m}
                       if solver is not None else None),
             "filter": ({
                 "enabled": cfg.filt.enabled,

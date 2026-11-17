@@ -85,7 +85,9 @@ def main() -> None:
                     torso_len_m=config.anthro.segments_m.get("torso_len"),
                     hip_y_offset_m=config.solve.hip_y_offset_m,
                     segment_lens_m=config.anthro.segments_m,
-                    dz_gain=config.solve.dz_gain)
+                    dz_gain=config.solve.dz_gain,
+                    leg_dz_gain=config.solve.leg_dz_gain,
+                    leg_dz_max_m=config.solve.leg_dz_max_m)
 
                 sender = OSCTrackerSender(config.osc.ip, config.osc.port,
                                           send_head=config.osc.send_head) if config.osc.enabled else None

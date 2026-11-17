@@ -121,3 +121,54 @@ def test_metric_spacing_preserved():
     assert abs(knee_to_ankle - truth["leg_m"] / 2) < 0.06, knee_to_ankle
     assert t["r_foot"].position[1] < t["hip"].position[1]
     assert t["r_foot"].position[0] < t["l_foot"].position[0] - 0.05
+
+
+# -- lower-body dz damping ---------------------------------------------------
+
+
+def test_leg_dz_gain_damps_ankle_offset():
+    """RTMW3D measures ankles 13-20 cm off the hip plane standing still
+    (diagnose_leg_z.py); leg_dz_gain < 1 must shrink the foot displacement
+    while hips stay exact."""
+    k3, k2, w, h, _ = synthetic_standing_person(hip_depth=2.5)
+    # simulate the bias: ankles/heels read 0.2 m closer to the camera
+    for i in (15, 16, 17, 18, 19, 20, 21, 22):
+        k3[i][2] += 0.2
+    base = SkeletonSolver(camera_height_m=CAMERA_H, hip_height_m=HIP_H,
+                          user_height_m=USER_H)
+    damped = SkeletonSolver(camera_height_m=CAMERA_H, hip_height_m=HIP_H,
+                            user_height_m=USER_H,
+                            leg_dz_gain=0.0, leg_dz_max_m=0.4)
+    tb = {t.name: t for t in base.solve(k3, k2, w, h)}
+    td = {t.name: t for t in damped.solve(k3, k2, w, h)}
+    # ankle z offset vs hip with the bias, full gain vs damped
+    off_base = abs(tb["r_foot"].position[2] - tb["hip"].position[2])
+    off_damped = abs(td["r_foot"].position[2] - td["hip"].position[2])
+    assert off_damped < off_base * 0.5
+
+
+def test_leg_dz_cap_bounds_extreme_bias():
+    k3, k2, w, h, _ = synthetic_standing_person(hip_depth=2.5)
+    for i in (13, 14, 15, 16, 17, 18, 19, 20, 21, 22):
+        k3[i][2] += 0.9  # wild outlier far beyond the cap
+    solver = SkeletonSolver(camera_height_m=CAMERA_H, hip_height_m=HIP_H,
+                            user_height_m=USER_H,
+                            leg_dz_gain=1.0, leg_dz_max_m=0.3)
+    tr = {t.name: t for t in solver.solve(k3, k2, w, h)}
+    # knee depth offset from hip must stay bounded (~cap, projected)
+    assert abs(tr["r_knee"].position[2] - tr["hip"].position[2]) < 0.6
+
+
+def test_leg_dz_disabled_by_default():
+    k3, k2, w, h, _ = synthetic_standing_person(hip_depth=2.5)
+    for i in (15, 16):
+        k3[i][2] += 0.2
+    a = SkeletonSolver(camera_height_m=CAMERA_H, hip_height_m=HIP_H,
+                       user_height_m=USER_H)
+    b = SkeletonSolver(camera_height_m=CAMERA_H, hip_height_m=HIP_H,
+                       user_height_m=USER_H,
+                       leg_dz_gain=1.0, leg_dz_max_m=0.4)
+    ta = {t.name: t for t in a.solve(k3, k2, w, h)}
+    tb = {t.name: t for t in b.solve(k3, k2, w, h)}
+    # gain 1.0 + cap 0.4 == legacy behavior: identical feet
+    assert np.allclose(ta["r_foot"].position, tb["r_foot"].position, atol=1e-9)

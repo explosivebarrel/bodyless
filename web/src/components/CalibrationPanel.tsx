@@ -10,12 +10,14 @@ const GEOM_LABELS: Record<string, string> = {
   hip_height_m: "hip height",
   hip_depth_m: "anchor",
   dz_gain: "dz gain",
+  leg_dz_gain: "leg dz gain",
+  leg_dz_max_m: "leg dz cap",
 };
 
 export function CalibrationPanel({
   height, steamvrEnabled, steamvrConnected, steamvrCalibrated,
   scaleM, yawDeg, depthMode, fovDeg, camHeight, pitchDeg, rollDeg,
-  hipHeight, hipHeightAuto, anchorM, dzGain,
+  hipHeight, hipHeightAuto, anchorM, dzGain, legDzGain, legDzMax,
   collapsible = true, defaultOpen = true,
 }: {
   height: number | undefined;
@@ -35,6 +37,8 @@ export function CalibrationPanel({
   hipHeightAuto?: boolean;
   anchorM?: number;
   dzGain?: number;
+  legDzGain?: number;
+  legDzMax?: number;
 }) {
   // input values: empty string = "leave as the server has it"
   const [h, setH] = useState("");
@@ -44,6 +48,8 @@ export function CalibrationPanel({
   const [hipH, setHipH] = useState("");
   const [anchor, setAnchor] = useState("");
   const [dzGainIn, setDzGainIn] = useState("");
+  const [legDzGainIn, setLegDzGainIn] = useState("");
+  const [legDzMaxIn, setLegDzMaxIn] = useState("");
   const [fovDist, setFovDist] = useState("");
 
   const act = (fn: () => Promise<unknown>, okMsg?: (r: unknown) => string) =>
@@ -80,6 +86,8 @@ export function CalibrationPanel({
       ["hip_height_m", hipH],
       ["hip_depth_m", anchor],
       ["dz_gain", dzGainIn],
+      ["leg_dz_gain", legDzGainIn],
+      ["leg_dz_max_m", legDzMaxIn],
     ];
     for (const [key, input] of pairs) {
       const v = num(input);
@@ -95,7 +103,7 @@ export function CalibrationPanel({
       return `applied: ${parts.join(" · ")}`;
     });
     setCamH(""); setPitch(""); setRoll(""); setHipH(""); setAnchor("");
-    setDzGainIn("");
+    setDzGainIn(""); setLegDzGainIn(""); setLegDzMaxIn("");
   };
 
   const calibFov = () => {
@@ -236,6 +244,14 @@ export function CalibrationPanel({
         <input className="num" value={dzGainIn}
                placeholder={dzGain != null ? String(dzGain) : "1.0"}
                onChange={(e) => setDzGainIn(e.target.value)} />
+        <span className="hint">leg dz gain</span>
+        <input className="num" value={legDzGainIn}
+               placeholder={legDzGain != null ? String(legDzGain) : "1.0"}
+               onChange={(e) => setLegDzGainIn(e.target.value)} />
+        <span className="hint">leg dz cap m</span>
+        <input className="num" value={legDzMaxIn}
+               placeholder={legDzMax != null ? String(legDzMax) : "0.4"}
+               onChange={(e) => setLegDzMaxIn(e.target.value)} />
       </div>
       <div className="row">
         <button onClick={applyGeometry}>Apply</button>
@@ -244,7 +260,10 @@ export function CalibrationPanel({
       <div className="hint">
         hip height auto = measured leg + ankle height — fill it only for an
         unusual stand. dz gain: RTMW3D reports depth offsets 2–4× small —
-        raise until forward leg lifts look right (iso view).
+        raise until forward leg lifts look right (iso view). leg dz: the
+        model's ankle/heel depth is biased (measured 13–20 cm off the hip
+        plane standing still) — gain &lt; 1 and a tight cap keep the legs
+        under the body; raise if kicks forward stop registering.
       </div>
 
       <div className="sep" />

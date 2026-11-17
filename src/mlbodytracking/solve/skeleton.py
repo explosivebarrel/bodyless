@@ -85,7 +85,8 @@ class SkeletonSolver:
                  hip_y_offset_m: float = 0.0,
                  segment_lens_m: dict | None = None,
                  ground_constraint: bool = True,
-                 dz_gain: float = 1.0):
+                 dz_gain: float = 1.0,
+                 leg_dz_gain: float = 1.0, leg_dz_max_m: float = 0.4):
         self.fov_deg = fov_deg
         self.camera_height_m = camera_height_m
         self.camera_pitch_deg = camera_pitch_deg
@@ -124,6 +125,12 @@ class SkeletonSolver:
         self._z_hist: deque[float] = deque(maxlen=self.depth_median_window)
         self.depth_slew_mps = depth_slew_mps   # max hip-depth change rate
         self.dz_gain = dz_gain                 # root-relative z multiplier
+        # lower-body root-relative z is systematically biased in RTMW3D
+        # (ankles/heels measure 13-20 cm off the hip plane even standing
+        # still — scripts/diagnose_leg_z.py); a separate gain + hard cap
+        # keeps the legs under the body while arms/head keep full dz
+        self.leg_dz_gain = leg_dz_gain
+        self.leg_dz_max_m = leg_dz_max_m
         self._last_torso_px: float | None = None   # fov calibration anchor
         self._last_frame_w: int | None = None
         # rolling torso-size samples (~3 s at 30 fps): single-frame fov
@@ -439,7 +446,13 @@ class SkeletonSolver:
         z_ref = (k3[L_HIP][2] + k3[R_HIP][2]) / 2.0
         # dz_gain compensates RTMW3D root-relative z underestimating real
         # depth offsets (measured 2-4x low on footage); clip AFTER the gain
-        dz = (k3[:, 2] - z_ref) * self.dz_gain
+        dz = k3[:, 2] - z_ref
+        # knees..heels (indices 13-22): damp toward the hip plane + cap —
+        # the raw values carry the systematic bias measured by
+        # scripts/diagnose_leg_z.py; applied BEFORE the global gain
+        dz[13:23] = np.clip(dz[13:23] * self.leg_dz_gain,
+                            -self.leg_dz_max_m, self.leg_dz_max_m)
+        dz *= self.dz_gain
         dz = np.clip(dz, -self.max_depth_delta_m,
                      self.max_depth_delta_m)          # + = closer to camera
         if not self.invert_z:

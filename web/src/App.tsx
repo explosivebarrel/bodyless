@@ -172,6 +172,8 @@ export default function App() {
           hipHeightAuto={solve?.hip_height_auto}
           anchorM={solve?.hip_depth_m}
           dzGain={solve?.dz_gain}
+          legDzGain={solve?.leg_dz_gain}
+          legDzMax={solve?.leg_dz_max_m}
         />
         <MemoFiltering
           enabled={status?.filter?.enabled}
