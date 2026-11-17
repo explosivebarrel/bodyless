@@ -3,7 +3,7 @@
 import numpy as np
 
 from mlbodytracking.solve.skeleton import (
-    L_HIP, L_SHOULDER, R_HIP, R_SHOULDER, SkeletonSolver)
+    L_HIP, L_KNEE, L_SHOULDER, R_HIP, R_KNEE, R_SHOULDER, SkeletonSolver)
 
 FX = 423.6          # focal at fov 113, 1280px
 TORSO_M = 0.28 * 1.75   # 0.49 m
@@ -103,3 +103,61 @@ def test_depth_stable_under_torso_foreshortening():
     # stand up: the leg returns to its reference and votes normally again
     z_stand = _feed_person(solver, depth=2.5)
     assert abs(z_stand - 2.5) < 0.25, z_stand
+
+
+def test_one_bent_leg_keeps_depth_tracking():
+    """Regression: the knee-bend hold used to freeze depth whenever EITHER
+    knee bent (min over both legs) — a forward leg lift stalled all depth.
+    With per-leg voting the straight leg keeps voting."""
+    solver = SkeletonSolver(user_height_m=1.75,
+                            depth_mode="body_size", hip_depth_m=2.5)
+    z_upright = _feed_person(solver, depth=2.5)
+    assert abs(z_upright - 2.5) < 0.25, z_upright
+
+    # one leg bends (leg_frac 0.6), the other stays straight: depth must
+    # keep voting, not hold
+    z_one_bent = _feed_one_leg_bent(solver, depth=2.5)
+    assert abs(z_one_bent - 2.5) < 0.25, z_one_bent
+
+
+def _feed_one_leg_bent(solver, depth: float, frames: int = 30) -> float:
+    """Standing person with the RIGHT leg bent (knee off the hip-ankle
+    line) and the LEFT leg straight, at `depth`."""
+    w, h = 1280, 720
+    p = lambda m: m * FX / depth
+    shw, hipw = p(0.259 * 1.75), p(0.155 * 1.75)
+    torso_px, leg_px = p(TORSO_M), p(0.491 * 1.75)
+    k2 = np.zeros((133, 2))
+    k3 = np.zeros((133, 3))
+    k2[L_HIP] = (610 - hipw / 2, 460)
+    k2[R_HIP] = (610 + hipw / 2, 460)
+    k2[L_SHOULDER] = (610 - shw / 2, 460 - torso_px)
+    k2[R_SHOULDER] = (610 + shw / 2, 460 - torso_px)
+    # left leg: straight — knee exactly on the hip->ankle line
+    k2[L_KNEE] = (610 - hipw / 2, 460 + leg_px / 2)
+    k2[15] = (610 - hipw / 2, 460 + leg_px)           # L ankle
+    # right leg: bent — knee pushed sideways out of the hip->ankle line
+    k2[R_KNEE] = (610 + hipw / 2 + p(0.12), 460 + leg_px / 2)
+    k2[16] = (610 + hipw / 2, 460 + leg_px)           # R ankle
+    out = 0.0
+    for _ in range(frames):
+        trackers = solver.solve(k3, k2, w, h)
+        out = float(trackers[0].position[2])
+    return out
+
+
+def test_dz_gain_amplifies_relative_depth():
+    """dz_gain scales RTMW3D root-relative z: joint depth offsets grow."""
+    import numpy as np
+    k3 = np.zeros((133, 3))
+    k3[16][2] = 0.2          # R ankle 0.2 m "closer" in root-relative z
+    k2 = np.zeros((133, 2))
+    for idx in (11, 12, 15, 16):
+        k2[idx] = (640, 500)
+    outs = {}
+    for gain in (1.0, 3.0):
+        solver = SkeletonSolver(user_height_m=1.75, dz_gain=gain)
+        for _ in range(20):
+            trackers = solver.solve(k3, k2, 1280, 720)
+            outs[gain] = trackers[2].position[2]   # r_foot z
+    assert outs[3.0] > outs[1.0] + 0.25, outs   # amplified -> farther (k3 +z)

@@ -83,7 +83,8 @@ class SkeletonSolver:
                  torso_len_m: float | None = None,
                  hip_y_offset_m: float = 0.0,
                  segment_lens_m: dict | None = None,
-                 ground_constraint: bool = True):
+                 ground_constraint: bool = True,
+                 dz_gain: float = 1.0):
         self.fov_deg = fov_deg
         self.camera_height_m = camera_height_m
         self.camera_pitch_deg = camera_pitch_deg
@@ -120,6 +121,9 @@ class SkeletonSolver:
         self.depth_median_window = 9           # frames; rejects depth spikes
         self._z_hist: deque[float] = deque(maxlen=self.depth_median_window)
         self.depth_slew_mps = depth_slew_mps   # max hip-depth change rate
+        self.dz_gain = dz_gain                 # root-relative z multiplier
+        self._last_torso_px: float | None = None   # fov calibration anchor
+        self._last_frame_w: int | None = None
         self._z_out: float | None = None       # slew-limited output depth
         self._last_t: float | None = None
         # plausibility gate on the depth measurement: a sudden large jump of
@@ -141,7 +145,6 @@ class SkeletonSolver:
         self._seg_boot_frames = 0
         self._seg_boot_done = False
         self._torso_hist: deque[np.ndarray] = deque(maxlen=5)  # anti-Jackson
-        self.hip_y_offset: float = 0.0          # standing floor calibration offset
         self.last_metric: np.ndarray | None = None   # (133,3) world points
         self.last_hip_mid: np.ndarray | None = None
 
@@ -265,11 +268,8 @@ class SkeletonSolver:
         self._seg_refs[name] = ref + 0.05 * (px - ref)
         return real_m * fx / px
 
-    def _depth_from_segments(self, k2: np.ndarray, sh_mid: np.ndarray,
-                             hp_mid: np.ndarray, torso_px: float,
+    def _depth_from_segments(self, k2: np.ndarray, torso_px: float,
                              fx: float) -> float | None:
-        ank_mid = (k2[L_ANKLE] + k2[R_ANKLE]) / 2.0
-
         def d(a, b):
             return float(np.linalg.norm(np.asarray(a) - np.asarray(b)))
 
@@ -280,23 +280,26 @@ class SkeletonSolver:
         # catch slow pose changes — the reference tracks them and the segment
         # stays "trusted" with a shrinking length (sitting drifted z by
         # ~0.35 m through exactly this hole)
-        leg_straight = 1.0
+        legs = []                     # (straightness, hip->ankle px) per leg
         for hip_i, knee_i, ank_i in ((R_HIP, R_KNEE, R_ANKLE),
                                      (L_HIP, L_KNEE, L_ANKLE)):
             path = d(k2[hip_i], k2[knee_i]) + d(k2[knee_i], k2[ank_i])
             direct = d(k2[hip_i], k2[ank_i])
             if path > 1e-3:
-                leg_straight = min(leg_straight, direct / path)
+                legs.append((direct / path, direct))
 
         self._seg_boot_frames += 1
         if not self._seg_boot_done and self._seg_boot_frames >= 10:
             self._clear_inconsistent_refs(fx)
             self._seg_boot_done = True
 
-        if leg_straight < 0.98:
-            # knees bending = sit / leg lift / jump tuck in progress: every
-            # 2D length voter is pitch/bend-biased and these poses do not
-            # change the distance — hold depth (z_out slew-stands still)
+        straight = [lg for lg in legs if lg[0] >= 0.98]
+        if not straight:
+            # BOTH knees bent = sit / jump tuck in progress: every 2D length
+            # voter is pitch/bend-biased and these poses do not change the
+            # distance — hold depth (z_out slew-stands still). A single bent
+            # leg (lift / step) keeps the straight one voting, so depth
+            # tracks: freezing on any knee bend killed forward motions.
             return None
 
         def vote(name, px):
@@ -306,7 +309,11 @@ class SkeletonSolver:
             return z
 
         torso_c = vote("torso", torso_px)
-        leg_c = vote("leg", d(hp_mid, ank_mid))
+        # vote with the straightest leg's hip->ankle distance (the min-ratio
+        # variant froze depth whenever EITHER knee bent — a lifted-forward
+        # leg or a soft knee during a lean stalled every depth update)
+        leg_px = max(straight, key=lambda lg: lg[0])[1]
+        leg_c = vote("leg", leg_px)
         if leg_c is not None:
             # the leg is the stable voter; median with the torso when both
             # are live
@@ -320,10 +327,6 @@ class SkeletonSolver:
         widths = [v for v in (vote("shw", d(k2[L_SHOULDER], k2[R_SHOULDER])),
                               vote("hipw", d(k2[L_HIP], k2[R_HIP])))
                   if v is not None]
-        return float(np.median(widths)) if widths else None
-
-        if vertical:
-            return float(np.median(vertical))
         return float(np.median(widths)) if widths else None
 
     def _clear_inconsistent_refs(self, fx: float) -> None:
@@ -342,6 +345,25 @@ class SkeletonSolver:
                 self._seg_refs[name] = None
 
     # ---- geometry helpers -------------------------------------------------
+
+    def calibrate_fov(self, distance_m: float) -> dict:
+        """FOV from an anchor point: the user stands at a KNOWN distance,
+        the current torso pixel height then pins the focal length
+        (px = torso_m * fx / distance). Auto-compensates any camera zoom —
+        the fov_deg guess (113 for the ultrawide at zoom 0.6) is replaced
+        by a measurement."""
+        px, w = self._last_torso_px, self._last_frame_w
+        if px is None or px < 12 or w is None:
+            return {"error": "no torso measured yet — stand facing the camera"}
+        real_m = (self.segments_m.get("torso_len") or self.torso_len_m
+                  or 0.28 * self.user_height_m)
+        fx = px * distance_m / real_m
+        fov = 2.0 * math.degrees(math.atan((w / 2.0) / fx))
+        if not 30.0 <= fov <= 160.0:
+            return {"error": f"implausible fov {fov:.0f}° — check the distance"}
+        self.fov_deg = round(fov, 1)
+        return {"fov_deg": self.fov_deg, "torso_px": round(px, 1),
+                "distance_m": distance_m, "torso_m": round(real_m, 3)}
 
     def _ray_dir(self, u: float, v: float, frame_w: int, frame_h: int,
                  fx: float, fy: float) -> np.ndarray:
@@ -373,7 +395,10 @@ class SkeletonSolver:
         fx = fy = (frame_w / 2.0) / math.tan(math.radians(self.fov_deg / 2.0))
 
         z_ref = (k3[L_HIP][2] + k3[R_HIP][2]) / 2.0
-        dz = np.clip(k3[:, 2] - z_ref, -self.max_depth_delta_m,
+        # dz_gain compensates RTMW3D root-relative z underestimating real
+        # depth offsets (measured 2-4x low on footage); clip AFTER the gain
+        dz = (k3[:, 2] - z_ref) * self.dz_gain
+        dz = np.clip(dz, -self.max_depth_delta_m,
                      self.max_depth_delta_m)          # + = closer to camera
         if not self.invert_z:
             dz = -dz                                  # depth = hip_depth - dz
@@ -391,11 +416,12 @@ class SkeletonSolver:
             sh_mid = (k2[L_SHOULDER] + k2[R_SHOULDER]) / 2.0
             hp_mid = (k2[L_HIP] + k2[R_HIP]) / 2.0
             torso_px = float(np.linalg.norm(sh_mid - hp_mid))
+            self._last_torso_px = torso_px            # fov calibration anchor
+            self._last_frame_w = frame_w
             if torso_px > 12:
                 # multi-segment depth vote (see _depth_from_segments): the
                 # torso alone is thrown by bow/lean/sit foreshortening
-                z_raw = self._depth_from_segments(k2, sh_mid, hp_mid,
-                                                  torso_px, fx)
+                z_raw = self._depth_from_segments(k2, torso_px, fx)
         elif self.depth_mode == "ground":
             d = self._ray_dir(u_hip, v_hip, frame_w, frame_h, fx, fy)
             if d[1] < -1e-4:
@@ -509,8 +535,11 @@ class SkeletonSolver:
         for knee_i, ankle_i, name in ankles:
             y = _unit(pts[knee_i] - pts[ankle_i])
             z = _unit(np.cross(lateral, y))
-            x = _unit(np.cross(y, z))
-            ankle_rot = np.vstack((x, y, z)).T
+            if np.linalg.norm(z) < 1e-4:
+                ankle_rot = np.eye(3)   # degenerate leg geometry
+            else:
+                x = _unit(np.cross(y, z))
+                ankle_rot = np.vstack((x, y, z)).T
             out.append(TrackerPose(name, hip_world + off(ankle_i),
                                    R.from_matrix(ankle_rot).as_quat()))
 

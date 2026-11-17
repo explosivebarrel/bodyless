@@ -14,7 +14,8 @@ from scipy.spatial.transform import Rotation as R
 
 
 class _FootState:
-    __slots__ = ("prev", "t", "planted", "counter", "smooth", "rot", "ema")
+    __slots__ = ("prev", "t", "planted", "counter", "smooth", "rot", "ema",
+                 "anchor")
 
     def __init__(self):
         self.prev: np.ndarray | None = None
@@ -27,13 +28,15 @@ class _FootState:
         # landmark jitter is itself ~1 m/s of per-frame velocity, which would
         # make a planted foot look like it is moving
         self.ema: np.ndarray | None = None
+        # position where the foot was planted (release anchor)
+        self.anchor: np.ndarray | None = None
 
 
 class FootGroundConstraint:
     def __init__(self, stance_v: float = 0.35, release_v: float = 0.6,
                  confirm_frames: int = 5, pos_alpha: float = 0.15,
                  rot_alpha: float = 0.05, detect_alpha: float = 0.25,
-                 yaw_clamp_deg: float = 30.0):
+                 yaw_clamp_deg: float = 30.0, release_dist_m: float = 0.12):
         # stance/release thresholds in m/s with hysteresis; a foot must hold
         # near-zero velocity for `confirm_frames` before it is considered
         # planted (filters single noisy frames)
@@ -46,6 +49,10 @@ class FootGroundConstraint:
         # in-air foot yaw may not stray further than this from the hip yaw:
         # the foot is attached to the leg, landmark noise must not spin it
         self.yaw_clamp_deg = yaw_clamp_deg
+        # a planted foot whose RAW reading drifts this far from its anchor
+        # is actually moving (a slow leg lift never crosses release_v) —
+        # stop freezing it
+        self.release_dist_m = release_dist_m
         self._feet: dict[str, _FootState] = {}
 
     def reset(self) -> None:
@@ -71,16 +78,21 @@ class FootGroundConstraint:
             st.prev = st.ema.copy()
             st.t = t
 
-            if st.planted and v > self.release_v:
+            if st.planted and (v > self.release_v
+                               or (st.anchor is not None
+                                   and float(np.linalg.norm(p - st.anchor))
+                                   > self.release_dist_m)):
                 st.planted = False
                 st.counter = 0
                 st.smooth = None
+                st.anchor = None
             elif not st.planted:
                 if v < self.stance_v:
                     st.counter += 1
                     if st.counter >= self.confirm_frames:
                         st.planted = True
                         st.smooth = p.copy()
+                        st.anchor = p.copy()
                         st.rot = np.asarray(tr.quat_xyzw, dtype=float)
                 else:
                     st.counter = 0

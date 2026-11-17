@@ -71,3 +71,18 @@ def test_l_foot_is_independent():
         c.apply(trs, 3.0 + i / 30)
     assert c._feet["r_foot"].planted is True
     assert c._feet["l_foot"].planted is False
+
+
+def test_release_on_slow_drift():
+    """A planted foot that SLOWLY leaves its anchor (0.04 m/frame, never
+    crossing release_v) must still release via the displacement gate."""
+    c = FootGroundConstraint()
+    _feed(c, [0.0])                    # plant the foot at x=0.1 (t ends ~0.97)
+    # drift 4 cm per frame: velocity on the EMA stays below release_v
+    out = None
+    for i in range(30):
+        trs = [_foot("r_foot", 0.1 + 0.04 * (i + 1), 0.05, 2.0, 0.0)]
+        c.apply(trs, 1.0 + (i + 1) / 30)
+        out = trs[0]
+    # after release the position follows the raw reading (no anchor lag)
+    assert abs(out.position[0] - (0.1 + 0.04 * 30)) < 0.03, out.position

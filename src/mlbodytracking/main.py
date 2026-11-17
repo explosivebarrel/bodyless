@@ -70,7 +70,8 @@ def main() -> None:
                     depth_slew_mps=config.solve.depth_slew_mps,
                     torso_len_m=config.anthro.segments_m.get("torso_len"),
                     hip_y_offset_m=config.solve.hip_y_offset_m,
-                    segment_lens_m=config.anthro.segments_m)
+                    segment_lens_m=config.anthro.segments_m,
+                    dz_gain=config.solve.dz_gain)
 
                 sender = OSCTrackerSender(config.osc.ip, config.osc.port,
                                           send_head=config.osc.send_head) if config.osc.enabled else None

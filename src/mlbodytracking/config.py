@@ -84,6 +84,7 @@ class SolveConfig:
     invert_z: bool = False          # flip if skeleton moves opposite to you
     flip_x: bool = False            # mirror left/right (self-view orientation)
     depth_slew_mps: float = 1.2     # max hip-depth change rate (anti-throw)
+    dz_gain: float = 1.0            # RTMW3D root-relative z multiplier (2-4x low)
 
 
 @dataclass
