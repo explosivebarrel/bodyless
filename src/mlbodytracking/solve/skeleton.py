@@ -30,6 +30,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 
+from mlbodytracking.solve.ground import FootGroundConstraint
+
 log = logging.getLogger(__name__)
 
 # COCO-WholeBody 133 (mmpose order): body 0-16, right foot 17-19,
@@ -80,7 +82,8 @@ class SkeletonSolver:
                  flip_x: bool = False, depth_slew_mps: float = 1.2,
                  torso_len_m: float | None = None,
                  hip_y_offset_m: float = 0.0,
-                 segment_lens_m: dict | None = None):
+                 segment_lens_m: dict | None = None,
+                 ground_constraint: bool = True):
         self.fov_deg = fov_deg
         self.camera_height_m = camera_height_m
         self.camera_pitch_deg = camera_pitch_deg
@@ -99,6 +102,8 @@ class SkeletonSolver:
         # measured/manual segment lengths (anthro): drive the multi-segment
         # depth vote; missing entries fall back to height priors
         self.segments_m = dict(segment_lens_m) if segment_lens_m else {}
+        self.ground_constraint = ground_constraint
+        self._ground = FootGroundConstraint()
         # depth modes:
         #   "body_size" — hip distance from visible shoulder width vs
         #                 real width (0.20 * user_height); best for a desk
@@ -157,6 +162,7 @@ class SkeletonSolver:
             b.clear()
         self._seg_boot_frames = 0
         self._seg_boot_done = False
+        self._ground.reset()
         self._torso_hist.clear()
 
     def _push_depth(self, z_raw: float | None, measure_px: float | None = None,
@@ -475,5 +481,8 @@ class SkeletonSolver:
                 t.position = M @ t.position
                 Rm = R.from_quat(t.quat_xyzw).as_matrix()
                 t.quat_xyzw = R.from_matrix(M @ Rm @ M).as_quat()
+
+        if self.ground_constraint:
+            self._ground.apply(out, time.time())
 
         return out

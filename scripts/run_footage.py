@@ -38,7 +38,8 @@ def replay_video(path: str, estimator: RTMW3D, solver: SkeletonSolver,
         filters.reset()
     stats = {"frames": 0, "detected": 0, "sent": 0, "low_score": 0,
              "infer_ms": [], "body_score": [], "hip": [],
-             "foot_yaw": {"r_foot": [], "l_foot": []}}
+             "foot_yaw": {"r_foot": [], "l_foot": []},
+             "foot_pos": {"r_foot": [], "l_foot": []}}
     t = time.time()
     while True:
         ok, frame = cap.read()
@@ -67,6 +68,10 @@ def replay_video(path: str, estimator: RTMW3D, solver: SkeletonSolver,
             if tr.name in stats["foot_yaw"]:
                 stats["foot_yaw"][tr.name].append(float(
                     R.from_quat(tr.quat_xyzw).as_euler("xyz", degrees=True)[1]))
+            if tr.name in stats["foot_pos"]:
+                stats["foot_pos"][tr.name].append(
+                    (round(tr.position[0], 3), round(tr.position[1], 3),
+                     round(tr.position[2], 3)))
     cap.release()
     fps = stats["frames"] / max(time.time() - t, 1e-6)
     yaw_stds = [np.std(v) for v in stats["foot_yaw"].values() if len(v) > 1]
@@ -88,6 +93,10 @@ def replay_video(path: str, estimator: RTMW3D, solver: SkeletonSolver,
         out["hip_z_std_m"] = round(float(hip[:, 2].std()), 3)
     if yaw_stds:
         out["foot_yaw_std_deg"] = round(float(max(yaw_stds)), 1)
+    pos_stds = [np.std(np.array(v), axis=0).max()
+                for v in stats["foot_pos"].values() if len(v) > 1]
+    if pos_stds:
+        out["foot_pos_std_m"] = round(float(max(pos_stds)), 3)
     return out
 
 
