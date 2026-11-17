@@ -26,7 +26,11 @@ export function TelemetryCharts({ records }: { records: TelemetryRecord[] }) {
 
   return (
     <div>
-      <svg width={W} height={H} style={{ background: "#181818", borderRadius: 6 }}>
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        width="100%"
+        style={{ background: "#181818", borderRadius: 6, display: "block" }}
+      >
         <line x1={0} y1={H / 2} x2={W} y2={H / 2} stroke="#222" />
         {curves.map((c) => (
           <path key={c.key} d={path(c.key, c.lo, c.hi)} stroke={c.color} fill="none" />

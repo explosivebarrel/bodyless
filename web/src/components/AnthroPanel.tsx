@@ -23,6 +23,8 @@ interface AnthroProps {
   measuringDone: boolean;
   onManual: (segments: Record<string, number>) => Promise<unknown>;
   onReset: () => Promise<unknown>;
+  collapsible?: boolean;
+  defaultOpen?: boolean;
 }
 
 /** Anthropometry: T-pose measurement + segment lengths. Read-only by
@@ -30,7 +32,7 @@ interface AnthroProps {
  * the user's typing. */
 export function AnthroPanel({
   segments, source, measuring, frames, measuringDone,
-  onManual, onReset,
+  onManual, onReset, collapsible = true, defaultOpen = false,
 }: AnthroProps) {
   const [editing, setEditing] = useState(false);
 
@@ -64,7 +66,7 @@ export function AnthroPanel({
   };
 
   return (
-    <Panel title="Anthropometry">
+    <Panel title="Anthropometry" collapsible={collapsible} defaultOpen={defaultOpen}>
       <div className="hint">
         T-pose: face the camera, arms horizontal, hold ~1.5 s while measuring.
       </div>

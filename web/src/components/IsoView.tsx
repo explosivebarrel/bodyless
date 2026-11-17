@@ -23,11 +23,11 @@ function quatToMat(qx: number, qy: number, qz: number, qw: number) {
   ];
 }
 
-/** Isometric view: orbit camera (drag), zoom (wheel), pivot fixed at the
- * midpoint between the camera and the CONFIGURED anchor point (the expected
- * person position from Camera geometry) — never the live skeleton, which
- * would swing the whole view as the person moves. Optional tracker axes
- * (yellow = tracker forward, green = tracker up). */
+/** Isometric view: orbit camera (drag), zoom (wheel), two pivot modes —
+ * "anchor": fixed midpoint between the camera and the configured expected
+ * person position (stable frame); "skeleton": follows the live hip (the
+ * view moves with the body — for close-up inspection). Optional tracker
+ * axes (yellow = tracker forward, green = tracker up). */
 export function IsoView({
   trackers, anchorM = 2.5, camHeight = 1.2, hipHeight = 1.0,
 }: {
@@ -41,6 +41,7 @@ export function IsoView({
   const [pitch, setPitch] = useState(0.45);
   const [zoom, setZoom] = useState(1);
   const [axes, setAxes] = useState(true);
+  const [pivotMode, setPivotMode] = useState<"anchor" | "skeleton">("anchor");
   const drag = useRef<{ x: number; y: number } | null>(null);
   // camera world position: height from Camera geometry config
   const CAM = { x: 0, y: camHeight, z: 0 };
@@ -71,9 +72,13 @@ export function IsoView({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
 
-    // STATIC anchor: the configured expected person position — the view
-    // must never follow the live skeleton (it would swing every frame)
-    const person = { x: 0, y: Math.max(hipHeight, 0.4), z: anchorM };
+    // pivot source: the configured anchor (stable frame) or the live hip
+    // (view follows the body)
+    let person = { x: 0, y: Math.max(hipHeight, 0.4), z: anchorM };
+    if (pivotMode === "skeleton") {
+      const hip = trackers.find((t) => t.name === "hip");
+      if (hip) person = { x: hip.x, y: Math.max(hip.y, 0.4), z: hip.z };
+    }
     const pivot = {
       x: (CAM.x + person.x) / 2,
       y: (CAM.y + person.y) / 2,
@@ -170,7 +175,7 @@ export function IsoView({
       ctx.fillStyle = "#ddd";
       ctx.fillText(t.name, x + 8, y + 3);
     }
-  }, [trackers, yaw, pitch, zoom, axes]);
+  }, [trackers, yaw, pitch, zoom, axes, pivotMode, anchorM, camHeight, hipHeight]);
 
   return (
     <div>
@@ -205,6 +210,12 @@ export function IsoView({
                  onChange={(e) => setAxes(e.target.checked)} />
           tracker axes
         </label>
+        <span className="hint">view pivot</span>
+        <select value={pivotMode}
+                onChange={(e) => setPivotMode(e.target.value as "anchor" | "skeleton")}>
+          <option value="anchor">anchor (stable)</option>
+          <option value="skeleton">skeleton (follow)</option>
+        </select>
         <span className="hint">drag: orbit · wheel: zoom · dbl-click: reset</span>
       </div>
     </div>

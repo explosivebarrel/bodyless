@@ -16,8 +16,11 @@ export function CalibrationPanel({
   height, steamvrEnabled, steamvrConnected, steamvrCalibrated,
   scaleM, yawDeg, depthMode, fovDeg, camHeight, pitchDeg, rollDeg,
   hipHeight, hipHeightAuto, anchorM, dzGain,
+  collapsible = true, defaultOpen = true,
 }: {
   height: number | undefined;
+  collapsible?: boolean;
+  defaultOpen?: boolean;
   steamvrEnabled?: boolean;
   steamvrConnected?: boolean;
   steamvrCalibrated?: boolean;
@@ -100,7 +103,7 @@ export function CalibrationPanel({
   const shown = h !== "" ? h : height != null ? String(height) : "";
 
   return (
-    <Panel title="Calibration">
+    <Panel title="Calibration" collapsible={collapsible} defaultOpen={defaultOpen}>
       <div className="section-title">Body</div>
       <div className="row">
         <span>height, m</span>

@@ -36,13 +36,36 @@ header {
 }
 
 main {
-  display: grid;
-  grid-template-columns: minmax(420px, 1.25fr) minmax(360px, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: 14px;
-  align-items: start;
+  min-width: 0;
+}
+.duo {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+.duo > .panel {
+  flex: 1 1 380px;
+  min-width: 0;
 }
 .col { display: flex; flex-direction: column; gap: 14px; }
 .col.wide { min-width: 0; }
+.panel.collapsible .panel-title {
+  cursor: pointer;
+  user-select: none;
+}
+.chev { display: inline-block; width: 14px; color: var(--muted); }
+.cam, canvas, svg {
+  max-width: 100%;
+}
+.stream-paused {
+  display: flex; align-items: center; justify-content: center;
+  color: var(--muted); font-size: 13px;
+  background: #181818; border-radius: 6px;
+}
 
 .panel {
   background: var(--panel);

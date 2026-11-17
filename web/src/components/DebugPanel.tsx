@@ -6,15 +6,18 @@ import { TelemetryCharts } from "./TelemetryCharts";
 export function DebugPanel({
   telemetry,
   patternActive,
+  collapsible = true, defaultOpen = false,
 }: {
   telemetry: TelemetryState | null;
   patternActive: boolean;
+  collapsible?: boolean;
+  defaultOpen?: boolean;
 }) {
   const n = telemetry?.records.length ?? 0;
   const last = n > 0 ? telemetry!.records[n - 1] : null;
 
   return (
-    <Panel title="Debug">
+    <Panel title="Debug" collapsible={collapsible} defaultOpen={defaultOpen}>
       <div className="row">
         <button
           onClick={() => api.debugPattern().then(() => undefined).catch(() => undefined)}
@@ -44,13 +47,15 @@ export function DebugPanel({
 }
 
 export function TelemetryPanel({
-  telemetry,
+  telemetry, collapsible = true, defaultOpen = true,
 }: {
   telemetry: TelemetryState | null;
+  collapsible?: boolean;
+  defaultOpen?: boolean;
 }) {
   const records = telemetry?.records ?? [];
   return (
-    <Panel title="Telemetry">
+    <Panel title="Telemetry" collapsible={collapsible} defaultOpen={defaultOpen}>
       <TelemetryCharts records={records} />
     </Panel>
   );

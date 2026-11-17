@@ -5,15 +5,16 @@ import type { SolveStatus, Tracker } from "../api";
 /** Live tracker positions — a fast-changing display isolated from the
  * settings panels (re-renders at stream rate, contains no inputs). */
 export const TrackersPanel = memo(function TrackersPanel({
-  trackers, scaleM, yawDeg, depthMode,
+  trackers, scaleM, yawDeg, depthMode, defaultOpen = false,
 }: {
   trackers: Tracker[];
   scaleM?: number;
   yawDeg?: number;
   depthMode?: string;
+  defaultOpen?: boolean;
 }) {
   return (
-    <Panel title="Trackers">
+    <Panel title="Trackers" collapsible defaultOpen={defaultOpen}>
       <table className="segments">
         <tbody>
           {trackers.map((t) => (

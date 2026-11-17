@@ -131,33 +131,13 @@ export default function App() {
       </header>
 
       <main>
-        <div className="col wide">
+        <div className="duo">
           <CameraPanel
             status={status}
             resolution={resolution}
             onMirror={(v) => api.setMirror(v).catch((e) => toast(String(e), "error"))}
             onResolution={(w, h) => api.setResolution(w, h).catch((e) => toast(String(e), "error"))}
           />
-          <MemoCalibration
-            height={solve?.user_height_m}
-            steamvrEnabled={status?.steamvr?.enabled}
-            steamvrConnected={status?.steamvr?.connected}
-            steamvrCalibrated={status?.steamvr?.calibrated}
-            scaleM={solve?.scale_m}
-            yawDeg={solve?.yaw_offset_deg}
-            depthMode={solve?.depth_mode}
-            fovDeg={solve?.fov_deg}
-            camHeight={solve?.camera_height_m}
-            pitchDeg={solve?.camera_pitch_deg}
-            rollDeg={solve?.camera_roll_deg}
-            hipHeight={solve?.hip_height_m}
-            hipHeightAuto={solve?.hip_height_auto}
-            anchorM={solve?.hip_depth_m}
-            dzGain={solve?.dz_gain}
-          />
-        </div>
-
-        <div className="col">
           <Panel title="Skeleton (isometric)">
             <IsoView
               trackers={trackers}
@@ -166,28 +146,46 @@ export default function App() {
               hipHeight={solve?.hip_height_m}
             />
             <div className="hint">
-              view pivots on the camera↔anchor midpoint (from Camera
-              geometry); yellow = tracker forward, green = tracker up
+              yellow = tracker forward, green = tracker up; the anchor pivot
+              follows Camera geometry, the skeleton pivot follows your hip
             </div>
           </Panel>
-          <TelemetryPanel telemetry={telemetry} />
-          <DebugPanel telemetry={telemetry} patternActive={status?.debug.pattern_active ?? false} />
-          <MemoAnthro
-            segments={anthroSegments}
-            source={anthroSource}
-            measuring={anthroMeasuring}
-            frames={anthroFrames}
-            measuringDone={anthroDone}
-            onManual={onManual}
-            onReset={onReset}
-          />
-          <TrackersPanel
-            trackers={trackers}
-            scaleM={solve?.scale_m}
-            yawDeg={solve?.yaw_offset_deg}
-            depthMode={solve?.depth_mode}
-          />
         </div>
+
+        <MemoCalibration
+          height={solve?.user_height_m}
+          steamvrEnabled={status?.steamvr?.enabled}
+          steamvrConnected={status?.steamvr?.connected}
+          steamvrCalibrated={status?.steamvr?.calibrated}
+          scaleM={solve?.scale_m}
+          yawDeg={solve?.yaw_offset_deg}
+          depthMode={solve?.depth_mode}
+          fovDeg={solve?.fov_deg}
+          camHeight={solve?.camera_height_m}
+          pitchDeg={solve?.camera_pitch_deg}
+          rollDeg={solve?.camera_roll_deg}
+          hipHeight={solve?.hip_height_m}
+          hipHeightAuto={solve?.hip_height_auto}
+          anchorM={solve?.hip_depth_m}
+          dzGain={solve?.dz_gain}
+        />
+        <TelemetryPanel telemetry={telemetry} />
+        <MemoAnthro
+          segments={anthroSegments}
+          source={anthroSource}
+          measuring={anthroMeasuring}
+          frames={anthroFrames}
+          measuringDone={anthroDone}
+          onManual={onManual}
+          onReset={onReset}
+        />
+        <TrackersPanel
+          trackers={trackers}
+          scaleM={solve?.scale_m}
+          yawDeg={solve?.yaw_offset_deg}
+          depthMode={solve?.depth_mode}
+        />
+        <DebugPanel telemetry={telemetry} patternActive={status?.debug.pattern_active ?? false} />
       </main>
       <Toasts />
     </div>
