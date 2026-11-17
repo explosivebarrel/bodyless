@@ -83,7 +83,8 @@ def test_depth_stable_under_torso_foreshortening():
     """Bowing/sitting shrinks the 2D torso projection; the multi-segment
     depth vote must keep the hip depth at the true distance (regression: a
     held bow threw the torso-only depth by up to 1 m on recorded footage).
-    One continuous session: upright -> deep bow -> sit, like real usage."""
+    One continuous session: upright -> deep bow -> sit -> stand, like real
+    usage."""
     solver = SkeletonSolver(user_height_m=1.75,
                             depth_mode="body_size", hip_depth_m=2.5)
     # control: upright frontal person at 2.5 m (bootstraps the references)
@@ -94,7 +95,11 @@ def test_depth_stable_under_torso_foreshortening():
     z_bow = _feed_person(solver, depth=2.5, torso_frac=0.5)
     assert abs(z_bow - 2.5) < 0.4, z_bow
 
-    # sit/lean: torso projected at 90% (~25° pitch), leg bent -> distrusted;
-    # the primary voter is the torso alone -> bounded ~10% depth error
+    # sit: torso leans back (90% projection), leg bent -> both voters biased;
+    # depth must HOLD at the pre-sit distance, not follow the shrunk torso
     z_sit = _feed_person(solver, depth=2.5, torso_frac=0.9, leg_frac=0.6)
-    assert abs(z_sit - 2.5) < 0.4, z_sit
+    assert abs(z_sit - 2.5) < 0.15, z_sit
+
+    # stand up: the leg returns to its reference and votes normally again
+    z_stand = _feed_person(solver, depth=2.5)
+    assert abs(z_stand - 2.5) < 0.25, z_stand

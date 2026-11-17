@@ -19,8 +19,12 @@ solve → filtered OSC to VRChat, served with a React dashboard.
 - ✅ Depth anchoring: multi-segment depth vote — torso and leg (hip→ankle)
   are the primary voters, shoulder/hip widths only as fallback; per-segment
   trust gates (±20% from own EMA reference), boot-window consensus check,
-  consensus-gated relearning; median-9 + slew limit on top. Measured on
-  footage: held-bow depth drift 1.0 m → 0.17 m (before: torso-only prior)
+  consensus-gated relearning; median-9 + slew limit on top. Knee-bend
+  detector (view-invariant 2D collinearity direct/path, threshold 0.98 —
+  walking never dips below 0.98, sitting falls to 0.6): bent knees = sit/
+  lift/tuck in progress → depth holds completely. Measured on footage
+  (hip_z_std): held bow 1.0 → 0.175, sitting 0.35 → 0.033, leg lifts
+  0.155 → 0.041; walking/turns unchanged (real motion)
   ground mode and fixed mode also implemented (config `solve.depth_mode`)
 - ✅ Anti-lean: torso vector median-5 + pitch clamp ~24°
 - ✅ Anthropometry: T-pose measurement (45 frames, body_score ≥ 0.4 gate,
