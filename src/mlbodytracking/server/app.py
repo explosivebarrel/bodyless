@@ -35,21 +35,20 @@ _WALL_RE = re.compile(r"wall=(\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
 
 def _parse_gravity_events(text: str) -> list:
     """[(wall_str, [gx, gy, gz]), ...] from `dumpsys sensorservice`, newest
-    first. The gravity block reads `gravity  Non-wakeup: last N events`
-    followed by `1 (ts=..., wall=...) x, y, z,` lines. Only triples with
-    norm ~9.81 count. TYPE_GRAVITY reports the UP direction (accelerometer
-    convention)."""
-    out = []
-    in_block = False
+    first. The accelerometer block is preferred: it stays ALIVE (scrcpy and
+    the system keep connections), while the gravity block's events freeze
+    for hours once its last client dies. Values are the same up-vector at
+    rest (accelerometer = -gravity when still)."""
+    blocks = []
+    in_block = None
     for line in text.splitlines():
         low = line.lower()
-        if low.strip().startswith("gravity") and "last" in low:
-            in_block = True
+        if "non-wakeup: last" in low:
+            in_block = ("accelerometer" if "accelerometer" in low
+                        else "gravity" if low.startswith("gravity")
+                        else None)
             continue
-        if "sensortype=9" in low or "sensortype=gravity" in low:
-            in_block = True
-            continue
-        if not in_block:
+        if in_block is None:
             continue
         g = _GRAV_RE.search(line)
         if not g:
@@ -59,8 +58,10 @@ def _parse_gravity_events(text: str) -> list:
         if not 8.0 < n < 11.0:
             continue
         w = _WALL_RE.search(line)
-        out.append((w.group(1) if w else None, [a, b, c]))
-    return out
+        blocks.append((in_block, w.group(1) if w else None, [a, b, c]))
+    # prefer the freshest accelerometer event over any gravity event
+    accel = [b for b in blocks if b[0] == "accelerometer"]
+    return [(w, v) for _, w, v in (accel or blocks)]
 
 
 def _parse_gravity(text: str) -> list | None:
