@@ -69,6 +69,12 @@ PACKET_POSITION = 27
 PACKET_PING_PONG = 10
 PROTOCOL_VERSION = 7
 
+# Fixed source port: the server keys the device by source address — an
+# ephemeral port made every OUR restart look like a NEW device (stale
+# "Disconnected" cards piling up in the GUI, tracker assignments lost).
+# With a constant port the device identity is stable across restarts.
+SOURCE_PORT = 21110
+
 
 def quat_to_slimevr(q_xyzw: np.ndarray) -> np.ndarray:
     """Express a solver-space rotation in SlimeVR coordinates."""
@@ -93,8 +99,14 @@ class SlimeVRFeeder:
         self.name = name
         self.connected = False
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self._sock.bind(("127.0.0.1", 0))   # fixed local port: the server
-        self._sock.setblocking(False)       # tracks devices by address+MAC
+        try:
+            self._sock.bind(("127.0.0.1", SOURCE_PORT))
+        except OSError:
+            # another instance holds the identity port; fall back
+            log.warning("slimevr: source port %s busy — using ephemeral "
+                        "(device will re-register in the GUI)", SOURCE_PORT)
+            self._sock.bind(("127.0.0.1", 0))
+        self._sock.setblocking(False)
         self._packet_number = 0
         self._last_connect_try = 0.0
         self._last_heartbeat = 0.0
