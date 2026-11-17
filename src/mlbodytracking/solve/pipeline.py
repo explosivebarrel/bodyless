@@ -42,14 +42,14 @@ class Pipeline:
 
     # -- main entry ----------------------------------------------------------
 
-    def process(self, obs: dict, stats: dict) -> list:
-        """obs: the detector's raw dict (keypoints/kpt2d/frame dims/ts).
-        Returns the final tracker list; stats is updated in place with gate /
-        per-stage timings."""
+    def process(self, obs, stats: dict) -> list:
+        """obs: the detector's Observation (contracts.py). Returns the final
+        tracker list; stats is updated in place with gate / per-stage
+        timings."""
         cfg = self._cfg()
         now = time.monotonic()
 
-        if obs.get("keypoints") is None:
+        if obs.keypoints is None:
             stats["gate"] = "no_person"
             if self.telemetry is not None:
                 self.telemetry.record({"detected": False,
@@ -57,15 +57,14 @@ class Pipeline:
             return []
 
         t0 = time.perf_counter()
-        trackers = self.solver.solve(obs["keypoints"], obs["kpt2d"],
-                                     obs["frame_w"], obs["frame_h"])
+        trackers = self.solver.solve_obs(obs)
         solve_ms = (time.perf_counter() - t0) * 1000
         stats["solve_ms"] = round(solve_ms, 1)
         # decode-to-send latency: the Wi-Fi/capture leg before the decode is
         # not visible here (phone-side timestamps are not) — wall clock,
         # matching the frame_ts the source stamps
-        frame_ts = obs.get("frame_ts")
-        if frame_ts:
+        frame_ts = obs.frame_ts
+        if frame_ts is not None:
             e2e = (time.time() - frame_ts) * 1000
             stats["e2e_ms"] = round(max(e2e, 0.0), 1)
 

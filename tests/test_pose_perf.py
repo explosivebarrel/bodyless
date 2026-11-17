@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from mlbodytracking.config import PoseConfig
+from mlbodytracking.solve.contracts import Observation
 from mlbodytracking.pose.joints25 import draw_body_skeleton
 from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
 
@@ -38,9 +39,9 @@ def _infer(est, frame):
     """Mimic one full inference: anchors the diff and stores a fresh pose."""
     est._since_infer = 0
     est._prev_gray = est._gate_gray(frame)
-    est._last_raw = {"keypoints": np.zeros((133, 3)),
-                     "scores": np.ones(133), "kpt2d": None,
-                     "frame_w": frame.shape[1], "frame_h": frame.shape[0]}
+    est._last_raw = Observation(
+        keypoints=np.zeros((133, 3)), scores=np.ones(133), k2d=None,
+        frame_w=frame.shape[1], frame_h=frame.shape[0])
     est._last_stats = {"infer_ms": 5.0, "detected": True, "body_score": 0.8}
 
 

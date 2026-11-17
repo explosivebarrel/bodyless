@@ -1,6 +1,6 @@
 import { memo, useEffect, useState } from "react";
 import {
-  api, type ModelState, type ModelInfo, type TimingBlock,
+  api, type ModelState, type ModelInfo, type SolveStatus, type TimingBlock,
 } from "../api";
 import { toast } from "../toast";
 import { Panel } from "./Panel";
@@ -10,17 +10,23 @@ const ENGINES = [
   { id: "tensorrt", label: "TensorRT FP16 (slow first build)" },
 ];
 
+const STRATEGIES = [
+  { id: "keypoint_dz", label: "keypoint dz (NN depth)" },
+  { id: "kinematic", label: "kinematic IK (2D + lengths)" },
+];
+
 const fmtTiming = (t?: TimingBlock | null) =>
   t ? `${t.p1} / ${t.p99} ms (n=${t.n})` : "—";
 
 /** Model quality selector: model file (two-level: model -> quantization) +
- * pose engine, all switchable live. Shows native input size, the motion-gate
- * counters and infer timing. */
+ * solver strategy + pose engine, all switchable live. Shows native input
+ * size, the motion-gate counters and infer timing. */
 export const ModelPanel = memo(function ModelPanel({
-  model, timing,
+  model, timing, solve,
 }: {
   model?: ModelState | null;
   timing?: Record<string, TimingBlock> | null;
+  solve?: SolveStatus | null;
 }) {
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [current, setCurrent] = useState<string>("");
@@ -83,6 +89,20 @@ export const ModelPanel = memo(function ModelPanel({
         >
           {precisions.map((p) => (
             <option key={p} value={p}>{p}</option>
+          ))}
+        </select>
+        <span className="hint">solver</span>
+        <select
+          value={solve?.strategy ?? "keypoint_dz"}
+          onChange={(e) =>
+            api.strategyApply(e.target.value)
+              .then((r) => toast(
+                `solver strategy: ${r.strategy}${r.applied ? " applied" : " saved"}`,
+                "ok"))
+              .catch((err) => toast(String(err), "error"))}
+        >
+          {STRATEGIES.map((p) => (
+            <option key={p.id} value={p.id}>{p.label}</option>
           ))}
         </select>
         <span className="hint">engine (pose)</span>

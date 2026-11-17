@@ -90,6 +90,11 @@ class SolveConfig:
     hip_height_m / yaw_offset_deg: where the skeleton root sits in VRChat world;
     swap_feet: flip if left/right feet come out mirrored (verify in preview).
     """
+    strategy: str = "keypoint_dz"   # keypoint_dz | kinematic (solve/strategies.py)
+    # kinematic strategy: weight of the NN z as a bend-side prior (0 = pure
+    # geometry) and the prior angle needed to flip a knee's bend side
+    kin_z_prior: float = 0.2
+    kin_flip_deg: float = 25.0
     fov_deg: float = 113.0
     depth_mode: str = "body_size"   # body_size | ground | fixed (see docs/07)
     camera_height_m: float = 1.2    # ground mode: camera above the floor

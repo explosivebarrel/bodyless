@@ -45,8 +45,8 @@ def replay(path: str, estimator: RTMW3D, max_frames: int) -> dict:
         if not ok:
             break
         n += 1
-        _, _, raw = estimator.process(frame)
-        k3 = raw.get("keypoints")
+        _, _, obs = estimator.process(frame)
+        k3 = obs.keypoints
         if k3 is None:
             continue
         zref = (k3[11][2] + k3[12][2]) / 2.0

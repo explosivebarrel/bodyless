@@ -56,13 +56,13 @@ def replay_video(path: str, estimator: RTMW3D, pipeline, solver: SkeletonSolver,
         if stats["frames"] >= max_frames > 0:
             break
         stats["frames"] += 1
-        annotated, st, raw = estimator.process(frame)
+        annotated, st, obs = estimator.process(frame)
         stats["infer_ms"].append(st["infer_ms"])
-        if raw.get("keypoints") is None:
+        if obs.keypoints is None:
             continue
         stats["detected"] += 1
         st["body_score"] = st.get("body_score") or 0.0
-        trackers = pipeline.process(raw, st)
+        trackers = pipeline.process(obs, st)
         stats["z_out"].append(None if solver._z_out is None
                               else float(solver._z_out))
         gate = st.get("gate", "sent")

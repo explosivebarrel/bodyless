@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from mlbodytracking.solve.depth_vote import DepthVote
 from mlbodytracking.solve.skeleton import (
     L_HIP, L_KNEE, L_SHOULDER, R_HIP, R_KNEE, R_SHOULDER, SkeletonSolver)
 
@@ -14,28 +15,27 @@ def _torso_px(depth: float) -> float:
 
 
 def test_depth_median_rejects_spikes():
-    solver = SkeletonSolver(user_height_m=1.75)
-    px = _torso_px(2.5)                      # ≈ 83 px at 2.5 m
+    dv = DepthVote({}, user_height_m=1.75)
     for _ in range(9):
-        solver._push_depth(2.5)
+        dv.stabilize(2.5)
     # single-frame spike: median must reject it
-    assert solver._push_depth(6.0) < 3.0
-    assert solver._push_depth(2.5) < 3.0
+    assert dv.stabilize(6.0) < 3.0
+    assert dv.stabilize(2.5) < 3.0
 
 
 def test_depth_median_tracks_approach():
-    solver = SkeletonSolver(user_height_m=1.75)
+    dv = DepthVote({}, user_height_m=1.75)
     t = 0.0
     for i in range(60):          # 2 s at 30 fps: 0.75 m/s < slew limit
         t += 1 / 30
         d = float(np.linspace(3.0, 1.5, 60)[i])
-        out = solver._push_depth(d, t=t)
+        out = dv.stabilize(d, t=t)
     assert 1.45 <= out <= 1.8, out  # converged to the new distance
 
 
 def test_depth_median_fallback_without_samples():
-    solver = SkeletonSolver(user_height_m=1.75, hip_depth_m=2.5)
-    assert solver._push_depth(None) == 2.5  # no samples -> configured fallback
+    dv = DepthVote({}, user_height_m=1.75, fallback_depth_m=2.5)
+    assert dv.stabilize(None) == 2.5  # no samples -> configured fallback
 
 
 def _feed_person(solver, depth: float, torso_frac: float = 1.0,

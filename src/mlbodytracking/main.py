@@ -34,7 +34,7 @@ def main() -> None:
                "steamvr": None, "slimevr": None, "filters": None,
                "camera": source, "pattern": None, "telemetry": None,
                "anthro_collect": None, "anthro_result": None,
-               "preview_clients": 0}
+               "preview_clients": 0, "pipeline": None}
     if config.pose.enabled:
         if os.path.exists(config.pose.model_path):
             try:
@@ -152,6 +152,7 @@ def main() -> None:
                                     predictor=predictor, sender=sender,
                                     steamvr=steamvr, slimevr=slimevr,
                                     telemetry=telemetry, runtime=runtime)
+                runtime["pipeline"] = pipeline
 
                 def frame_hook(frame, annotated, stats, raw):
                     trackers = pipeline.process(raw, stats)

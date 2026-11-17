@@ -16,12 +16,14 @@ import logging
 import os
 import threading
 import time
+from dataclasses import replace
 from functools import partial
 
 import cv2
 import numpy as np
 
 from mlbodytracking.ort_setup import setup_cuda_dlls
+from mlbodytracking.solve.contracts import Observation
 
 from .joints25 import draw_body_skeleton
 from .rtmlib_ext import CachedYOLOX
@@ -155,7 +157,7 @@ class RTMW3D:
         self.motion_gate_frac = motion_gate_frac
         self.motion_gate_force = max(1, motion_gate_force)
         self._prev_gray: np.ndarray | None = None
-        self._last_raw: dict | None = None
+        self._last_raw: Observation | None = None
         self._last_kpts: tuple[np.ndarray, np.ndarray] | None = None
         self._since_infer = 0
         self._skipped_frames = 0
@@ -237,7 +239,7 @@ class RTMW3D:
         return stats, self._last_raw
 
     def process(self, frame_bgr: np.ndarray, draw: bool = False
-                ) -> tuple[np.ndarray | None, dict, dict]:
+                ) -> tuple[np.ndarray | None, dict, Observation]:
         """frame (BGR) -> (annotated frame | None, stats dict, raw data dict).
 
         draw=False skips the annotated-frame copy entirely (nothing previews
@@ -263,21 +265,21 @@ class RTMW3D:
             "body_score": (round(float(np.mean(scores[0][BODY_SCORE_INDICES])), 3)
                            if detected else None),
         }
-        raw = {
-            "keypoints": keypoints[0] if detected else None,  # (133,3) mixed units
-            "scores": scores[0] if detected else None,        # (133,)
-            "kpt2d": kpt2d[0] if detected else None,          # (133,2) image px
-            "frame_w": frame_bgr.shape[1],
-            "frame_h": frame_bgr.shape[0],
-        }
-        self._last_raw = raw
+        obs = Observation(
+            keypoints=keypoints[0] if detected else None,  # (133,3) mixed units
+            scores=scores[0] if detected else None,        # (133,)
+            k2d=kpt2d[0] if detected else None,            # (133,2) image px
+            frame_w=frame_bgr.shape[1],
+            frame_h=frame_bgr.shape[0],
+        )
+        self._last_raw = obs
         self._last_stats = stats
         self._last_kpts = (kpt2d[0], scores[0]) if detected else None
         # re-anchor the motion diff to this frame
         self._prev_gray = self._gate_gray(frame_bgr)
         annotated = self._draw(frame_bgr) if draw and detected else \
             (frame_bgr.copy() if draw else None)
-        return annotated, stats, raw
+        return annotated, stats, obs
 
 
 class PoseWorker:
@@ -315,9 +317,9 @@ class PoseWorker:
                 annotated, stats, raw = self.estimator.process(frame, draw=draw)
                 # frame_ts = when the source decoded this frame (wall clock):
                 # the frame hook measures end-to-end latency against it
-                raw = {**raw, "frame_ts": ts}
+                obs = replace(raw, frame_ts=ts) if raw is not None else raw
                 if self.frame_hook is not None:
-                    annotated, stats = self.frame_hook(frame, annotated, stats, raw)
+                    annotated, stats = self.frame_hook(frame, annotated, stats, obs)
             except Exception:  # keep the worker alive on single-frame failures
                 log.exception("pose stage failed")
                 time.sleep(0.2)

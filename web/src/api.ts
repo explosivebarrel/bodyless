@@ -144,6 +144,8 @@ export interface SolveStatus {
   dz_gain?: number;
   leg_dz_gain?: number;
   leg_dz_max_m?: number;
+  strategy?: string;
+  kin_z_prior?: number | null;
 }
 
 export interface FilterStatus {
@@ -284,6 +286,9 @@ export const api = {
   calibReset: () => post<Record<string, unknown>>("/api/calib/reset"),
   filterApply: (patch: Record<string, unknown>) =>
     postJson<{ applied: Record<string, unknown> }>("/api/config/filter", patch),
+  strategyApply: (strategy: string) =>
+    postJson<{ strategy: string; applied: boolean }>("/api/config/strategy",
+                                                   { strategy }),
   modelsList: () =>
     get<{ models: ModelInfo[]; current: string }>("/api/config/models"),
   modelApply: (patch: { precision?: string; engine?: string; model_path?: string }) =>

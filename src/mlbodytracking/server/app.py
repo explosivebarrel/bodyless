@@ -380,7 +380,15 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         # object, otherwise endpoints keep mutating/saving the stale one and
         # silently revert manual config.json edits (audit issue 1.1)
         runtime["config"] = cfg
-        runtime["solver"].apply_config(cfg.solve)
+        if cfg.solve.strategy != getattr(runtime["solver"], "strategy",
+                                         cfg.solve.strategy):
+            from mlbodytracking.solve.strategies import build_solver
+            runtime["solver"] = build_solver(cfg.solve, cfg.anthro,
+                                             cfg.solve.strategy)
+            if runtime.get("pipeline") is not None:
+                runtime["pipeline"].solver = runtime["solver"]
+        else:
+            runtime["solver"].apply_config(cfg.solve)
         applied = ["solve"]
         if runtime.get("sender") is not None:
             runtime["sender"].reconnect(cfg.osc.ip, cfg.osc.port)
@@ -685,6 +693,36 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 log.warning("model scan skipped %s: %s", path, e)
         return out
 
+    @app.post("/api/config/strategy")
+    async def config_strategy(request: Request):
+        """Switch the solver strategy live (keypoint_dz | kinematic):
+        rebuilds the solver from config and swaps it into the pipeline."""
+        from mlbodytracking.solve.strategies import build_solver, known_strategies
+        body = await request.json()
+        strategy = (body or {}).get("strategy")
+        if strategy not in known_strategies():
+            return JSONResponse(
+                {"error": f"unknown strategy {strategy!r} "
+                          f"(known: {known_strategies()})"}, status_code=400)
+        cfg = runtime["config"]
+        cfg.solve.strategy = strategy
+        if runtime.get("pipeline") is None:
+            cfg.save()
+            return {"saved": True, "strategy": strategy, "applied": False,
+                    "note": "pose disabled — applies on restart"}
+        try:
+            solver_new = await asyncio.to_thread(
+                build_solver, cfg.solve, cfg.anthro, strategy)
+        except Exception as e:
+            return JSONResponse({"error": str(e)[:300]}, status_code=502)
+        old = runtime["solver"]
+        runtime["solver"] = solver_new
+        runtime["pipeline"].solver = solver_new
+        cfg.save()
+        return {"saved": True, "strategy": strategy, "applied": True,
+                "replaced": type(old).__name__,
+                "solver": type(solver_new).__name__}
+
     @app.get("/api/config/models")
     async def config_models():
         return {"models": _scan_models(),
@@ -800,21 +838,27 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 "requested_precision": cfg.pose.model_precision,
             } if (pose_worker is not None and cfg is not None
                   and (est := getattr(pose_worker, "estimator", None))) else None),
-            "solve": ({"scale_m": round(solver.scale_m, 3),
-                       "yaw_offset_deg": round(solver.yaw_offset_deg, 1),
-                       "user_height_m": solver.user_height_m,
-                       "depth_mode": solver.depth_mode,
-                       "fov_deg": solver.fov_deg,
-                       "camera_height_m": solver.camera_height_m,
-                       "camera_pitch_deg": solver.camera_pitch_deg,
-                       "camera_roll_deg": solver.camera_roll_deg,
-                       "hip_height_auto": solver.hip_height_m is None,
-                       "hip_height_m": round(solver.hip_height_eff, 3),
-                       "hip_depth_m": solver.hip_depth_m,
-                       "dz_gain": solver.dz_gain,
-                       "leg_dz_gain": solver.leg_dz_gain,
-                       "leg_dz_max_m": solver.leg_dz_max_m}
-                      if solver is not None else None),
+            "solve": ((lambda sv: {
+                       "scale_m": round(sv.scale_m, 3),
+                       "yaw_offset_deg": round(sv.yaw_offset_deg, 1),
+                       "user_height_m": sv.user_height_m,
+                       "depth_mode": sv.depth_mode,
+                       "fov_deg": sv.fov_deg,
+                       "camera_height_m": sv.camera_height_m,
+                       "camera_pitch_deg": sv.camera_pitch_deg,
+                       "camera_roll_deg": sv.camera_roll_deg,
+                       "hip_height_auto": sv.hip_height_m is None,
+                       "hip_height_m": (round(sv.hip_height_eff, 3)
+                                        if hasattr(sv, "hip_height_eff") else None),
+                       "hip_depth_m": sv.hip_depth_m,
+                       "dz_gain": getattr(sv, "dz_gain", 1.0),
+                       "leg_dz_gain": getattr(sv, "leg_dz_gain", 1.0),
+                       "leg_dz_max_m": getattr(sv, "leg_dz_max_m", 0.4),
+                       "strategy": getattr(sv, "strategy", "keypoint_dz"),
+                       "kin_z_prior": getattr(sv, "kin_z_prior", None)}
+                      )((runtime or {}).get("solver") or solver)
+                      if ((runtime or {}).get("solver") or solver) is not None
+                      else None),
             "filter": ({
                 "enabled": cfg.filt.enabled,
                 "min_cutoff": cfg.filt.min_cutoff,
