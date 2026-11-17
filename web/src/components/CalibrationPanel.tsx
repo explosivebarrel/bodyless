@@ -48,7 +48,15 @@ export function CalibrationPanel({
 
   const act = (fn: () => Promise<unknown>, okMsg?: (r: unknown) => string) =>
     fn()
-      .then((r) => toast(okMsg ? okMsg(r) : "done", "ok"))
+      .then((r) => {
+        // calib endpoints may return 200 with {"error": ...} on refusal
+        const err = (r as { error?: string })?.error;
+        if (err) {
+          toast(err, "error");
+          return;
+        }
+        toast(okMsg ? okMsg(r) : "done", "ok");
+      })
       .catch((e) => toast(String(e), "error"));
 
   const setHeight = () => {

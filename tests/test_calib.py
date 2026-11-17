@@ -1,6 +1,7 @@
 """Calibration math tests on the synthetic standing person."""
 
 import numpy as np
+import pytest
 
 from mlbodytracking.solve.calib import calibrate_scale, calibrate_yaw
 from mlbodytracking.solve.skeleton import SkeletonSolver
@@ -52,3 +53,25 @@ def test_yaw_corrects_turned_person():
     res = calibrate_yaw(solver)
     assert abs(res["shoulder_axis_deg"]) > 5, res
     assert abs(solver.yaw_offset_deg) > 5
+
+
+def test_scale_calibration_refuses_implausible_depth():
+    """If the metric skeleton is >2x off (wrong fov -> wrong depth vote),
+    scale calibration must refuse instead of baking a clamped garbage
+    scale into the config."""
+    import numpy as np
+    from mlbodytracking.solve.skeleton import (
+        L_ANKLE, L_HIP, R_ANKLE, R_HIP, SkeletonSolver)
+    solver = SkeletonSolver(user_height_m=1.85)
+    solver.scale_m = 0.85
+    # a skeleton whose hip->ankle reads 2.5 m (3x the expected 0.888)
+    pts = np.zeros((133, 3))
+    pts[L_HIP] = (0, 0, 0)
+    pts[R_HIP] = (0.1, 0, 0)
+    pts[L_ANKLE] = (0, -2.5, 0)
+    pts[R_ANKLE] = (0.1, -2.5, 0)
+    solver.last_metric = pts
+    res = calibrate_scale(solver)
+    assert "error" in res
+    assert "FOV" in res["error"]
+    assert solver.scale_m == pytest.approx(0.85)   # unchanged, not poisoned

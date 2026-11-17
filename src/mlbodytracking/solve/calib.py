@@ -27,6 +27,18 @@ def calibrate_scale(solver: SkeletonSolver) -> dict:
                 "leg_m": round(leg, 3)}
     expected = LEG_FRACTION_OF_HEIGHT * solver.user_height_m
     factor = expected / leg
+    if not 0.5 <= factor <= 2.0:
+        # the metric skeleton is >2x off: the depth vote believes a wrong
+        # distance — almost always a wrong fov_deg for this camera (zoom /
+        # different lens). Baking a clamped scale would just poison every
+        # offset; the fix is measuring the real focal length first.
+        return {
+            "error": (f"depth estimate is {1.0 / factor:.1f}x off — run FOV "
+                      "calibration (stand at a known distance) first, then "
+                      "scale again"),
+            "leg_m": round(leg, 3), "expected_m": round(expected, 3),
+            "factor": round(factor, 3),
+        }
     solver.scale_m = float(np.clip(solver.scale_m * factor, 0.3, 3.0))
     # Align standing hip height to expected hip height
     current_hip_y = float(hip_mid[1])
