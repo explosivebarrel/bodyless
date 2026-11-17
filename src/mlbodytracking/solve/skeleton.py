@@ -273,25 +273,54 @@ class SkeletonSolver:
         def d(a, b):
             return float(np.linalg.norm(np.asarray(a) - np.asarray(b)))
 
+        # knee-bend detector, view-invariant: a straight 3D segment projects
+        # to a straight 2D one (direct == path), while a bend in ANY plane
+        # makes the 2D path longer. Measured on footage: walking never drops
+        # below 0.98, sitting falls to 0.6. An EMA trust gate alone cannot
+        # catch slow pose changes — the reference tracks them and the segment
+        # stays "trusted" with a shrinking length (sitting drifted z by
+        # ~0.35 m through exactly this hole)
+        leg_straight = 1.0
+        for hip_i, knee_i, ank_i in ((R_HIP, R_KNEE, R_ANKLE),
+                                     (L_HIP, L_KNEE, L_ANKLE)):
+            path = d(k2[hip_i], k2[knee_i]) + d(k2[knee_i], k2[ank_i])
+            direct = d(k2[hip_i], k2[ank_i])
+            if path > 1e-3:
+                leg_straight = min(leg_straight, direct / path)
+
+        self._seg_boot_frames += 1
+        if not self._seg_boot_done and self._seg_boot_frames >= 10:
+            self._clear_inconsistent_refs(fx)
+            self._seg_boot_done = True
+
+        if leg_straight < 0.98:
+            # knees bending = sit / leg lift / jump tuck in progress: every
+            # 2D length voter is pitch/bend-biased and these poses do not
+            # change the distance — hold depth (z_out slew-stands still)
+            return None
+
         def vote(name, px):
             z = self._segment_depth(name, px, fx)
             if not self._seg_boot_done and z is not None:
                 self._seg_boot[name].append(px)
             return z
 
-        vertical = [v for v in (vote("torso", torso_px),
-                                vote("leg", d(hp_mid, ank_mid)))
-                    if v is not None]
-        if vertical:
-            return float(np.median(vertical))
+        torso_c = vote("torso", torso_px)
+        leg_c = vote("leg", d(hp_mid, ank_mid))
+        if leg_c is not None:
+            # the leg is the stable voter; median with the torso when both
+            # are live
+            if torso_c is not None:
+                return float(np.median([torso_c, leg_c]))
+            return leg_c
+        if torso_c is not None:
+            return torso_c
+        # both verticals lost (deep bow: torso collapsed, gate caught): the
+        # widths survive pitch — vote with them
         widths = [v for v in (vote("shw", d(k2[L_SHOULDER], k2[R_SHOULDER])),
                               vote("hipw", d(k2[L_HIP], k2[R_HIP])))
                   if v is not None]
-
-        self._seg_boot_frames += 1
-        if not self._seg_boot_done and self._seg_boot_frames >= 10:
-            self._clear_inconsistent_refs(fx)
-            self._seg_boot_done = True
+        return float(np.median(widths)) if widths else None
 
         if vertical:
             return float(np.median(vertical))

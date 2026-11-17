@@ -12,6 +12,7 @@ Examples:
 
 import argparse
 import glob
+import os
 import sys
 import time
 
@@ -38,6 +39,7 @@ def replay_video(path: str, estimator: RTMW3D, solver: SkeletonSolver,
         filters.reset()
     stats = {"frames": 0, "detected": 0, "sent": 0, "low_score": 0,
              "infer_ms": [], "body_score": [], "hip": [],
+             "z_out": [],
              "foot_yaw": {"r_foot": [], "l_foot": []},
              "foot_pos": {"r_foot": [], "l_foot": []}}
     t = time.time()
@@ -55,6 +57,8 @@ def replay_video(path: str, estimator: RTMW3D, solver: SkeletonSolver,
         stats["detected"] += 1
         trackers = solver.solve(raw["keypoints"], raw["kpt2d"],
                                 raw["frame_w"], raw["frame_h"])
+        stats["z_out"].append(None if solver._z_out is None
+                              else float(solver._z_out))
         if filters is not None:
             trackers = filters.apply(trackers, time.time())
         gate = "low_score" \
@@ -93,6 +97,9 @@ def replay_video(path: str, estimator: RTMW3D, solver: SkeletonSolver,
         out["hip_z_std_m"] = round(float(hip[:, 2].std()), 3)
     if yaw_stds:
         out["foot_yaw_std_deg"] = round(float(max(yaw_stds)), 1)
+    if stats["z_out"]:
+        zs = [v for v in stats["z_out"] if v is not None]
+        out["solver_z_std"] = round(float(np.std(zs)), 3) if zs else None
     pos_stds = [np.std(np.array(v), axis=0).max()
                 for v in stats["foot_pos"].values() if len(v) > 1]
     if pos_stds:
@@ -141,10 +148,12 @@ def main() -> None:
 
     if args.pattern.endswith((".mkv", ".mp4", ".avi")):
         videos = [args.pattern]
-    else:
+    elif os.path.isdir(args.pattern):
         videos = sorted(glob.glob(f"{args.pattern}/*.mkv"))
-    if args.pattern and not args.pattern.endswith((".mkv", ".mp4", ".avi")):
-        videos = [v for v in videos if args.pattern in v]
+    else:
+        # substring against the default footage dir
+        videos = [v for v in sorted(glob.glob("assets/test/actions_footage/*.mkv"))
+                  if args.pattern in v]
     if not videos:
         sys.exit(f"no videos matched: {args.pattern}")
 
