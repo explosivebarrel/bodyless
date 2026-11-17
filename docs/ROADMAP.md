@@ -17,9 +17,10 @@ optimization round (FP16, motion gate, TensorRT, telemetry percentiles).
 
 ## 1. Latency: finish the theme
 
-- [ ] **60 fps mode** — max_fps 30 -> 60 (interval 33 -> 16.7 ms). Feasible
-  now: TRT infer 7.5 ms + solve 5 ms < 16.7 ms. Watch phone thermal
-  (throttled at 30->15 fps historically); monitor phone_temp in UI.
+- [x] **60 fps mode** — BLOCKED BY DEVICE: the S24 camera streams 30 fps at
+  every size (1280/720 tested) despite the 60 entry at full resolution;
+  fps_clamped diagnostics + UI banner added. `max_fps=60` left in config
+  (harmless). The remaining latency lever was predictive compensation.
 - [ ] **Predictive compensation** — extrapolate tracker pos/rot by the
   measured e2e latency (~20 ms) before sending: classic VR trick, kills
   perceived lag. Config knob, default off.
