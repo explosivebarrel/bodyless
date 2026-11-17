@@ -296,6 +296,36 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         runtime["config"].save()
         return {"applied": applied, "saved": True}
 
+    @app.post("/api/config/filter")
+    async def config_filter(request: Request):
+        """One Euro filter tuning: applied live (the filter set is
+        re-created) and persisted."""
+        body = await request.json()
+        cfg = runtime["config"].filt
+        applied = {}
+        clamps = {"min_cutoff": (0.05, 5.0), "beta": (0.0, 0.5),
+                  "rot_alpha": (0.05, 1.0)}
+        for k, (lo, hi) in clamps.items():
+            if k in body:
+                try:
+                    v = float(body[k])
+                except (TypeError, ValueError):
+                    continue
+                if v != v:
+                    continue
+                v = float(min(hi, max(lo, v)))
+                setattr(cfg, k, v)
+                applied[k] = v
+        if "enabled" in body:
+            cfg.enabled = bool(body["enabled"])
+            applied["enabled"] = cfg.enabled
+        runtime["config"].save()
+        from mlbodytracking.filter.one_euro import TrackerFilterSet
+        runtime["filters"] = (TrackerFilterSet(
+            min_cutoff=cfg.min_cutoff, beta=cfg.beta,
+            rot_base_alpha=cfg.rot_alpha) if cfg.enabled else None)
+        return {"applied": applied, "saved": True}
+
     @app.post("/api/calib/fov")
     async def calib_fov(distance_m: float = 0.0):
         """FOV from the anchor point: user stands at a KNOWN distance,
@@ -633,6 +663,12 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                        "hip_depth_m": solver.hip_depth_m,
                        "dz_gain": solver.dz_gain}
                       if solver is not None else None),
+            "filter": ({
+                "enabled": cfg.filt.enabled,
+                "min_cutoff": cfg.filt.min_cutoff,
+                "beta": cfg.filt.beta,
+                "rot_alpha": cfg.filt.rot_alpha,
+            } if cfg is not None else None),
             "debug": {
                 "pattern_active": ((runtime or {}).get("pattern") is not None
                                    and runtime["pattern"].active()),

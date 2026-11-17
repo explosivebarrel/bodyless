@@ -107,6 +107,13 @@ export interface SolveStatus {
   dz_gain?: number;
 }
 
+export interface FilterStatus {
+  enabled: boolean;
+  min_cutoff: number;
+  beta: number;
+  rot_alpha: number;
+}
+
 export interface DebugStatus {
   pattern_active: boolean;
   recording: boolean;
@@ -135,6 +142,7 @@ export interface Status {
   osc?: unknown;
   steamvr?: SteamVRStatus;
   slimevr?: SlimeVRStatus;
+  filter?: FilterStatus;
   debug: DebugStatus;
   telemetry: TelemetryState;
   anthro: AnthroState | null;
@@ -232,6 +240,8 @@ export const api = {
   calibScale: () => post<Record<string, unknown>>("/api/calib/scale"),
   calibYaw: () => post<Record<string, unknown>>("/api/calib/yaw"),
   calibReset: () => post<Record<string, unknown>>("/api/calib/reset"),
+  filterApply: (patch: Record<string, unknown>) =>
+    postJson<{ applied: Record<string, unknown> }>("/api/config/filter", patch),
   cameraGeometry: (patch: Record<string, unknown>) =>
     postJson<{ applied: Record<string, unknown> }>("/api/config/camera-geometry", patch),
   calibFov: (distance: number) =>

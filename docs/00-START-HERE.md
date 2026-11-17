@@ -63,7 +63,8 @@ solve → filtered OSC to VRChat, served with a React dashboard.
   trackers in Tracking settings), otherwise trackers double up
 - ✅ Persist calibration (scale/yaw/hip_y_offset auto-save on calibrate;
   anthro segments, height, camera settings were already persisted)
-- ⬜ One Euro parameter sliders in web UI
+- ✅ One Euro tuning (min_cutoff/beta/rot_alpha + enable) in web UI:
+  Filtering panel, sliders apply live and persist to config [filt]
 - ⬜ **In-game VRChat validation** (user): Tracker: System → Auto-center →
   Calibrate; left/right identity mapping re-test after flip_x revert
 - ⬜ Benchmarks vs prototype; FP16 / smaller RTMW3D tier profiling
@@ -215,7 +216,7 @@ Full operational runbook of the prototype chain: `X:\Games\VRCHAT_TOOLS\BodyTrac
    per-symptom.
 2. ~~Persist calibration state~~ DONE (2026-11-17): scale_m, yaw_offset_deg,
    hip_y_offset_m auto-save on every calibrate call and restore on startup.
-3. One Euro sliders (min_cutoff/beta/rot_alpha) in web UI.
+3. One Euro sliders — done (Filtering panel, live apply).
 4. Foot ground constraints (floor clip, ZUPT-style stance gating from
    keypoint velocity — docs/07).
 5. Benchmarks vs prototype; FP16 / smaller RTMW3D tier if latency budget needs it.

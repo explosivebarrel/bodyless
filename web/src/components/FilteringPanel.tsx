@@ -1,0 +1,108 @@
+import { memo, useRef, useState } from "react";
+import { api } from "../api";
+import { toast } from "../toast";
+import { Panel } from "./Panel";
+
+const FIELDS: [string, string, number, number, number, string][] = [
+  // key, label, min, max, step, explanation
+  ["min_cutoff", "min cutoff", 0.05, 5, 0.05,
+   "smoothing at rest — lower = steadier, more lag"],
+  ["beta", "beta", 0, 0.5, 0.005,
+   "speed response — higher = snappier fast motion, noisier"],
+  ["rot_alpha", "rot alpha", 0.05, 1, 0.05,
+   "rotation smoothing — lower = steadier orientation, more lag"],
+];
+
+/** One Euro filter tuning: sliders apply live (debounced) so the effect is
+ * felt immediately in the iso view / preview; values persist to config. */
+export const FilteringPanel = memo(function FilteringPanel({
+  enabled, minCutoff, beta, rotAlpha,
+  collapsible = true, defaultOpen = false,
+}: {
+  enabled?: boolean;
+  minCutoff?: number;
+  beta?: number;
+  rotAlpha?: number;
+  collapsible?: boolean;
+  defaultOpen?: boolean;
+}) {
+  const [vals, setVals] = useState<Record<string, string>>({});
+  const [on, setOn] = useState<boolean | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+
+  const effective = (key: string, input: string, fb?: number) => {
+    const v = parseFloat(input);
+    return input !== "" && !isNaN(v) ? v : fb;
+  };
+
+  const apply = (patch: Record<string, unknown>, okMsg: string) => {
+    api.filterApply(patch)
+      .then(() => toast(okMsg, "ok"))
+      .catch((e) => toast(String(e), "error"));
+  };
+
+  const debounced = (patch: Record<string, unknown>) => {
+    if (timer.current) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(
+      () => apply(patch, "filter updated"), 400);
+  };
+
+  const change = (key: string, input: string) => {
+    setVals((v) => ({ ...v, [key]: input }));
+    const fb = { min_cutoff: minCutoff, beta, rot_alpha: rotAlpha }[key];
+    const v = effective(key, input, fb);
+    if (v != null && !isNaN(v)) {
+      debounced({ [key]: v, enabled: on ?? enabled ?? true });
+    }
+  };
+
+  const toggleEnabled = () => {
+    const next = !(on ?? enabled ?? true);
+    setOn(next);
+    apply({ enabled: next }, `filter ${next ? "enabled" : "disabled"}`);
+  };
+
+  return (
+    <Panel title="Filtering (One Euro)" collapsible={collapsible}
+           defaultOpen={defaultOpen}>
+      <div className="row">
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={on ?? enabled ?? true}
+            onChange={toggleEnabled}
+          />
+          filter enabled
+        </label>
+      </div>
+      {FIELDS.map(([key, label, lo, hi, step, expl]) => {
+        const fb = { min_cutoff: minCutoff, beta, rot_alpha: rotAlpha }[key];
+        const shown = vals[key] !== undefined
+          ? vals[key]
+          : fb != null ? String(fb) : "";
+        return (
+          <div key={key}>
+            <div className="row">
+              <span className="hint">{label}</span>
+              <input
+                type="range" min={lo} max={hi} step={step}
+                value={shown === "" ? (fb ?? lo) : parseFloat(shown)}
+                onChange={(e) => change(key, e.target.value)}
+              />
+              <input
+                className="num" value={shown}
+                placeholder={fb != null ? String(fb) : ""}
+                onChange={(e) => change(key, e.target.value)}
+              />
+            </div>
+            <div className="hint">{expl}</div>
+          </div>
+        );
+      })}
+      <div className="hint">
+        changes apply live and are saved to config — watch the trackers table
+        and the iso view while tuning.
+      </div>
+    </Panel>
+  );
+});

@@ -497,3 +497,38 @@ def test_camera_roll_endpoint_and_solver(app_client):
     solver.camera_pitch_deg = 10.0
     d = solver._ray_dir(640, 360, 1280, 720, 423.6, 423.6)
     assert d[1] < 0                        # looking down
+
+
+def test_filter_endpoint(app_client):
+    """One Euro tuning: clamped, applied live to runtime['filters'],
+    persisted, and surfaced in the status payload."""
+    client, runtime, _ = app_client
+    from mlbodytracking.filter.one_euro import TrackerFilterSet
+
+    res = client.post("/api/config/filter", json={
+        "min_cutoff": 0.5, "beta": 0.1, "rot_alpha": 0.2})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["applied"]["min_cutoff"] == pytest.approx(0.5)
+    assert body["applied"]["beta"] == pytest.approx(0.1)
+
+    flt = runtime["filters"]
+    assert isinstance(flt, TrackerFilterSet)
+    assert flt.min_cutoff == pytest.approx(0.5)
+    assert flt.rot.base_alpha == pytest.approx(0.2)
+
+    saved = json.loads(
+        open(runtime["config"]._path, encoding="utf-8").read())
+    assert saved["filt"]["min_cutoff"] == pytest.approx(0.5)
+
+    # disable -> runtime filter removed
+    res = client.post("/api/config/filter", json={"enabled": False})
+    assert runtime["filters"] is None
+
+    # out-of-range clamps
+    res = client.post("/api/config/filter", json={"min_cutoff": 99})
+    assert runtime["config"].filt.min_cutoff == pytest.approx(5.0)
+
+    # status payload carries the block (REST parity with WS)
+    res = client.get("/api/status")
+    assert "filter" in res.json()
