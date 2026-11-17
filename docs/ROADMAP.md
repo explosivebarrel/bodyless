@@ -32,15 +32,23 @@ architecture phases 1–4 (commit 27875fd).
 
 ## NOW — optimization & tuning round
 
-- [ ] **Multi-HMR ONNX export** (top item): ~230 ms PyTorch → ONNX CUDA EP
-  (~30–60 ms target) → TRT if the DETR-style head cooperates. Keep the
-  SMPL-X regression/skinning layer outside the graph if it blocks export
-  (it is cheap); export backbone+transformer+heads, decode j3d in Python.
-  Gate: footage accuracy must match PyTorch (foot_std within ~10%, clip
-  set identical). Cache/benchmark scripts mirror convert_model.py.
-- [ ] **Seated mesh tuning**: sitting got worse under mesh (0.079 → 0.245)
-  — suspicion: FootGroundConstraint fighting bent-leg SMPL-X ankles.
-  Contact detection or per-strategy ground gate.
+- [x] **Multi-HMR ONNX/TRT export** (2026-11-18): the dynamic multi-person
+  graph split into two static ONNX graphs — backbone+score-map and
+  single-person head with det row/col as inputs (scripts/
+  export_multihmr.py, models/multihmr/). Detection pick + SMPL-X LBS stay
+  outside the graph. Results (mesh strategy, gate PASS): parity max
+  2.8 mm on-frame; foot_pos_std identical to PyTorch (walking 0.109 /
+  sitting 0.242 / jumping 0.029 m); end-to-end infer 226 → 116 ms (TRT
+  fp16, 2x). CUDA EP facts: plain fp32 graph 766 ms, attention-fused fp16
+  (opt) 294 ms — both slower than torch 222 ms, so TRT is the only fast
+  engine; TRT must take the PLAIN export (the optimizer's NCHWc layout
+  ops crash the TRT builder). Engine switchable live:
+  pose.detector_engine pytorch|onnx|tensorrt, ModelPanel selector. TRT
+  engine cache in models/multihmr/trt_cache (first build minutes; reuses
+  the script-built engines).
+- [ ] **Seated mesh tuning**: sitting stays the weak spot (0.242 vs
+  keypoint_dz 0.079) — suspicion: FootGroundConstraint fighting bent-leg
+  SMPL-X ankles. Contact detection or per-strategy ground gate.
 - [ ] TRT warmup at startup (first-frame compile spike; cached engine
   loads 2.4 s but the first inference still spikes).
 - [ ] Tuning pass: kin_z_prior / kin_flip_deg / foot filter scales
