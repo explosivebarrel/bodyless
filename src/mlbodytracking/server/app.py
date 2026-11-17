@@ -321,7 +321,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         cfg = runtime["config"].filt
         applied = {}
         clamps = {"min_cutoff": (0.05, 5.0), "beta": (0.0, 0.5),
-                  "rot_alpha": (0.05, 1.0)}
+                  "rot_alpha": (0.05, 1.0), "predict_ms": (0.0, 50.0)}
         for k, (lo, hi) in clamps.items():
             if k in body:
                 try:
@@ -775,6 +775,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 "min_cutoff": cfg.filt.min_cutoff,
                 "beta": cfg.filt.beta,
                 "rot_alpha": cfg.filt.rot_alpha,
+                "predict_ms": cfg.filt.predict_ms,
             } if cfg is not None else None),
             "debug": {
                 "pattern_active": ((runtime or {}).get("pattern") is not None

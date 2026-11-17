@@ -62,6 +62,7 @@ def main() -> None:
                 from mlbodytracking.output.osc import OSCTrackerSender
                 from mlbodytracking.output.slimevr import SlimeVRFeeder
                 from mlbodytracking.output.steamvr import SteamVRDriver
+                from mlbodytracking.solve.predict import PosePredictor
                 from mlbodytracking.solve.skeleton import SkeletonSolver, TrackerPose
 
                 solver = SkeletonSolver(
@@ -101,6 +102,7 @@ def main() -> None:
                                            beta=config.filt.beta,
                                            rot_base_alpha=config.filt.rot_alpha) \
                     if config.filt.enabled else None
+                predictor = PosePredictor()
                 pattern = TestPattern(duration_s=config.debug.pattern_seconds)
                 telemetry = Telemetry(
                     jsonl_path="debug/telemetry.jsonl"
@@ -152,8 +154,14 @@ def main() -> None:
                     trackers = solver.solve(raw["keypoints"], raw["kpt2d"],
                                             raw["frame_w"], raw["frame_h"])
                     flt = runtime.get("filters")
+                    now = time.time()
                     if flt is not None:
-                        trackers = flt.apply(trackers, time.time())
+                        trackers = flt.apply(trackers, now)
+                    # predictive compensation: shift poses forward by the
+                    # measured pipeline latency (0 = passthrough)
+                    predict_ms = config.filt.predict_ms
+                    trackers = predictor.apply(trackers, now, predict_ms)
+                    stats["predict_ms"] = predict_ms
                     # hard floor only: really garbage frames are not sent;
                     # gating on the 133-landmark mean froze the trackers, the
                     # body_score floor (14 body joints) is the proven variant
@@ -198,6 +206,7 @@ def main() -> None:
                            "infer_ms": stats.get("infer_ms"),
                            "solve_ms": stats.get("solve_ms"),
                            "e2e_ms": stats.get("e2e_ms"),
+                           "predict_ms": predict_ms,
                            "gate": gate,
                            "trackers_sent": stats["trackers_sent"]}
                     if trackers:

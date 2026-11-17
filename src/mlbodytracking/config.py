@@ -109,6 +109,9 @@ class FilterConfig:
     min_cutoff: float = 1.0   # One Euro: lower = smoother at rest
     beta: float = 0.02        # One Euro: speed coefficient (higher = less lag)
     rot_alpha: float = 0.35   # rotation slerp base alpha
+    # predictive compensation: extrapolate trackers forward by this many ms
+    # (measured e2e latency is ~20 ms); 0 = off
+    predict_ms: float = 0.0
 
 
 @dataclass

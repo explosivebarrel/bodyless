@@ -1,0 +1,63 @@
+# Roadmap
+
+Living document — update after each milestone. Baseline: v0.1.0 +
+optimization round (FP16, motion gate, TensorRT, telemetry percentiles).
+
+## Where we are (post-optimization, 2026-11-18)
+
+- Inference: TensorRT FP16, pose p50 ~7-11 ms (was ~20 CUDA); detector stays
+  on CUDA (YOLOX TopK(8400) > TRT cap 3840).
+- Motion gate: ~73-94% frames skipped on static scenes.
+- e2e latency (decode -> send) p50 ~20 ms; telemetry carries
+  p1/p50/p90/p99 for infer/solve/e2e.
+- Transport: USB confirmed (serial RFCY51HH88J); Wi-Fi removed jitter only —
+  arrival cadence was camera-bound even on Wi-Fi.
+- Latency budget now dominated by the camera frame interval (33 ms @ 30 fps)
+  + phone-side pipeline, NOT by our compute. Accuracy is the next big theme.
+
+## 1. Latency: finish the theme
+
+- [ ] **60 fps mode** — max_fps 30 -> 60 (interval 33 -> 16.7 ms). Feasible
+  now: TRT infer 7.5 ms + solve 5 ms < 16.7 ms. Watch phone thermal
+  (throttled at 30->15 fps historically); monitor phone_temp in UI.
+- [ ] **Predictive compensation** — extrapolate tracker pos/rot by the
+  measured e2e latency (~20 ms) before sending: classic VR trick, kills
+  perceived lag. Config knob, default off.
+- [ ] H.265 stream (halves Wi-Fi/USB bitrate, smaller phone encode cost) —
+  only if scrcpy raw_stream supports it cleanly.
+- [ ] TRT warmup at startup (first frame currently eats a compile spike).
+
+## 2. Accuracy (the big one)
+
+Opening symptom (2026-11-18, dz_gain=4 to exaggerate): from a side view the
+legs render far off the body axis — per-joint root-relative z of the lower
+body is unreliable in RTMW3D; hip anchors most of the depth, feet swing.
+Not caused by the optimization round (solve math untouched).
+
+- [ ] Diagnose: measure per-joint z noise on footage (feet/knees vs hip) at
+  dz_gain=1; quantify what the model actually outputs vs what solve assumes.
+- [ ] Leg depth strategy: per-leg z voting exists — evaluate tightening it
+  (knee+ankle planar constraints, foot-plant windows) vs damping lower-body
+  dz toward the hip plane.
+- [ ] Jitter at rest: One Euro tuning per tracker class (feet tighter than
+  hands), ZUPT review.
+- [ ] In-game calibration loop (VRChat touch-points) instead of purely
+  offline calibration.
+- [ ] RTMW3D-l via our own mmpose/MMDeploy ONNX export (accuracy upside;
+  blocked on public ONNX incompatibility — see memory mlbt_rtmw3d_l_blocked).
+
+## 3. Product
+
+- [ ] Stable server port (8103/8104 drifts when a stale instance lingers);
+  kill-orphan-on-start already exists, make it airtight.
+- [ ] Auto-start server (service/scheduled task), config profiles
+  (standing / seated / tracking-off presets).
+- [ ] Packaging: single-exe distribution (PyInstaller) for non-dev users.
+
+## 4. Backlog (small)
+
+- [ ] Telemetry coverage for every stage (user request: p1/p50/p90/p99
+  everywhere).
+- [ ] Status WebSocket: send deltas only when payload changed.
+- [ ] adb connections: verify transport honesty (USB serial vs mDNS TLS
+  name) and warn when transport label disagrees with the actual serial.

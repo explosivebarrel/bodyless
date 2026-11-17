@@ -141,6 +141,7 @@ export interface FilterStatus {
   min_cutoff: number;
   beta: number;
   rot_alpha: number;
+  predict_ms?: number;
 }
 
 export interface DebugStatus {

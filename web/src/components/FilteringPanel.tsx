@@ -11,18 +11,23 @@ const FIELDS: [string, string, number, number, number, string][] = [
    "speed response — higher = snappier fast motion, noisier"],
   ["rot_alpha", "rot alpha", 0.05, 1, 0.05,
    "rotation smoothing — lower = steadier orientation, more lag"],
+  ["predict_ms", "predict", 0, 50, 1,
+   "extrapolate trackers N ms ahead — compensates pipeline lag; "
+   + "too high overshoots on direction changes"],
 ];
 
-/** One Euro filter tuning: sliders apply live (debounced) so the effect is
- * felt immediately in the iso view / preview; values persist to config. */
+/** One Euro filter tuning + predictive compensation: sliders apply live
+ * (debounced) so the effect is felt immediately in the iso view / preview;
+ * values persist to config. */
 export const FilteringPanel = memo(function FilteringPanel({
-  enabled, minCutoff, beta, rotAlpha,
+  enabled, minCutoff, beta, rotAlpha, predictMs,
   collapsible = true, defaultOpen = false,
 }: {
   enabled?: boolean;
   minCutoff?: number;
   beta?: number;
   rotAlpha?: number;
+  predictMs?: number;
   collapsible?: boolean;
   defaultOpen?: boolean;
 }) {
@@ -49,7 +54,8 @@ export const FilteringPanel = memo(function FilteringPanel({
 
   const change = (key: string, input: string) => {
     setVals((v) => ({ ...v, [key]: input }));
-    const fb = { min_cutoff: minCutoff, beta, rot_alpha: rotAlpha }[key];
+    const fb = { min_cutoff: minCutoff, beta, rot_alpha: rotAlpha,
+        predict_ms: predictMs }[key];
     const v = effective(key, input, fb);
     if (v != null && !isNaN(v)) {
       debounced({ [key]: v, enabled: on ?? enabled ?? true });
@@ -76,7 +82,8 @@ export const FilteringPanel = memo(function FilteringPanel({
         </label>
       </div>
       {FIELDS.map(([key, label, lo, hi, step, expl]) => {
-        const fb = { min_cutoff: minCutoff, beta, rot_alpha: rotAlpha }[key];
+        const fb = { min_cutoff: minCutoff, beta, rot_alpha: rotAlpha,
+        predict_ms: predictMs }[key];
         const shown = vals[key] !== undefined
           ? vals[key]
           : fb != null ? String(fb) : "";

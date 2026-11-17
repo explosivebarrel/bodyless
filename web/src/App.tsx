@@ -178,6 +178,7 @@ export default function App() {
           minCutoff={status?.filter?.min_cutoff}
           beta={status?.filter?.beta}
           rotAlpha={status?.filter?.rot_alpha}
+          predictMs={status?.filter?.predict_ms}
         />
         <MemoModel model={status?.model ?? null} timing={status?.timing ?? null} />
         <TelemetryPanel telemetry={telemetry} />
