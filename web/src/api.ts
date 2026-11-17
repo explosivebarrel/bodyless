@@ -33,6 +33,8 @@ export interface SourceInfo {
   camera_id?: string;
   camera_facing?: string;
   camera_zoom?: number;
+  frame_ms?: { p50: number; p90: number; max: number; n: number } | null;
+  phone_temp?: number | null;
   error?: string | null;
   opened?: boolean;
   fps?: number;

@@ -263,6 +263,14 @@ export function CameraPanel({
           <div className="hint">
             {src?.state ?? "—"}
             {src?.serial ? ` · ${src.serial}` : ""}
+            {src?.frame_ms
+              ? ` · frames p50 ${src.frame_ms.p50}/p90 ${src.frame_ms.p90}/max ${src.frame_ms.max} ms`
+              : ""}
+            {src?.phone_temp != null
+              ? (src.phone_temp >= 39
+                  ? ` · phone ${src.phone_temp.toFixed(1)}°C (hot!)`
+                  : ` · phone ${src.phone_temp.toFixed(1)}°C`)
+              : ""}
             {src?.error ? ` · ${src.error}` : ""}
           </div>
         </>

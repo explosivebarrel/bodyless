@@ -264,6 +264,12 @@ class ScrcpySource:
         self._frame = None
         self._ts = 0.0
         self._grab_ts: deque[float] = deque(maxlen=60)
+        self._gaps: deque[float] = deque(maxlen=150)   # frame arrival deltas
+        self._last_arrival = 0.0
+        self.phone_temp: float | None = None   # battery temp, °C (throttle sign)
+        self._temp_thread = threading.Thread(target=self._temp_watcher,
+                                             name="scrcpy-temp", daemon=True)
+        self._temp_thread.start()
         self._thread = threading.Thread(target=self._loop,
                                         name="scrcpy-source", daemon=True)
         self._thread.start()
@@ -309,6 +315,13 @@ class ScrcpySource:
             pass
 
     def info(self) -> dict:
+        gaps = sorted(self._gaps)
+        frame_ms = None
+        if gaps:
+            n = len(gaps)
+            frame_ms = {"p50": round(gaps[n // 2] * 1000),
+                        "p90": round(gaps[int(n * 0.9)] * 1000),
+                        "max": round(gaps[-1] * 1000), "n": n}
         return {"kind": self.kind, "state": self._state,
                 "mode": self._mode, "transport": self._transport,
                 "serial": self._serial, "max_size": self.max_size,
@@ -316,6 +329,8 @@ class ScrcpySource:
                 "camera_id": self._camera_id,
                 "camera_facing": self._camera_facing,
                 "camera_zoom": self.camera_zoom,
+                "frame_ms": frame_ms,
+                "phone_temp": self.phone_temp,
                 "error": self._last_error or None,
                 "opened": self.opened, "fps": round(self.fps, 1)}
 
@@ -325,6 +340,24 @@ class ScrcpySource:
         self._teardown()
 
     # -- worker ---------------------------------------------------------------
+
+    def _temp_watcher(self) -> None:
+        """Battery temperature every 15 s — thermal throttling of the phone
+        camera shows up as an fps drop long before anything else does."""
+        while not self._stop.wait(15.0):
+            if not self._serial:
+                continue
+            try:
+                out = subprocess.run(
+                    [self._adb_path, "-s", self._serial, "shell",
+                     "dumpsys battery | grep temperature"],
+                    capture_output=True, timeout=15)
+                m = re.search(r"temperature:\s*(\d+)",
+                              out.stdout.decode(errors="replace"))
+                if m:
+                    self.phone_temp = int(m.group(1)) / 10.0
+            except (OSError, subprocess.TimeoutExpired):
+                pass
 
     def _set_state(self, state: str) -> None:
         self._state = state
@@ -470,6 +503,9 @@ class ScrcpySource:
 
     def _store_frame(self, img) -> None:
         now = time.time()
+        if self._last_arrival:
+            self._gaps.append(now - self._last_arrival)
+        self._last_arrival = now
         with self._lock:
             self._frame = img
             self._ts = now
