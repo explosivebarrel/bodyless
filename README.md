@@ -1,6 +1,7 @@
-# MLBodyTracking
+# BodyLess
 
-*Working title — final project name TBD.*
+*Markerless full-body tracking from a single camera — no trackers,
+no markers, no base stations.*
 
 GPU-accelerated markerless full-body tracking for VRChat from a single webcam.
 Personal project. **Implemented and running**: camera → RTMW3D on CUDA →

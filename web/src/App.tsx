@@ -83,7 +83,7 @@ export default function App() {
   return (
     <div className="app">
       <header>
-        <span className="brand">MLBodyTracking</span>
+        <span className="brand">BodyLess</span>
         <span className={up ? "dot ok" : "dot bad"} />
         <span className="conn">{up ? "server online" : "server offline"}</span>
         <span className="grow" />
