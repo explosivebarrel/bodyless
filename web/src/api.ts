@@ -102,6 +102,7 @@ export interface SolveStatus {
   camera_pitch_deg?: number;
   camera_roll_deg?: number;
   hip_height_m?: number;
+  hip_height_auto?: boolean;
   hip_depth_m?: number;
   dz_gain?: number;
 }
@@ -173,25 +174,51 @@ export interface TelemetryState {
   recording: boolean;
 }
 
+/** Error carrying the server's human-readable message when it has one. */
+export class ApiError extends Error {}
+
+async function toError(r: Response, url: string): Promise<ApiError> {
+  try {
+    const j = await r.json();
+    if (j && typeof j.error === "string") return new ApiError(j.error);
+  } catch { /* body was not json */ }
+  return new ApiError(`${url}: ${r.status}`);
+}
+
 async function get<T>(url: string): Promise<T> {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  let r: Response;
+  try {
+    r = await fetch(url);
+  } catch {
+    throw new ApiError("Server unreachable");
+  }
+  if (!r.ok) throw await toError(r, url);
   return r.json();
 }
 
 async function post<T>(url: string): Promise<T> {
-  const r = await fetch(url, { method: "POST" });
-  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  let r: Response;
+  try {
+    r = await fetch(url, { method: "POST" });
+  } catch {
+    throw new ApiError("Server unreachable");
+  }
+  if (!r.ok) throw await toError(r, url);
   return r.json();
 }
 
 async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const r = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  let r: Response;
+  try {
+    r = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError("Server unreachable");
+  }
+  if (!r.ok) throw await toError(r, url);
   return r.json();
 }
 
@@ -210,7 +237,7 @@ export const api = {
   calibFov: (distance: number) =>
     post<{ fov_deg?: number; error?: string }>(`/api/calib/fov?distance_m=${distance}`),
   phoneTilt: () =>
-    get<{ serial: string; gravity: [number, number, number]; pitch_deg_est: number; roll_deg_est: number }>("/api/source/phone-tilt"),
+    get<{ serial: string; gravity: [number, number, number]; pitch_deg_est: number; roll_deg_est: number | null; note?: string }>("/api/source/phone-tilt"),
   steamvrCalibrate: () =>
     post<{ success?: boolean; error?: string; scale?: number; yaw_deg?: number; hmd_height_m?: number }>(
       "/api/steamvr/calibrate"
@@ -231,11 +258,7 @@ export const api = {
   adbDisconnect: (addr: string) =>
     postJson<{ disconnected: string }>("/api/source/adb/disconnect", { addr }),
   anthroManual: (segments: Record<string, number>) =>
-    fetch("/api/anthro/manual", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(segments),
-    }).then((r) => r.json()),
+    postJson<{ saved: Record<string, number> }>("/api/anthro/manual", segments),
   anthroReset: () => post<Record<string, unknown>>("/api/anthro/reset"),
   debugPattern: () => post<{ pattern_s: number }>("/api/debug/pattern"),
   debugRecord: (enable: boolean) =>

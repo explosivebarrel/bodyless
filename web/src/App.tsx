@@ -1,17 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CameraPanel } from "./components/CameraPanel";
 import { IsoView } from "./components/IsoView";
 import { CalibrationPanel } from "./components/CalibrationPanel";
 import { AnthroPanel } from "./components/AnthroPanel";
 import { DebugPanel, TelemetryPanel } from "./components/DebugPanel";
+import { TrackersPanel } from "./components/TrackersPanel";
+import { Toasts } from "./components/Toasts";
 import { Panel } from "./components/Panel";
 import { api } from "./api";
+import { toast } from "./toast";
 import { useStatusSocket } from "./hooks";
 import type {
-  Status, TelemetryRecord, TelemetryState, AnthroState, ResolutionState,
+  Status, TelemetryRecord, TelemetryState, ResolutionState,
 } from "./api";
 
 const TEL_BUFFER_MAX = 900;
+
+const MemoCalibration = memo(CalibrationPanel);
+const MemoAnthro = memo(AnthroPanel);
 
 export default function App() {
   // `up` must come from the socket state, not `status !== null`: data keeps
@@ -37,7 +43,25 @@ export default function App() {
   const pose = status?.pose;
   const solve = status?.solve;
 
-  const resolution: ResolutionState | null = status
+  // ---- memo-isolation slices: settings panels get primitives/stable refs,
+  // so 20 Hz status frames never re-render the input-heavy components ----
+
+  const anthroSegments = useMemo(
+    () => JSON.parse(JSON.stringify(status?.anthro?.segments_m ?? {})),
+    [JSON.stringify(status?.anthro?.segments_m ?? {})],
+  );
+  const anthroSource = useMemo(
+    () => JSON.parse(JSON.stringify(status?.anthro?.source ?? {})),
+    [JSON.stringify(status?.anthro?.source ?? {})],
+  );
+  const anthroMeasuring = status?.anthro?.measuring ?? false;
+  const anthroFrames = status?.anthro?.frames ?? null;
+  const anthroDone = !!status?.anthro?.result;
+  const onManual = useCallback(
+    (segs: Record<string, number>) => api.anthroManual(segs), []);
+  const onReset = useCallback(() => api.anthroReset(), []);
+
+  const resolution: ResolutionState | null = useMemo(() => status
     ? {
         requested: status.camera.requested,
         actual: [status.camera.width, status.camera.height],
@@ -45,12 +69,14 @@ export default function App() {
           ? Math.round((status.camera.width / status.camera.height) * 1000) / 1000
           : null,
       }
-    : null;
+    : null, [status?.camera.width, status?.camera.height,
+            status?.camera.requested]);
+
   const telemetry: TelemetryState = {
     records: telRecords,
     recording: status?.telemetry.recording ?? false,
   };
-  const anthro: AnthroState | null = status?.anthro ?? null;
+  const trackers = pose?.trackers ?? [];
 
   return (
     <div className="app">
@@ -67,37 +93,37 @@ export default function App() {
         <span className="chip">
           {status?.debug.pattern_active ? "TEST PATTERN" : "idle"}
         </span>
-        <span
-          className="chip"
-          style={{
-            borderColor: status?.slimevr?.connected ? "#4caf50" : "#777",
-            color: status?.slimevr?.connected ? "#a5d6a7" : "#aaa",
-          }}
-        >
-          {status?.slimevr?.enabled
-            ? (status.slimevr.connected ? "SlimeVR: Connected"
-                                        : "SlimeVR: Offline")
-            : ""}
-        </span>
         {status?.slimevr?.enabled && (
-          <button className="chip" title="re-handshake with SlimeVR Server"
-                  onClick={() => api.slimevrReconnect().catch(() => undefined)}>
-            ↻
-          </button>
+          <>
+            <span
+              className="chip"
+              style={{
+                borderColor: status?.slimevr?.connected ? "var(--ok)" : "#777",
+                color: status?.slimevr?.connected ? "#a5d6a7" : "#aaa",
+              }}
+            >
+              {status.slimevr.connected ? "SlimeVR: Connected"
+                                        : "SlimeVR: Offline"}
+            </span>
+            <button className="chip" title="re-handshake with SlimeVR Server"
+                    onClick={() => api.slimevrReconnect().catch((e) => toast(String(e), "error"))}>
+              ↻
+            </button>
+          </>
         )}
         {status?.steamvr?.enabled && (
           <>
             <span
               className="chip"
               style={{
-                borderColor: status?.steamvr?.connected ? "#4caf50" : "#777",
+                borderColor: status?.steamvr?.connected ? "var(--ok)" : "#777",
                 color: status?.steamvr?.connected ? "#a5d6a7" : "#aaa",
               }}
             >
-              {status?.steamvr?.connected ? "SteamVR: Connected" : "SteamVR: Offline"}
+              {status.steamvr.connected ? "SteamVR: Connected" : "SteamVR: Offline"}
             </span>
             <button className="chip" title="re-initialize the SteamVR driver trackers"
-                    onClick={() => api.steamvrReconnect().catch(() => undefined)}>
+                    onClick={() => api.steamvrReconnect().catch((e) => toast(String(e), "error"))}>
               ↻
             </button>
           </>
@@ -109,16 +135,31 @@ export default function App() {
           <CameraPanel
             status={status}
             resolution={resolution}
-            onMirror={(v) => api.setMirror(v).catch(() => undefined)}
-            onResolution={(w, h) => api.setResolution(w, h).catch(() => undefined)}
+            onMirror={(v) => api.setMirror(v).catch((e) => toast(String(e), "error"))}
+            onResolution={(w, h) => api.setResolution(w, h).catch((e) => toast(String(e), "error"))}
           />
-          <CalibrationPanel height={solve?.user_height_m} steamvr={status?.steamvr}
-                            solve={solve} />
+          <MemoCalibration
+            height={solve?.user_height_m}
+            steamvrEnabled={status?.steamvr?.enabled}
+            steamvrConnected={status?.steamvr?.connected}
+            steamvrCalibrated={status?.steamvr?.calibrated}
+            scaleM={solve?.scale_m}
+            yawDeg={solve?.yaw_offset_deg}
+            depthMode={solve?.depth_mode}
+            fovDeg={solve?.fov_deg}
+            camHeight={solve?.camera_height_m}
+            pitchDeg={solve?.camera_pitch_deg}
+            rollDeg={solve?.camera_roll_deg}
+            hipHeight={solve?.hip_height_m}
+            hipHeightAuto={solve?.hip_height_auto}
+            anchorM={solve?.hip_depth_m}
+            dzGain={solve?.dz_gain}
+          />
         </div>
 
         <div className="col">
           <Panel title="Skeleton (isometric)">
-            <IsoView trackers={pose?.trackers ?? []} />
+            <IsoView trackers={trackers} />
             <div className="hint">
               view orbits around the camera↔person midpoint; yellow = tracker
               forward, green = tracker up; walk toward the camera icon to
@@ -127,33 +168,24 @@ export default function App() {
           </Panel>
           <TelemetryPanel telemetry={telemetry} />
           <DebugPanel telemetry={telemetry} patternActive={status?.debug.pattern_active ?? false} />
-          <AnthroPanel
-            anthro={anthro}
-            onManual={(segs) => api.anthroManual(segs).catch(() => undefined)}
-            onReset={() => api.anthroReset().catch(() => undefined)}
+          <MemoAnthro
+            segments={anthroSegments}
+            source={anthroSource}
+            measuring={anthroMeasuring}
+            frames={anthroFrames}
+            measuringDone={anthroDone}
+            onManual={onManual}
+            onReset={onReset}
           />
-          <div className="panel">
-            <div className="panel-title">Trackers</div>
-            <table className="segments">
-              <tbody>
-                {(pose?.trackers ?? []).map((t) => (
-                  <tr key={t.name}>
-                    <td>{t.name}</td>
-                    <td>{t.x.toFixed(3)}</td>
-                    <td>{t.y.toFixed(3)}</td>
-                    <td>{t.z.toFixed(3)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="hint">
-              {solve
-                ? `scale ${solve.scale_m} · yaw ${solve.yaw_offset_deg}° · depth ${solve.depth_mode}`
-                : ""}
-            </div>
-          </div>
+          <TrackersPanel
+            trackers={trackers}
+            scaleM={solve?.scale_m}
+            yawDeg={solve?.yaw_offset_deg}
+            depthMode={solve?.depth_mode}
+          />
         </div>
       </main>
+      <Toasts />
     </div>
   );
 }

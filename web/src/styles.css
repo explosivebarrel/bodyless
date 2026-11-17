@@ -98,3 +98,71 @@ table.segments td { padding: 3px 8px 3px 0; font-size: 13px; }
 table.segments input.num { width: 70px; }
 
 canvas { max-width: 100%; }
+
+/* rework additions */
+:root {
+  --ok: #4caf50;
+  --ok-text: #a5d6a7;
+  --bad: #e57373;
+}
+
+.chip.on {
+  border-color: var(--ok);
+  color: var(--ok-text);
+}
+.chip.click { cursor: pointer; }
+
+.section-title {
+  font-size: 13px;
+  color: var(--accent);
+  margin: 10px 0 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+}
+.modal {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 16px;
+  width: min(500px, 92vw);
+  max-height: 86vh;
+  overflow-y: auto;
+}
+.modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.toasts {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 60;
+  max-width: 360px;
+}
+.toast {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--blue);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  word-break: break-word;
+}
+.toast.ok { border-left-color: var(--ok); }
+.toast.error { border-left-color: var(--bad); color: #ffcdd2; }

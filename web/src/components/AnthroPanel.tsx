@@ -1,93 +1,125 @@
 import { useState } from "react";
-import { api, type AnthroState } from "../api";
+import { api } from "../api";
+import { toast } from "../toast";
 import { Panel } from "./Panel";
 
-const SEGMENTS = [
-  "torso_len", "shoulder_w", "hip_w", "leg", "thigh",
-  "shin", "foot_len", "upper_arm", "forearm",
+const SEGMENTS: [string, string][] = [
+  ["torso_len", "Torso length"],
+  ["shoulder_w", "Shoulder width"],
+  ["hip_w", "Hip width"],
+  ["leg", "Leg (hip→ankle)"],
+  ["thigh", "Thigh"],
+  ["shin", "Shin"],
+  ["foot_len", "Foot length"],
+  ["upper_arm", "Upper arm"],
+  ["forearm", "Forearm"],
 ];
 
+interface AnthroProps {
+  segments: Record<string, number>;
+  source: Record<string, string>;
+  measuring: boolean;
+  frames: number | null;
+  measuringDone: boolean;
+  onManual: (segments: Record<string, number>) => Promise<unknown>;
+  onReset: () => Promise<unknown>;
+}
+
+/** Anthropometry: T-pose measurement + segment lengths. Read-only by
+ * default; editing is an explicit mode so live status updates never fight
+ * the user's typing. */
 export function AnthroPanel({
-  anthro,
-  onManual,
-  onReset,
-}: {
-  anthro: AnthroState | null;
-  onManual: (segments: Record<string, number>) => void;
-  onReset: () => void;
-}) {
-  const [msg, setMsg] = useState("");
+  segments, source, measuring, frames, measuringDone,
+  onManual, onReset,
+}: AnthroProps) {
+  const [editing, setEditing] = useState(false);
 
   const save = () => {
     const body: Record<string, number> = {};
-    for (const s of SEGMENTS) {
-      const inp = document.querySelector(
-        `input[data-seg="${s}"]`
-      ) as HTMLInputElement | null;
-      if (inp && inp.value) {
-        const v = parseFloat(inp.value);
-        if (v > 0) body[s] = v;
-      }
+    for (const [key] of SEGMENTS) {
+      const el = document.querySelector<HTMLInputElement>(
+        `input[data-seg="${key}"]`);
+      const v = el ? parseFloat(el.value) : NaN;
+      if (el && !isNaN(v) && v > 0) body[key] = v;
     }
     if (Object.keys(body).length === 0) {
-      setMsg("no values entered");
+      toast("no values entered", "error");
       return;
     }
-    onManual(body);
-    setMsg("saved: " + JSON.stringify(body));
+    onManual(body)
+      .then(() => {
+        toast("segment values saved", "ok");
+        setEditing(false);
+      })
+      .catch((e) => toast(String(e), "error"));
+  };
+
+  const reset = () => {
+    onReset()
+      .then(() => {
+        toast("priors restored", "ok");
+        setEditing(false);
+      })
+      .catch((e) => toast(String(e), "error"));
   };
 
   return (
     <Panel title="Anthropometry">
       <div className="hint">
-        T-pose: face the camera, arms horizontal, hold ~1.5 s while measuring
+        T-pose: face the camera, arms horizontal, hold ~1.5 s while measuring.
       </div>
       <div className="row">
         <button
           onClick={() =>
-            api
-              .anthroMeasure()
-              .then((r) => setMsg(`measuring… ${r.frames_needed} frames, hold the T-pose`))
-              .catch((e) => setMsg(String(e)))
+            api.anthroMeasure()
+              .then(() => toast("measuring — hold the T-pose", "ok"))
+              .catch((e) => toast(String(e), "error"))
           }
+          disabled={measuring}
         >
-          Measure T-pose
+          {measuring ? `measuring… ${frames ?? 0}/45` : "Measure T-pose"}
         </button>
-        <button onClick={onReset}>Reset to priors</button>
+        {editing ? (
+          <>
+            <button onClick={save}>Save values</button>
+            <button onClick={reset}>Reset to priors</button>
+            <button onClick={() => setEditing(false)}>Cancel</button>
+          </>
+        ) : (
+          <button onClick={() => setEditing(true)}>Edit values</button>
+        )}
       </div>
-      <div className="hint">
-        {anthro?.measuring
-          ? `measuring… frames ${anthro.frames ?? 0}/45`
-          : anthro?.result != null
-          ? JSON.stringify(anthro.result)
-          : "no measurement yet"}
-      </div>
-      <div className="sep" />
+      {measuringDone && (
+        <div className="ok">measured ✓ — values updated below</div>
+      )}
+
       <table className="segments">
         <tbody>
-          {SEGMENTS.map((s) => (
-            <tr key={s}>
-              <td>{s}</td>
-              <td>
-                <input
-                  data-seg={s}
-                  className="num"
-                  defaultValue={anthro?.segments_m[s] ?? ""}
-                  key={`${s}-${anthro?.segments_m[s] ?? ""}`}
-                />
-              </td>
+          {SEGMENTS.map(([key, label]) => (
+            <tr key={key}>
+              <td>{label}</td>
+              {editing ? (
+                <td>
+                  <input
+                    data-seg={key}
+                    className="num"
+                    defaultValue={segments[key] ?? ""}
+                    key={`${key}-${segments[key] ?? ""}`}
+                  />
+                </td>
+              ) : (
+                <td>{segments[key] != null ? segments[key].toFixed(3) : "—"}</td>
+              )}
               <td>m</td>
-              <td className="hint">{anthro?.source[s] || ""}</td>
+              <td className="hint">{source[key] ?? ""}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <button onClick={save}>Save manual values</button>
       <div className="hint">
         values feed the depth prior and skeleton proportions; a T-pose measure
         overwrites all fields
       </div>
-      <div className="msg">{msg}</div>
     </Panel>
   );
 }
