@@ -147,6 +147,7 @@ export interface SolveStatus {
   strategy?: string;
   kin_z_prior?: number | null;
   detector?: string;
+  detector_engine?: string;
 }
 
 export interface FilterStatus {
@@ -287,9 +288,10 @@ export const api = {
   calibReset: () => post<Record<string, unknown>>("/api/calib/reset"),
   filterApply: (patch: Record<string, unknown>) =>
     postJson<{ applied: Record<string, unknown> }>("/api/config/filter", patch),
-  detectorApply: (detector: string) =>
-    postJson<{ detector: string; applied: boolean; solver_strategy: string }>(
-      "/api/config/detector", { detector }),
+  detectorApply: (detector: string, engine?: string) =>
+    postJson<{ detector: string; engine?: string; applied: boolean;
+               solver_strategy: string }>(
+      "/api/config/detector", { detector, engine }),
   strategyApply: (strategy: string) =>
     postJson<{ strategy: string; applied: boolean }>("/api/config/strategy",
                                                    { strategy }),

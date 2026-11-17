@@ -703,18 +703,26 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         from mlbodytracking.solve.strategies import build_solver
         body = await request.json()
         detector = (body or {}).get("detector")
+        engine = (body or {}).get("engine",
+                                  runtime["config"].pose.detector_engine)
         if detector not in ("rtmw3d", "multihmr"):
             return JSONResponse({"error": "detector must be rtmw3d|multihmr"},
                                 status_code=400)
+        if engine not in ("pytorch", "onnx", "tensorrt"):
+            return JSONResponse(
+                {"error": "engine must be pytorch|onnx|tensorrt"},
+                status_code=400)
         cfg = runtime["config"]
         cfg.pose.detector = detector
+        cfg.pose.detector_engine = engine
         if pose_worker is None:
             cfg.save()
-            return {"saved": True, "detector": detector, "applied": False,
+            return {"saved": True, "detector": detector,
+                    "engine": engine, "applied": False,
                     "note": "pose disabled — applies on restart"}
         try:
             if detector == "multihmr":
-                est = await asyncio.to_thread(MultiHMRDetector)
+                est = await asyncio.to_thread(MultiHMRDetector, engine=engine)
             else:
                 from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
                 pose_path, used = resolve_precision(
@@ -746,8 +754,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             if runtime.get("pipeline") is not None:
                 runtime["pipeline"].solver = solver_new
         cfg.save()
-        return {"saved": True, "detector": detector, "applied": True,
-                "solver_strategy": cfg.solve.strategy}
+        return {"saved": True, "detector": detector, "engine": engine,
+                "applied": True, "solver_strategy": cfg.solve.strategy}
 
     @app.post("/api/config/strategy")
     async def config_strategy(request: Request):
@@ -912,7 +920,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                        "leg_dz_max_m": getattr(sv, "leg_dz_max_m", 0.4),
                        "strategy": getattr(sv, "strategy", "keypoint_dz"),
                        "kin_z_prior": getattr(sv, "kin_z_prior", None),
-                       "detector": cfg.pose.detector}
+                       "detector": cfg.pose.detector,
+                       "detector_engine": cfg.pose.detector_engine}
                       )((runtime or {}).get("solver") or solver)
                       if ((runtime or {}).get("solver") or solver) is not None
                       else None),

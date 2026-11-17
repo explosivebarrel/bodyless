@@ -41,7 +41,8 @@ def main() -> None:
                 from mlbodytracking.pose.rtmw3d import RTMW3D, PoseWorker, resolve_precision
                 if config.pose.detector == "multihmr":
                     from mlbodytracking.pose.multihmr import MultiHMRDetector
-                    estimator = MultiHMRDetector()
+                    estimator = MultiHMRDetector(
+                        engine=config.pose.detector_engine)
                 else:
                     pose_path, _precision = resolve_precision(
                         config.pose.model_path, config.pose.model_precision)

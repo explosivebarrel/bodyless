@@ -1,14 +1,26 @@
 """Multi-HMR detector (NAVER, SMPL-X whole-body mesh from one frame).
 
 Produces metric camera-centric 3D joints (j3d, 127 SMPL-X joints in meters)
-— no root-relative z, no depth voting needed downstream. Heavy: PyTorch +
-DINOv2 backbone, ~1.3 GB checkpoint, 224 ms first call / ~100 ms steady on
-an RTX 5060 Ti. Import is deferred to first construction; requires the
-multi-hmr repo checkout (MHMR_REPO) with models/ populated per its demo
-(multiHMR.pt, SMPLX_NEUTRAL.npz, smpl_mean_params.npz).
+— no root-relative z, no depth voting needed downstream. Engines:
+
+- pytorch: the reference path (~230 ms/frame, ViT-L + SDPA math backend).
+- onnx / tensorrt: two static graphs exported by scripts/export_multihmr.py
+  (models/multihmr/backbone+head, fused fp16 *.opt.onnx preferred for the
+  CUDA EP; TRT builds engines into models/multihmr/trt_cache and must take
+  the plain fp32 export — the optimizer's NCHWc layout ops crash the TRT
+  builder). Detection (threshold + argmax on the 64x64 score map) runs in
+  Python; the SMPL-X LBS layer stays in PyTorch (sparse skinning). After
+  the ORT sessions are up, the torch backbone/head weights are released
+  (~1.2 GB VRAM back).
+
+Import is deferred to first construction; requires the multi-hmr repo
+checkout (MHMR_REPO) with models/ populated per its demo (multiHMR.pt,
+SMPLX_NEUTRAL.npz, smpl_mean_params.npz).
 """
 
+import gc
 import logging
+import math
 import os
 import sys
 import time
@@ -25,6 +37,7 @@ MHMR_REPO = os.environ.get(
     "MHMR_REPO",
     str(Path(__file__).resolve().parents[3] / ".." / "multi-hmr"))
 MHMR_CKPT = os.path.join(MHMR_REPO, "models", "multiHMR", "multiHMR.pt")
+MHMR_MODELS_DIR = Path(__file__).resolve().parents[3] / "models" / "multihmr"
 
 # SMPL-X joint indices (127-joint layout used by Multi-HMR output)
 SMPLX_JOINTS = {
@@ -39,13 +52,19 @@ class MultiHMRDetector:
     name = "multihmr"
 
     def __init__(self, repo_path: str = MHMR_REPO, img_size: int = 800,
-                 fov_deg: float = 97.8, det_thresh: float = 0.3):
+                 fov_deg: float = 97.8, det_thresh: float = 0.3,
+                 engine: str = "pytorch"):
         self.repo = repo_path
         self.img_size = img_size
         self.fov_deg = fov_deg
         self.det_thresh = det_thresh
+        self.engine = engine  # pytorch | onnx | tensorrt
         self._model = None
         self._device = None
+        self._num_betas = 10
+        self._sess_a = None   # backbone graph
+        self._sess_b = None   # single-person head graph
+        self._weights_released = False
 
     def _ensure_loaded(self):
         if self._model is not None:
@@ -77,11 +96,135 @@ class MultiHMRDetector:
             self._img_size = ckpt["args"].img_size[0]
         finally:
             os.chdir(cwd)
+        self._num_betas = model.num_betas
         log.info("Multi-HMR loaded from %s", MHMR_CKPT)
+
+    # -- ONNX engine ----------------------------------------------------------
+
+    def _ensure_ort(self):
+        if self._sess_a is not None:
+            return
+        import onnxruntime as ort
+        from mlbodytracking.ort_setup import setup_cuda_dlls
+        setup_cuda_dlls()
+        sess_opts = []
+        providers = ["CUDAExecutionProvider"]
+        if self.engine == "tensorrt":
+            cache = MHMR_MODELS_DIR / "trt_cache"
+            cache.mkdir(parents=True, exist_ok=True)
+            sess_opts.append(ort.SessionOptions())
+            providers = [("TensorrtExecutionProvider", {
+                "trt_fp16_enable": True,
+                "trt_engine_cache_enable": True,
+                "trt_engine_cache_path": str(cache),
+                "trt_timing_cache_enable": True,
+                "trt_timing_cache_path": str(cache),
+            }), "CUDAExecutionProvider"]
+            log.info("Multi-HMR TRT engines build on first use (minutes, "
+                     "needs free RAM); cached in %s", cache)
+        names = ("backbone.onnx", "head.onnx") \
+            if self.engine == "tensorrt" \
+            else ("backbone.opt.onnx", "head.opt.onnx")
+        missing = [n for n in names if not (MHMR_MODELS_DIR / n).exists()]
+        if missing:
+            raise FileNotFoundError(
+                f"missing {missing} in {MHMR_MODELS_DIR} — run "
+                f"scripts/export_multihmr.py (--optimize for the fused "
+                f"fp16 variant)")
+        if not sess_opts:
+            sess_opts = [ort.SessionOptions()]
+        self._sess_a = ort.InferenceSession(
+            str(MHMR_MODELS_DIR / names[0]), sess_opts[0],
+            providers=providers)
+        self._sess_b = ort.InferenceSession(
+            str(MHMR_MODELS_DIR / names[1]),
+            ort.SessionOptions() if self.engine != "tensorrt" else sess_opts[0],
+            providers=providers)
+        log.info("Multi-HMR ORT engine=%s provider=%s", self.engine,
+                 self._sess_a.get_providers()[0])
+        if not self._weights_released:
+            # the graphs carry the backbone/head weights now — drop the
+            # torch copies (~1.2 GB VRAM); smpl_layer stays (LBS runs in it)
+            self._model.backbone = None
+            self._model.x_attention_head = None
+            gc.collect()
+            import torch
+            torch.cuda.empty_cache()
+            self._weights_released = True
+
+    def _make_K(self, device):
+        import torch
+        S = self._img_size
+        K = torch.eye(3, device=device)
+        K[0, 0] = K[1, 1] = S / (2 * math.tan(math.radians(self.fov_deg) / 2))
+        K[0, 2] = K[1, 2] = S // 2
+        return K.unsqueeze(0)
+
+    def _smpl_forward(self, rotvec, betas, expression, dist, loc):
+        """SMPL-X LBS in torch (sparse skinning doesn't export) -> j3d/j2d."""
+        import torch
+        with torch.no_grad():
+            out = self._model.smpl_layer[f"neutral_{self._num_betas}"](
+                torch.from_numpy(rotvec).cuda(),
+                torch.from_numpy(betas).cuda(),
+                torch.from_numpy(loc).cuda(),
+                torch.from_numpy(dist).cuda(),
+                None, K=self._make_K("cuda"),
+                expression=torch.from_numpy(expression).cuda())
+        return out["j3d"][0].cpu().numpy(), out["j2d"][0].cpu().numpy()
+
+    def _process_ort(self, frame_bgr: np.ndarray, draw: bool):
+        self._ensure_loaded()
+        self._ensure_ort()
+        t0 = time.perf_counter()
+        h, w = frame_bgr.shape[:2]
+        x_np = self._preprocess(frame_bgr)
+        z, scores = self._sess_a.run(None, {"image": x_np})
+        g = scores.shape[-1]
+        flat = scores.reshape(-1)
+        i = int(np.argmax(flat))
+        score = float(flat[i])
+        detected = score >= self.det_thresh
+        j3d = j2d = None
+        if detected:
+            row = np.array([i // g], dtype=np.int64)
+            col = np.array([i % g], dtype=np.int64)
+            (rotvec, betas, expression, dist,
+             loc) = self._sess_b.run(None, {"z_tokens": z,
+                                            "det_row": row, "det_col": col})
+            j3d, j2d = self._smpl_forward(rotvec, betas, expression, dist,
+                                          loc)
+        infer_ms = (time.perf_counter() - t0) * 1000
+        stats = {
+            "infer_ms": round(infer_ms, 1),
+            "detected": detected,
+            "persons": 1 if detected else 0,
+            "mean_score": score if detected else None,
+            "body_score": score if detected else None,
+        }
+        obs = Observation(k2d=j2d, scores=None, world_pts=j3d,
+                          frame_w=w, frame_h=h)
+        return (frame_bgr.copy() if draw else None), stats, obs
+
+    def _preprocess(self, frame_bgr: np.ndarray) -> np.ndarray:
+        from PIL import Image, ImageOps
+        img = Image.fromarray(cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB))
+        img = ImageOps.contain(img, (self._img_size,) * 2)
+        img = ImageOps.pad(img, size=(self._img_size,) * 2)
+        return self._normalize_rgb(np.asarray(img))[None]
 
     def process(self, frame_bgr: np.ndarray, draw: bool = False
                 ) -> tuple[np.ndarray | None, dict, Observation]:
         self._ensure_loaded()
+        if self.engine != "pytorch":
+            try:
+                return self._process_ort(frame_bgr, draw)
+            except FileNotFoundError as e:
+                log.warning("Multi-HMR engine=%s unavailable (%s) — using "
+                            "pytorch", self.engine, e)
+        return self._process_torch(frame_bgr, draw)
+
+    def _process_torch(self, frame_bgr: np.ndarray, draw: bool):
         import torch
         from PIL import Image, ImageOps
 

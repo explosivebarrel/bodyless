@@ -9,6 +9,7 @@ build/
 dist/
 
 # Model weights (downloaded at setup, not committed)
+models/
 *.onnx
 *.engine
 *.plan

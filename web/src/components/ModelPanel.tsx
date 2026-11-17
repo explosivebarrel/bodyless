@@ -15,6 +15,17 @@ const STRATEGIES = [
   { id: "kinematic", label: "kinematic IK (2D + lengths)" },
 ];
 
+const DETECTORS = [
+  { id: "rtmw3d", label: "rtmw3d (keypoints)" },
+  { id: "multihmr", label: "Multi-HMR (SMPL-X mesh)" },
+];
+
+const DETECTOR_ENGINES = [
+  { id: "pytorch", label: "PyTorch (reference)" },
+  { id: "onnx", label: "ONNX fused FP16" },
+  { id: "tensorrt", label: "TensorRT (slow first build)" },
+];
+
 const fmtTiming = (t?: TimingBlock | null) =>
   t ? `${t.p1} / ${t.p99} ms (n=${t.n})` : "—";
 
@@ -91,6 +102,38 @@ export const ModelPanel = memo(function ModelPanel({
             <option key={p} value={p}>{p}</option>
           ))}
         </select>
+        <span className="hint">detector</span>
+        <select
+          value={solve?.detector ?? "rtmw3d"}
+          onChange={(e) =>
+            api.detectorApply(e.target.value)
+              .then((r) => toast(
+                `detector: ${r.detector}${r.applied ? " applied" : " saved"}`,
+                "ok"))
+              .catch((err) => toast(String(err), "error"))}
+        >
+          {DETECTORS.map((p) => (
+            <option key={p.id} value={p.id}>{p.label}</option>
+          ))}
+        </select>
+        {solve?.detector === "multihmr" && (
+          <>
+            <span className="hint">mhmr engine</span>
+            <select
+              value={solve?.detector_engine ?? "pytorch"}
+              onChange={(e) =>
+                api.detectorApply("multihmr", e.target.value)
+                  .then((r) => toast(
+                    `engine: ${r.engine ?? e.target.value}${r.applied ? " applied" : " saved"}`,
+                    "ok"))
+                  .catch((err) => toast(String(err), "error"))}
+            >
+              {DETECTOR_ENGINES.map((p) => (
+                <option key={p.id} value={p.id}>{p.label}</option>
+              ))}
+            </select>
+          </>
+        )}
         <span className="hint">solver</span>
         <select
           value={solve?.strategy ?? "keypoint_dz"}
@@ -119,7 +162,9 @@ export const ModelPanel = memo(function ModelPanel({
         precision picks the fp32 graph or its *.fp16.onnx tensor-core variant
         (scripts/convert_model.py builds them). TensorRT builds an fp16 engine
         on first use — minutes and several GB of free RAM — then loads from
-        models/trt_cache. The detector always stays on CUDA.
+        models/trt_cache. The rtmw3d detector stays on CUDA (YOLOX TopK cap);
+        Multi-HMR has its own engine selector (needs models/multihmr/ from
+        scripts/export_multihmr.py; TRT must build once per graph).
       </div>
       <div className="hint">
         {model

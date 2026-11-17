@@ -73,6 +73,10 @@ class PoseConfig:
     # frame detector: rtmw3d (keypoints) | multihmr (SMPL-X mesh, metric 3D;
     # needs the multi-hmr checkout + torch, see pose/multihmr.py)
     detector: str = "rtmw3d"
+    # multihmr inference engine: pytorch (reference ~230 ms) | onnx (fused
+    # fp16 graphs from scripts/export_multihmr.py, models/multihmr/) |
+    # tensorrt (TRT EP on the plain export, engine cache, slow first build)
+    detector_engine: str = "pytorch"
     device: str = "cuda"          # onnxruntime execution device; CUDA EP via ort_setup
     det_frequency: int = 4        # run person detector every N frames
     kpt_thr: float = 0.5          # draw threshold for preview skeleton
