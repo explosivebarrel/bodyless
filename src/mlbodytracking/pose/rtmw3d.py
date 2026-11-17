@@ -1,17 +1,30 @@
 """RTMW3D pose estimation (133 whole-body 3D keypoints, one pass).
 
-Wraps rtmlib's PoseTracker(Wholebody3d) with a local ONNX model file
-(downloaded to ``models/``). Reference: docs/03-pose-models.md.
+Wraps rtmlib's PoseTracker with a local ONNX model file (downloaded to
+``models/``; fp16 tensor-core variant selectable — scripts/convert_model.py).
+Reference: docs/03-pose-models.md.
+
+Hot-loop optimizations vs the naive rtmlib usage:
+- CachedYOLOX letterbox (no 640x640 alloc per detector call);
+- motion gate: near-static frames reuse the last pose instead of a full
+  det+pose pass (a fixed-shape transformer can't take partial pixels);
+- skeleton drawing is on-demand (preview clients) and limited to 25 body
+  joints via joints25.draw_body_skeleton.
 """
 
 import logging
+import os
 import threading
 import time
 from functools import partial
 
+import cv2
 import numpy as np
 
 from mlbodytracking.ort_setup import setup_cuda_dlls
+
+from .joints25 import draw_body_skeleton
+from .rtmlib_ext import CachedYOLOX
 
 log = logging.getLogger(__name__)
 
@@ -19,19 +32,79 @@ log = logging.getLogger(__name__)
 # hands are frequently unseen and drag the 133-landmark mean to useless levels)
 BODY_SCORE_INDICES = [5, 6, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
 
+# motion-gate probe: fraction of probe pixels whose grayscale changed by
+# more than this (0-255) counts as "changed"
+_GATE_W, _GATE_H = 96, 72
+_GATE_PIX_DIFF = 10.0
+
+
+def resolve_precision(base_path: str, precision: str) -> tuple[str, str]:
+    """Map model_precision to a real file -> (path, precision_used).
+
+    fp16 looks for <stem>.fp16.onnx next to the fp32 file and falls back to
+    fp32 when the converted model is absent. fp8/fp4 are rejected here (ORT
+    CUDA has no usable float8 stack for this graph; TensorRT-only)."""
+    if precision == "fp32":
+        return base_path, "fp32"
+    if precision == "fp16":
+        cand = base_path.replace(".onnx", ".fp16.onnx")
+        if os.path.exists(cand):
+            return cand, "fp16"
+        log.warning("fp16 model %s not found — using fp32 %s", cand, base_path)
+        return base_path, "fp32"
+    raise ValueError(
+        f"unsupported model_precision {precision!r} (fp32 | fp16; fp8/fp4 "
+        "are not supported by ORT CUDA on this setup)")
+
 
 class RTMW3D:
-    def __init__(self, model_path: str, det_frequency: int = 4,
-                 device: str = "cuda", kpt_thr: float = 0.5):
+    def __init__(self, model_path: str, det_model_path: str | None = None,
+                 det_frequency: int = 4, device: str = "cuda",
+                 kpt_thr: float = 0.5,
+                 motion_gate_enabled: bool = True,
+                 motion_gate_frac: float = 0.001,
+                 motion_gate_force: int = 30,
+                 precision: str = "fp32"):
         setup_cuda_dlls()
-        # heavy imports deferred: rtmlib + onnxruntime must exist only when pose is enabled
-        from rtmlib import PoseTracker, Wholebody3d
+        self.model_path = model_path
+        self.det_model_path = det_model_path
+        self.precision = precision
+        # heavy imports deferred: rtmlib + onnxruntime must exist only when
+        # pose is enabled
+        from rtmlib import PoseTracker
+        from rtmlib.tools.pose_estimation.rtmpose3d import RTMPose3d
+
+        class _Wholebody3dCached:
+            """rtmlib Wholebody3d with the letterbox-cached detector."""
+
+            def __init__(self, det=None, det_input_size=(640, 640), pose=None,
+                         pose_input_size=(288, 384), to_openpose=False,
+                         backend="onnxruntime", device="cpu"):
+                self.det_model = CachedYOLOX(
+                    det, model_input_size=det_input_size,
+                    backend=backend, device=device)
+                self.pose_model = RTMPose3d(
+                    pose, model_input_size=pose_input_size,
+                    to_openpose=to_openpose, backend=backend, device=device)
+
+            def __call__(self, image):
+                bboxes = self.det_model(image)
+                return self.pose_model(image, bboxes=bboxes)
+
+        if det_model_path is None or not os.path.exists(det_model_path):
+            if det_model_path is not None:
+                log.warning("det model %s not found — using the rtmlib "
+                            "reference YOLOX-m", det_model_path)
+            # rtmlib downloads the reference YOLOX-m into its cache
+            from rtmlib.tools.solution import wholebody3d as _wb3d
+            det_model_path = _wb3d.Wholebody3d.MODE["balanced"]["det"]
 
         # PoseTracker forwards only mode/to_openpose/backend/device to the
         # solution constructor — partial() is the documented way to bind a
         # local model path (rtmlib pose_tracker.py docstring, Custom example).
         self.tracker = PoseTracker(
-            partial(Wholebody3d, pose=model_path),
+            partial(_Wholebody3dCached, pose=model_path,
+                    det=det_model_path),
             det_frequency=det_frequency,  # detector every N frames, bbox reuse between
             tracking=False,               # single-user assumption (docs/01 non-goals)
             backend="onnxruntime",
@@ -39,7 +112,20 @@ class RTMW3D:
         )
         self.kpt_thr = kpt_thr
         self.providers = self._session_providers()
-        log.info("RTMW3D loaded: providers=%s", self.providers)
+
+        # motion gate state
+        self.motion_gate_enabled = motion_gate_enabled
+        self.motion_gate_frac = motion_gate_frac
+        self.motion_gate_force = max(1, motion_gate_force)
+        self._prev_gray: np.ndarray | None = None
+        self._last_raw: dict | None = None
+        self._last_kpts: tuple[np.ndarray, np.ndarray] | None = None
+        self._since_infer = 0
+        self._skipped_frames = 0
+        self._frames = 0
+        self._last_diff = 0.0
+        log.info("RTMW3D loaded: providers=%s motion_gate=%s frac=%.4f",
+                 self.providers, motion_gate_enabled, motion_gate_frac)
 
     def _session_providers(self) -> dict:
         out = {}
@@ -48,18 +134,73 @@ class RTMW3D:
             out[name] = sess.get_providers()[0] if sess is not None else None
         return out
 
-    def process(self, frame_bgr: np.ndarray) -> tuple[np.ndarray, dict, dict]:
-        """frame (BGR) -> (annotated frame, stats dict, raw data dict)."""
+    def gate_stats(self) -> dict:
+        return {"skipped_frames": self._skipped_frames,
+                "frames": self._frames,
+                "last_changed_frac": round(self._last_diff, 5),
+                "frac": self.motion_gate_frac,
+                "enabled": self.motion_gate_enabled}
+
+    def _gate_should_skip(self, frame_bgr: np.ndarray) -> bool:
+        small = self._gate_gray(frame_bgr)
+        if self._prev_gray is None:
+            self._prev_gray = small
+            self._last_diff = 1.0
+            return False  # first frame must always infer
+        # diff is vs the last INFERRED frame (not the previous frame):
+        # cumulative slow drift still trips the threshold. Fraction of
+        # changed pixels beats the full-frame mean: a moving hand touches
+        # <0.5% of the probe yet is exactly the motion we must not miss.
+        self._last_diff = float(
+            (np.abs(small - self._prev_gray) > _GATE_PIX_DIFF).mean())
+        return self._last_diff < self.motion_gate_frac
+
+    def _gate_gray(self, frame_bgr: np.ndarray) -> np.ndarray:
+        gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+        return cv2.resize(gray, (_GATE_W, _GATE_H),
+                          interpolation=cv2.INTER_AREA).astype(np.float32)
+
+    def _draw(self, frame_bgr: np.ndarray) -> np.ndarray:
+        annotated = frame_bgr.copy()
+        if self._last_kpts is not None:
+            kpt2d, scores = self._last_kpts
+            draw_body_skeleton(annotated, kpt2d, scores, thr=self.kpt_thr)
+        return annotated
+
+    def _reuse_if_static(self, frame_bgr: np.ndarray) -> tuple[dict, dict] | None:
+        """(stats, raw) of the cached pose when the motion gate allows
+        skipping this frame's inference, else None."""
+        if not self.motion_gate_enabled or self._last_raw is None \
+                or self._since_infer >= self.motion_gate_force:
+            return None
+        if not self._gate_should_skip(frame_bgr):
+            return None
+        self._skipped_frames += 1
+        self._since_infer += 1
+        stats = dict(self._last_stats)
+        stats["infer_ms"] = 0.0
+        stats["motion_skip"] = True
+        return stats, self._last_raw
+
+    def process(self, frame_bgr: np.ndarray, draw: bool = False
+                ) -> tuple[np.ndarray | None, dict, dict]:
+        """frame (BGR) -> (annotated frame | None, stats dict, raw data dict).
+
+        draw=False skips the annotated-frame copy entirely (nothing previews
+        right now). Static-scene frames reuse the last pose: stats carry
+        infer_ms=0 + motion_skip=True, raw is the cached keypoints."""
+        self._frames += 1
+        reuse = self._reuse_if_static(frame_bgr)
+        if reuse is not None:
+            stats, raw = reuse
+            return (self._draw(frame_bgr) if draw else None), stats, raw
+
         t0 = time.perf_counter()
         keypoints, scores, _simcc, kpt2d = self.tracker(frame_bgr)
         infer_ms = (time.perf_counter() - t0) * 1000
+        self._since_infer = 0
 
         detected = keypoints is not None and len(keypoints) > 0
-        annotated = frame_bgr.copy()
-        if detected:
-            from rtmlib import draw_skeleton
-            annotated = draw_skeleton(annotated, kpt2d, scores, kpt_thr=self.kpt_thr)
-
         stats = {
             "infer_ms": round(infer_ms, 1),
             "detected": bool(detected),
@@ -75,6 +216,13 @@ class RTMW3D:
             "frame_w": frame_bgr.shape[1],
             "frame_h": frame_bgr.shape[0],
         }
+        self._last_raw = raw
+        self._last_stats = stats
+        self._last_kpts = (kpt2d[0], scores[0]) if detected else None
+        # re-anchor the motion diff to this frame
+        self._prev_gray = self._gate_gray(frame_bgr)
+        annotated = self._draw(frame_bgr) if draw and detected else \
+            (frame_bgr.copy() if draw else None)
         return annotated, stats, raw
 
 
@@ -83,12 +231,16 @@ class PoseWorker:
 
     frame_hook(frame, annotated, stats, raw) -> (annotated, stats) is invoked
     per fresh frame (solve/OSC stages plug in here) and may update stats.
+    want_draw() -> bool gates skeleton drawing (preview client count); when
+    it returns False the annotated frame is not even built.
     """
 
-    def __init__(self, camera, estimator: RTMW3D, frame_hook=None):
+    def __init__(self, camera, estimator: RTMW3D, frame_hook=None,
+                 want_draw=None):
         self.camera = camera
         self.estimator = estimator
         self.frame_hook = frame_hook
+        self.want_draw = want_draw
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._annotated = None
@@ -105,7 +257,8 @@ class PoseWorker:
                 continue
             self._last_ts = ts
             try:
-                annotated, stats, raw = self.estimator.process(frame)
+                draw = self.want_draw() if self.want_draw else True
+                annotated, stats, raw = self.estimator.process(frame, draw=draw)
                 if self.frame_hook is not None:
                     annotated, stats = self.frame_hook(frame, annotated, stats, raw)
             except Exception:  # keep the worker alive on single-frame failures

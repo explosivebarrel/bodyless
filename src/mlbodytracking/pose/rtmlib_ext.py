@@ -1,0 +1,31 @@
+"""Small rtmlib extensions (subclassing, not site-packages patches).
+
+CachedYOLOX: the upstream preprocess allocates a fresh 640x640x3 letterbox
+buffer and fills it with 114 on every detector call — a memset on a reused
+buffer is strictly cheaper and allocation-free.
+"""
+
+import cv2
+import numpy as np
+
+from rtmlib.tools.object_detection.yolox import YOLOX
+
+
+class CachedYOLOX(YOLOX):
+    _pad_buf: np.ndarray | None = None
+
+    def preprocess(self, img: np.ndarray):
+        if img.shape[:2] == tuple(self.model_input_size[:2]):
+            return img.copy(), 1.
+        h, w = img.shape[:2]
+        ih, iw = self.model_input_size[:2]
+        ratio = min(ih / h, iw / w)
+        resized = cv2.resize(img, (int(w * ratio), int(h * ratio)),
+                             interpolation=cv2.INTER_LINEAR).astype(np.uint8)
+        rh, rw = resized.shape[:2]
+        if self._pad_buf is None:
+            self._pad_buf = np.full((ih, iw, 3), 114, dtype=np.uint8)
+        else:
+            self._pad_buf.fill(114)  # regions not overwritten must stay 114
+        self._pad_buf[:rh, :rw] = resized
+        return self._pad_buf, ratio

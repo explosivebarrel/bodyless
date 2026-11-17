@@ -52,9 +52,18 @@ class PoseConfig:
     enabled: bool = True
     # RTMW3D-x, 133 whole-body 3D keypoints (docs/03). Downloaded, not committed.
     model_path: str = "models/rtmw3d-x_384x288.onnx"
+    det_model_path: str = "models/yolox_m_640x640.onnx"
+    # fp16 = tensor-core variant next to the fp32 file (models/*.fp16.onnx,
+    # built by scripts/convert_model.py); falls back to fp32 when missing
+    model_precision: str = "fp32"  # fp32 | fp16 (fp8: not supported by ORT CUDA here)
     device: str = "cuda"          # onnxruntime execution device; CUDA EP via ort_setup
     det_frequency: int = 4        # run person detector every N frames
     kpt_thr: float = 0.5          # draw threshold for preview skeleton
+    # motion gate: skip inference entirely when the (downscaled) frame barely
+    # changed — trackers reuse the last pose; force a refresh every N frames
+    motion_gate_enabled: bool = True
+    motion_gate_frac: float = 0.001  # skip when <0.1% of probe px changed >10
+    motion_gate_force: int = 30      # frames between forced inferences
 
 
 @dataclass

@@ -33,15 +33,24 @@ def main() -> None:
     runtime = {"config": config, "solver": None, "sender": None,
                "steamvr": None, "slimevr": None, "filters": None,
                "camera": source, "pattern": None, "telemetry": None,
-               "anthro_collect": None, "anthro_result": None}
+               "anthro_collect": None, "anthro_result": None,
+               "preview_clients": 0}
     if config.pose.enabled:
         if os.path.exists(config.pose.model_path):
             try:
-                from mlbodytracking.pose.rtmw3d import RTMW3D, PoseWorker
-                estimator = RTMW3D(model_path=config.pose.model_path,
-                                   det_frequency=config.pose.det_frequency,
-                                   device=config.pose.device,
-                                   kpt_thr=config.pose.kpt_thr)
+                from mlbodytracking.pose.rtmw3d import RTMW3D, PoseWorker, resolve_precision
+                pose_path, _precision = resolve_precision(
+                    config.pose.model_path, config.pose.model_precision)
+                estimator = RTMW3D(
+                    model_path=pose_path,
+                    det_model_path=config.pose.det_model_path,
+                    det_frequency=config.pose.det_frequency,
+                    device=config.pose.device,
+                    kpt_thr=config.pose.kpt_thr,
+                    motion_gate_enabled=config.pose.motion_gate_enabled,
+                    motion_gate_frac=config.pose.motion_gate_frac,
+                    motion_gate_force=config.pose.motion_gate_force,
+                    precision=_precision)
 
                 # solve + filter + OSC/SteamVR ride on the pose thread
                 frame_hook = None
@@ -208,7 +217,9 @@ def main() -> None:
                             runtime["anthro_result"] = res
                     return annotated, stats
 
-                pose_worker = PoseWorker(source, estimator, frame_hook=frame_hook)
+                pose_worker = PoseWorker(
+                    source, estimator, frame_hook=frame_hook,
+                    want_draw=lambda: runtime.get("preview_clients", 0) > 0)
                 log.info("pose: enabled, providers=%s", estimator.providers)
             except Exception:
                 log.exception("pose init failed — continuing with raw preview")

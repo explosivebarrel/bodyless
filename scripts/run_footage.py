@@ -23,7 +23,7 @@ from scipy.spatial.transform import Rotation as R
 from mlbodytracking.config import AppConfig
 from mlbodytracking.filter.one_euro import TrackerFilterSet
 from mlbodytracking.output.osc import OSCTrackerSender
-from mlbodytracking.pose.rtmw3d import RTMW3D
+from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
 from mlbodytracking.solve.skeleton import SkeletonSolver
 
 
@@ -32,6 +32,12 @@ def replay_video(path: str, estimator: RTMW3D, solver: SkeletonSolver,
     cap = cv2.VideoCapture(path)
     if not cap.isOpened():
         return {"error": "cannot open"}
+    # warmup on the first frame: the very first det+pose calls pay ORT/CUDA
+    # compile cost that would poison this clip's infer_ms_mean
+    ok_w, warm = cap.read()
+    if ok_w:
+        estimator.process(warm)
+        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
     # per-clip isolation: depth/filter history from the previous clip must
     # not leak into this clip's stability numbers
     solver.reset()
@@ -133,10 +139,17 @@ def main() -> None:
     if config.pose.enabled and not glob.glob(config.pose.model_path):
         sys.exit(f"pose model not found: {config.pose.model_path}")
 
-    estimator = RTMW3D(model_path=config.pose.model_path,
+    pose_path, precision = resolve_precision(config.pose.model_path,
+                                             config.pose.model_precision)
+    estimator = RTMW3D(model_path=pose_path,
+                       det_model_path=config.pose.det_model_path,
                        det_frequency=config.pose.det_frequency,
                        device=config.pose.device,
-                       kpt_thr=config.pose.kpt_thr)
+                       kpt_thr=config.pose.kpt_thr,
+                       motion_gate_enabled=config.pose.motion_gate_enabled,
+                       motion_gate_frac=config.pose.motion_gate_frac,
+                       motion_gate_force=config.pose.motion_gate_force,
+                       precision=precision)
     solver = SkeletonSolver(
         fov_deg=config.solve.fov_deg, depth_mode=config.solve.depth_mode,
         camera_height_m=config.solve.camera_height_m,

@@ -654,6 +654,54 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             solver.user_height_m = h
         return {"user_height_m": h, "saved": True}
 
+    @app.post("/api/config/model")
+    async def config_model(request: Request):
+        """Switch model precision/variant live: rebuilds the RTMW3D session
+        in place (pose thread + hook wiring untouched) and persists."""
+        body = await request.json()
+        cfg = runtime["config"]
+        if (body or {}).get("model_path"):
+            cfg.pose.model_path = str(body["model_path"])
+        precision = (body or {}).get("precision")
+        if precision is not None:
+            if precision not in ("fp32", "fp16"):
+                return JSONResponse(
+                    {"error": (f"precision {precision!r} is not supported by "
+                               "ORT CUDA on this setup (fp32 | fp16; "
+                               "fp8/fp4 need a TensorRT stack)")},
+                    status_code=400)
+            cfg.pose.model_precision = precision
+        from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
+        pose_path, used = resolve_precision(cfg.pose.model_path,
+                                            cfg.pose.model_precision)
+        det_path = cfg.pose.det_model_path or None
+        if pose_worker is None:
+            cfg.save()
+            return {"saved": True, "precision": used,
+                    "pose_file": os.path.basename(pose_path), "applied": False,
+                    "note": "pose disabled — applies on restart"}
+
+        def build():
+            return RTMW3D(
+                model_path=pose_path, det_model_path=det_path,
+                det_frequency=cfg.pose.det_frequency, device=cfg.pose.device,
+                kpt_thr=cfg.pose.kpt_thr,
+                motion_gate_enabled=cfg.pose.motion_gate_enabled,
+                motion_gate_frac=cfg.pose.motion_gate_frac,
+                motion_gate_force=cfg.pose.motion_gate_force,
+                precision=used)
+
+        try:
+            est = await asyncio.to_thread(build)
+        except Exception as e:
+            return JSONResponse({"error": str(e)[:300]}, status_code=502)
+        pose_worker.estimator = est
+        cfg.save()
+        return {"saved": True, "precision": used,
+                "pose_file": os.path.basename(pose_path),
+                "det_file": os.path.basename(det_path or ""),
+                "applied": True, "providers": est.providers}
+
     def _status_payload() -> dict:
         """Single status shape for REST and WebSocket — the frontend types both
         as one `Status`, so they must never diverge again. Everything the UI
@@ -687,6 +735,15 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 "providers": (pose_worker.estimator.providers
                               if pose_worker is not None else None),
             },
+            "model": ({
+                "precision": est.precision,
+                "pose_file": os.path.basename(est.model_path),
+                "det_file": os.path.basename(est.det_model_path or ""),
+                "input_size": est.tracker.pose_model.model_input_size,
+                "gate": est.gate_stats(),
+                "requested_precision": cfg.pose.model_precision,
+            } if (pose_worker is not None and cfg is not None
+                  and (est := getattr(pose_worker, "estimator", None))) else None),
             "solve": ({"scale_m": round(solver.scale_m, 3),
                        "yaw_offset_deg": round(solver.yaw_offset_deg, 1),
                        "user_height_m": solver.user_height_m,
@@ -749,20 +806,50 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         return _status_payload()
 
     @app.get("/video.mjpeg")
-    async def video_mjpeg():
+    async def video_mjpeg(request: Request):
+        """MJPEG preview. Query params (CameraPreview picks them per viewer):
+        scale — 1 / 0.5 / 0.25 downscale of the annotated frame;
+        fps — max encode rate (0 = every new frame). Frames are deduplicated:
+        a stalled camera produces no re-encoded copies anymore. The client
+        count gates skeleton drawing in the pose worker (draw-on-demand)."""
+        scale = float(request.query_params.get("scale", "1"))
+        fps = float(request.query_params.get("fps", "0"))
+        min_interval = 1.0 / fps if fps > 0 else 0.0
+
         def gen():
-            while True:
-                if pose_worker is not None:
-                    frame = pose_worker.annotated()
-                else:
-                    frame, _ = camera.latest()
-                if frame is not None:
-                    ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            last_ts = None
+            last_sent = 0.0
+            runtime["preview_clients"] = runtime.get("preview_clients", 0) + 1
+            try:
+                while True:
+                    ts = camera.meta()[1]
+                    # stale or rate-limited: nothing to encode
+                    fresh = ts is not None and ts != last_ts
+                    if not fresh or (time.monotonic() - last_sent) < min_interval:
+                        time.sleep(0.02)
+                        continue
+                    if pose_worker is not None:
+                        frame = pose_worker.annotated()
+                    else:
+                        frame, _ = camera.latest()
+                    if frame is None:
+                        time.sleep(0.02)
+                        continue
+                    last_ts = ts
+                    last_sent = time.monotonic()
+                    if scale != 1.0:
+                        h, w = frame.shape[:2]
+                        frame = cv2.resize(frame, (max(1, int(w * scale)),
+                                                   max(1, int(h * scale))))
+                    ok, buf = cv2.imencode(".jpg", frame,
+                                           [cv2.IMWRITE_JPEG_QUALITY, 80])
                     if ok:
                         yield (b"--frame\r\n"
                                b"Content-Type: image/jpeg\r\n\r\n"
                                + buf.tobytes() + b"\r\n")
-                time.sleep(0.02)
+                    time.sleep(0.02)
+            finally:
+                runtime["preview_clients"] = runtime.get("preview_clients", 0) - 1
         return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
 
     @app.websocket("/ws/status")
