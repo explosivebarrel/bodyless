@@ -71,7 +71,7 @@ def _parse_gravity(text: str) -> list | None:
 
 def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                runtime=None) -> FastAPI:
-    app = FastAPI(title="MLBodyTracking", version="0.0.1")
+    app = FastAPI(title="MLBodyTracking", version="0.1.0")
     started = time.time()
 
     if WEB_DIST.is_dir():
@@ -666,7 +666,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         collect = (runtime or {}).get("anthro_collect")
         opencv = camera.kind == "opencv"
         return {
-            "version": "0.0.1",
+            "version": "0.1.0",
             "uptime_s": round(time.time() - started, 1),
             "camera": {
                 "kind": camera.kind,
