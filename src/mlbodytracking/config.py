@@ -70,6 +70,9 @@ class PoseConfig:
     # model has a baked-in decoder (keypoints+scores outputs, no simcc) —
     # e.g. RabbitDaisuke's RTMW3D-l export; requires pose/baked_rtmpose3d.py
     baked_decoder: bool = False
+    # frame detector: rtmw3d (keypoints) | multihmr (SMPL-X mesh, metric 3D;
+    # needs the multi-hmr checkout + torch, see pose/multihmr.py)
+    detector: str = "rtmw3d"
     device: str = "cuda"          # onnxruntime execution device; CUDA EP via ort_setup
     det_frequency: int = 4        # run person detector every N frames
     kpt_thr: float = 0.5          # draw threshold for preview skeleton

@@ -39,21 +39,25 @@ def main() -> None:
         if os.path.exists(config.pose.model_path):
             try:
                 from mlbodytracking.pose.rtmw3d import RTMW3D, PoseWorker, resolve_precision
-                pose_path, _precision = resolve_precision(
-                    config.pose.model_path, config.pose.model_precision)
-                estimator = RTMW3D(
-                    model_path=pose_path,
-                    det_model_path=config.pose.det_model_path,
-                    det_frequency=config.pose.det_frequency,
-                    device=config.pose.device,
-                    kpt_thr=config.pose.kpt_thr,
-                    motion_gate_enabled=config.pose.motion_gate_enabled,
-                    motion_gate_frac=config.pose.motion_gate_frac,
-                    motion_gate_force=config.pose.motion_gate_force,
-                    precision=_precision,
-                    engine=config.pose.engine,
-                    trt_model_path=config.pose.model_path,
-                    baked_decoder=config.pose.baked_decoder)
+                if config.pose.detector == "multihmr":
+                    from mlbodytracking.pose.multihmr import MultiHMRDetector
+                    estimator = MultiHMRDetector()
+                else:
+                    pose_path, _precision = resolve_precision(
+                        config.pose.model_path, config.pose.model_precision)
+                    estimator = RTMW3D(
+                        model_path=pose_path,
+                        det_model_path=config.pose.det_model_path,
+                        det_frequency=config.pose.det_frequency,
+                        device=config.pose.device,
+                        kpt_thr=config.pose.kpt_thr,
+                        motion_gate_enabled=config.pose.motion_gate_enabled,
+                        motion_gate_frac=config.pose.motion_gate_frac,
+                        motion_gate_force=config.pose.motion_gate_force,
+                        precision=_precision,
+                        engine=config.pose.engine,
+                        trt_model_path=config.pose.model_path,
+                        baked_decoder=config.pose.baked_decoder)
 
                 # solve + filter + OSC/SteamVR ride on the pose thread
                 frame_hook = None

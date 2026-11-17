@@ -58,13 +58,13 @@ def replay_video(path: str, estimator: RTMW3D, pipeline, solver: SkeletonSolver,
         stats["frames"] += 1
         annotated, st, obs = estimator.process(frame)
         stats["infer_ms"].append(st["infer_ms"])
-        if obs.keypoints is None:
+        if obs.keypoints is None and obs.world_pts is None:
             continue
         stats["detected"] += 1
         st["body_score"] = st.get("body_score") or 0.0
         trackers = pipeline.process(obs, st)
-        stats["z_out"].append(None if solver._z_out is None
-                              else float(solver._z_out))
+        z_out = getattr(solver, "_z_out", None)
+        stats["z_out"].append(None if z_out is None else float(z_out))
         gate = st.get("gate", "sent")
         stats[gate] += 1
         stats["body_score"].append(st.get("body_score") or 0.0)
@@ -132,35 +132,27 @@ def main() -> None:
     if config.pose.enabled and not glob.glob(config.pose.model_path):
         sys.exit(f"pose model not found: {config.pose.model_path}")
 
-    pose_path, precision = resolve_precision(config.pose.model_path,
-                                             config.pose.model_precision)
-    estimator = RTMW3D(model_path=pose_path,
-                       det_model_path=config.pose.det_model_path,
-                       det_frequency=config.pose.det_frequency,
-                       device=config.pose.device,
-                       kpt_thr=config.pose.kpt_thr,
-                       motion_gate_enabled=config.pose.motion_gate_enabled,
-                       motion_gate_frac=config.pose.motion_gate_frac,
-                       motion_gate_force=config.pose.motion_gate_force,
-                       precision=precision,
-                       baked_decoder=config.pose.baked_decoder)
-    solver = SkeletonSolver(
-        fov_deg=config.solve.fov_deg, depth_mode=config.solve.depth_mode,
-        camera_height_m=config.solve.camera_height_m,
-        camera_pitch_deg=config.solve.camera_pitch_deg,
-        camera_roll_deg=config.solve.camera_roll_deg,
-        hip_depth_m=config.solve.hip_depth_m,
-        hip_height_m=config.solve.hip_height_m,
-        yaw_offset_deg=config.solve.yaw_offset_deg,
-        swap_feet=config.solve.swap_feet,
-        max_offset_m=config.solve.max_offset_m,
-        max_depth_delta_m=config.solve.max_depth_delta_m,
-        scale_m=config.solve.scale_m, user_height_m=config.solve.user_height_m,
-        invert_z=config.solve.invert_z, flip_x=config.solve.flip_x,
-        depth_slew_mps=config.solve.depth_slew_mps,
-        torso_len_m=config.anthro.segments_m.get("torso_len"))
-    # one pipeline shape for replay and production: the solver gets the full
-    # config via apply_config (dz gains, foot scales, calibrated segments)
+    if config.pose.detector == "multihmr":
+        from mlbodytracking.pose.multihmr import MultiHMRDetector
+        estimator = MultiHMRDetector()
+        pose_path = config.pose.model_path
+        precision = config.pose.model_precision
+    else:
+        pose_path, precision = resolve_precision(config.pose.model_path,
+                                                 config.pose.model_precision)
+        estimator = RTMW3D(model_path=pose_path,
+                           det_model_path=config.pose.det_model_path,
+                           det_frequency=config.pose.det_frequency,
+                           device=config.pose.device,
+                           kpt_thr=config.pose.kpt_thr,
+                           motion_gate_enabled=config.pose.motion_gate_enabled,
+                           motion_gate_frac=config.pose.motion_gate_frac,
+                           motion_gate_force=config.pose.motion_gate_force,
+                           precision=precision,
+                           baked_decoder=config.pose.baked_decoder)
+    from mlbodytracking.solve.strategies import build_solver
+    solver = build_solver(config.solve, config.anthro,
+                          config.solve.strategy)
     solver.apply_config(config.solve)
     solver.torso_len_m = config.anthro.segments_m.get("torso_len")
     solver.segments_m = dict(config.anthro.segments_m)

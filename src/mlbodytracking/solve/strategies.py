@@ -31,9 +31,12 @@ def build_solver(cfg_solve, anthro, strategy: str) -> SolverStrategy:
     if strategy == "kinematic":
         from mlbodytracking.solve.kinematic import KinematicSolver
         return KinematicSolver.from_config(cfg_solve, anthro)
+    if strategy == "mesh":
+        from mlbodytracking.solve.mesh_solver import MeshSolver
+        return MeshSolver.from_config(cfg_solve, anthro)
     raise ValueError(f"unknown solver strategy {strategy!r} "
                      f"(known: {sorted(known_strategies())})")
 
 
 def known_strategies() -> list[str]:
-    return ["keypoint_dz", "kinematic"]
+    return ["keypoint_dz", "kinematic", "mesh"]

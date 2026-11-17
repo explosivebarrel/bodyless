@@ -693,6 +693,62 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 log.warning("model scan skipped %s: %s", path, e)
         return out
 
+    @app.post("/api/config/detector")
+    async def config_detector(request: Request):
+        """Switch the frame detector live (rtmw3d | multihmr). multihmr
+        outputs metric SMPL-X joints — auto-selects the mesh solver
+        strategy (and rtmw3d re-selects keypoint_dz when the current
+        strategy is incompatible)."""
+        from mlbodytracking.pose.multihmr import MultiHMRDetector
+        from mlbodytracking.solve.strategies import build_solver
+        body = await request.json()
+        detector = (body or {}).get("detector")
+        if detector not in ("rtmw3d", "multihmr"):
+            return JSONResponse({"error": "detector must be rtmw3d|multihmr"},
+                                status_code=400)
+        cfg = runtime["config"]
+        cfg.pose.detector = detector
+        if pose_worker is None:
+            cfg.save()
+            return {"saved": True, "detector": detector, "applied": False,
+                    "note": "pose disabled — applies on restart"}
+        try:
+            if detector == "multihmr":
+                est = await asyncio.to_thread(MultiHMRDetector)
+            else:
+                from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
+                pose_path, used = resolve_precision(
+                    cfg.pose.model_path, cfg.pose.model_precision)
+                def build_det():
+                    return RTMW3D(
+                        model_path=pose_path,
+                        det_model_path=cfg.pose.det_model_path or None,
+                        det_frequency=cfg.pose.det_frequency,
+                        device=cfg.pose.device, kpt_thr=cfg.pose.kpt_thr,
+                        motion_gate_enabled=cfg.pose.motion_gate_enabled,
+                        motion_gate_frac=cfg.pose.motion_gate_frac,
+                        motion_gate_force=cfg.pose.motion_gate_force,
+                        precision=used, engine=cfg.pose.engine,
+                        trt_model_path=cfg.pose.model_path,
+                        baked_decoder=cfg.pose.baked_decoder)
+                est = await asyncio.to_thread(build_det)
+        except Exception as e:
+            return JSONResponse({"error": str(e)[:300]}, status_code=502)
+        pose_worker.estimator = est
+        # keep solver strategy compatible with the detector's output
+        need = "mesh" if detector == "multihmr" else None
+        cur = getattr(runtime["solver"], "strategy", "keypoint_dz")
+        if need and cur != "mesh":
+            solver_new = await asyncio.to_thread(
+                build_solver, cfg.solve, cfg.anthro, "mesh")
+            cfg.solve.strategy = "mesh"
+            runtime["solver"] = solver_new
+            if runtime.get("pipeline") is not None:
+                runtime["pipeline"].solver = solver_new
+        cfg.save()
+        return {"saved": True, "detector": detector, "applied": True,
+                "solver_strategy": cfg.solve.strategy}
+
     @app.post("/api/config/strategy")
     async def config_strategy(request: Request):
         """Switch the solver strategy live (keypoint_dz | kinematic):
@@ -855,7 +911,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                        "leg_dz_gain": getattr(sv, "leg_dz_gain", 1.0),
                        "leg_dz_max_m": getattr(sv, "leg_dz_max_m", 0.4),
                        "strategy": getattr(sv, "strategy", "keypoint_dz"),
-                       "kin_z_prior": getattr(sv, "kin_z_prior", None)}
+                       "kin_z_prior": getattr(sv, "kin_z_prior", None),
+                       "detector": cfg.pose.detector}
                       )((runtime or {}).get("solver") or solver)
                       if ((runtime or {}).get("solver") or solver) is not None
                       else None),

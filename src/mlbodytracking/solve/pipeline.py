@@ -49,7 +49,7 @@ class Pipeline:
         cfg = self._cfg()
         now = time.monotonic()
 
-        if obs.keypoints is None:
+        if obs.keypoints is None and obs.world_pts is None:
             stats["gate"] = "no_person"
             if self.telemetry is not None:
                 self.telemetry.record({"detected": False,
@@ -60,6 +60,8 @@ class Pipeline:
         trackers = self.solver.solve_obs(obs)
         solve_ms = (time.perf_counter() - t0) * 1000
         stats["solve_ms"] = round(solve_ms, 1)
+        if stats.get("body_score") is None:
+            stats["body_score"] = getattr(obs, "body_score", None)                 if hasattr(obs, "body_score") else obs.scores.mean()                 if obs.scores is not None else None
         # decode-to-send latency: the Wi-Fi/capture leg before the decode is
         # not visible here (phone-side timestamps are not) — wall clock,
         # matching the frame_ts the source stamps
