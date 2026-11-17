@@ -41,7 +41,7 @@ export default function App() {
     ? {
         requested: status.camera.requested,
         actual: [status.camera.width, status.camera.height],
-        aspect: status.camera.height
+        aspect: status.camera.width && status.camera.height
           ? Math.round((status.camera.width / status.camera.height) * 1000) / 1000
           : null,
       }

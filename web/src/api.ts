@@ -6,14 +6,56 @@ export interface Tracker {
 }
 
 export interface CameraStatus {
-  index: number;
+  kind: string;
+  index: number | null;
   opened: boolean;
   fps: number;
-  width: number;
-  height: number;
+  width: number | null;
+  height: number | null;
   requested: { width: number; height: number };
   last_frame_age_s: number | null;
   mirror: boolean;
+}
+
+export interface SourceInfo {
+  kind: string;
+  state: string;
+  mode?: string;
+  transport?: string;
+  serial?: string;
+  max_size?: number;
+  max_fps?: number;
+  error?: string | null;
+  opened?: boolean;
+  fps?: number;
+  index?: number | null;
+}
+
+export interface SourceConfigState {
+  type: string;
+  scrcpy_dir: string;
+  transport: string;
+  wifi_addr: string;
+  device_serial: string;
+  mode: string;
+  camera_facing: string;
+  camera_id: string;
+  max_size: number;
+  max_fps: number;
+  orientation: number;
+  server_version: string;
+}
+
+export interface AdbDevice {
+  serial: string;
+  state: string;
+}
+
+export interface AdbState {
+  adb_path?: string;
+  error?: string;
+  devices: AdbDevice[];
+  server_jar?: boolean;
 }
 
 export interface PoseStatus {
@@ -59,6 +101,7 @@ export interface Status {
   version: string;
   uptime_s: number;
   camera: CameraStatus;
+  source?: SourceInfo;
   pose: PoseStatus;
   solve: SolveStatus | null;
   osc?: unknown;
@@ -71,7 +114,7 @@ export interface Status {
 
 export interface ResolutionState {
   requested: { width: number; height: number };
-  actual: [number, number] | null;
+  actual: [number | null, number | null] | null;
   aspect: number | null;
 }
 
@@ -115,6 +158,16 @@ async function post<T>(url: string): Promise<T> {
   return r.json();
 }
 
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const r = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  return r.json();
+}
+
 export const api = {
   setResolution: (width: number, height: number) =>
     post<ResolutionState>(`/api/camera/resolution?width=${width}&height=${height}`),
@@ -131,6 +184,13 @@ export const api = {
     ),
   reloadConfig: () => post<Record<string, unknown>>("/api/config/reload"),
   anthroMeasure: () => post<{ measuring: boolean; frames_needed: number }>("/api/anthro/measure"),
+  sourceSwitch: (patch: Partial<SourceConfigState>) =>
+    postJson<{ current: string; info: SourceInfo }>("/api/source/switch", patch),
+  adbDevices: () => get<AdbState>("/api/source/adb"),
+  adbConnect: (addr: string) =>
+    postJson<{ connected: string; output?: string; error?: string }>("/api/source/adb/connect", { addr }),
+  adbDisconnect: (addr: string) =>
+    postJson<{ disconnected: string }>("/api/source/adb/disconnect", { addr }),
   anthroManual: (segments: Record<string, number>) =>
     fetch("/api/anthro/manual", {
       method: "POST",
