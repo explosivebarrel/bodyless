@@ -61,6 +61,9 @@ class PoseConfig:
     # needs lots of free RAM; engines are cached in models/trt_cache). The
     # detector stays on CUDA — YOLOX's exported TopK(8400) exceeds TRT's K cap.
     engine: str = "cuda"          # cuda | tensorrt
+    # model has a baked-in decoder (keypoints+scores outputs, no simcc) —
+    # e.g. RabbitDaisuke's RTMW3D-l export; requires pose/baked_rtmpose3d.py
+    baked_decoder: bool = False
     device: str = "cuda"          # onnxruntime execution device; CUDA EP via ort_setup
     det_frequency: int = 4        # run person detector every N frames
     kpt_thr: float = 0.5          # draw threshold for preview skeleton
@@ -117,6 +120,10 @@ class FilterConfig:
     # predictive compensation: extrapolate trackers forward by this many ms
     # (measured e2e latency is ~20 ms); 0 = off
     predict_ms: float = 0.0
+    # feet/ankles get harder smoothing (they must sit still):
+    # multipliers on min_cutoff/beta for *_foot and *_ankle trackers
+    foot_min_cutoff_scale: float = 1.0
+    foot_beta_scale: float = 1.0
 
 
 @dataclass

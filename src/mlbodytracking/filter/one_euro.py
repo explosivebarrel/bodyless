@@ -94,14 +94,28 @@ class RotationSmoother:
 
 class TrackerFilterSet:
     """Per-tracker position filter + rotation smoother; drops state for
-    trackers that disappear (person lost) so re-acquisition snaps."""
+    trackers that disappear (person lost) so re-acquisition snaps.
+
+    Leg trackers (feet/ankles) take scaled filter params: they must sit
+    still when the body stands, so they tolerate stronger smoothing than
+    hands without feeling laggy."""
 
     def __init__(self, min_cutoff: float = 1.0, beta: float = 0.02,
-                 rot_base_alpha: float = 0.35):
+                 rot_base_alpha: float = 0.35,
+                 foot_min_cutoff_scale: float = 1.0,
+                 foot_beta_scale: float = 1.0):
         self.pos: dict[str, OneEuroVec3] = {}
         self.rot = RotationSmoother(rot_base_alpha)
         self.min_cutoff = min_cutoff
         self.beta = beta
+        self.foot_min_cutoff_scale = foot_min_cutoff_scale
+        self.foot_beta_scale = foot_beta_scale
+
+    def _params(self, name: str) -> tuple[float, float]:
+        if name.endswith("_foot") or name.endswith("_ankle"):
+            return (self.min_cutoff * self.foot_min_cutoff_scale,
+                    self.beta * self.foot_beta_scale)
+        return self.min_cutoff, self.beta
 
     def apply(self, trackers: list, t: float) -> list:
         import copy
@@ -109,7 +123,8 @@ class TrackerFilterSet:
         for tr in trackers:
             f = self.pos.get(tr.name)
             if f is None:
-                f = OneEuroVec3(self.min_cutoff, self.beta)
+                mc, beta = self._params(tr.name)
+                f = OneEuroVec3(mc, beta)
                 self.pos[tr.name] = f
             pos = f.filter(tr.position, t)
             quat = self.rot.filter(tr.name, tr.quat_xyzw, t)

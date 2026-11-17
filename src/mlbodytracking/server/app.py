@@ -323,7 +323,9 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         cfg = runtime["config"].filt
         applied = {}
         clamps = {"min_cutoff": (0.05, 5.0), "beta": (0.0, 0.5),
-                  "rot_alpha": (0.05, 1.0), "predict_ms": (0.0, 50.0)}
+                  "rot_alpha": (0.05, 1.0), "predict_ms": (0.0, 50.0),
+                  "foot_min_cutoff_scale": (0.1, 2.0),
+                  "foot_beta_scale": (0.1, 2.0)}
         for k, (lo, hi) in clamps.items():
             if k in body:
                 try:
@@ -342,7 +344,9 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         from mlbodytracking.filter.one_euro import TrackerFilterSet
         runtime["filters"] = (TrackerFilterSet(
             min_cutoff=cfg.min_cutoff, beta=cfg.beta,
-            rot_base_alpha=cfg.rot_alpha) if cfg.enabled else None)
+            rot_base_alpha=cfg.rot_alpha,
+            foot_min_cutoff_scale=cfg.foot_min_cutoff_scale,
+            foot_beta_scale=cfg.foot_beta_scale) if cfg.enabled else None)
         return {"applied": applied, "saved": True}
 
     @app.post("/api/calib/fov")
@@ -402,7 +406,9 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         if runtime.get("filters") is not None:
             runtime["filters"] = TrackerFilterSet(
                 min_cutoff=cfg.filt.min_cutoff, beta=cfg.filt.beta,
-                rot_base_alpha=cfg.filt.rot_alpha)
+                rot_base_alpha=cfg.filt.rot_alpha,
+                foot_min_cutoff_scale=cfg.filt.foot_min_cutoff_scale,
+                foot_beta_scale=cfg.filt.foot_beta_scale)
             applied.append("filter")
         return {"reloaded": applied,
                 "note": "camera/model changes need a server restart"}
@@ -705,7 +711,9 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 motion_gate_frac=cfg.pose.motion_gate_frac,
                 motion_gate_force=cfg.pose.motion_gate_force,
                 precision=used, engine=cfg.pose.engine,
-                trt_model_path=trt_path)
+                trt_model_path=trt_path,
+                baked_decoder=bool((body or {}).get("baked_decoder",
+                                                    cfg.pose.baked_decoder)))
 
         try:
             est = await asyncio.to_thread(build)

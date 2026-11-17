@@ -53,7 +53,8 @@ def main() -> None:
                     precision=_precision,
                     engine=config.pose.engine,
                     trt_model_path=config.pose.model_path
-                    if os.path.exists(config.pose.model_path) else None)
+                    if os.path.exists(config.pose.model_path) else None,
+                    baked_decoder=config.pose.baked_decoder)
 
                 # solve + filter + OSC/SteamVR ride on the pose thread
                 frame_hook = None
@@ -102,7 +103,9 @@ def main() -> None:
 
                 filters = TrackerFilterSet(min_cutoff=config.filt.min_cutoff,
                                            beta=config.filt.beta,
-                                           rot_base_alpha=config.filt.rot_alpha) \
+                                           rot_base_alpha=config.filt.rot_alpha,
+                                           foot_min_cutoff_scale=config.filt.foot_min_cutoff_scale,
+                                           foot_beta_scale=config.filt.foot_beta_scale) \
                     if config.filt.enabled else None
                 predictor = PosePredictor()
                 pattern = TestPattern(duration_s=config.debug.pattern_seconds)

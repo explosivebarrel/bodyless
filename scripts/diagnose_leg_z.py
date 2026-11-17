@@ -80,7 +80,8 @@ def main() -> None:
                        device=config.pose.device,
                        motion_gate_enabled=False,  # every frame for stats
                        precision=precision,
-                       engine=config.pose.engine)
+                       engine=config.pose.engine,
+                       baked_decoder=config.pose.baked_decoder)
 
     videos = sorted(glob.glob("assets/test/actions_footage/*.mkv"))
     if args.pattern:

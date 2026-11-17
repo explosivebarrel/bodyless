@@ -91,7 +91,8 @@ class RTMW3D:
                  precision: str = "fp32",
                  engine: str = "cuda",
                  trt_model_path: str | None = None,
-                 trt_cache_dir: str = TRT_CACHE_DIR):
+                 trt_cache_dir: str = TRT_CACHE_DIR,
+                 baked_decoder: bool = False):
         setup_cuda_dlls()
         self.model_path = model_path
         self.det_model_path = det_model_path
@@ -101,6 +102,12 @@ class RTMW3D:
         # pose is enabled
         from rtmlib import PoseTracker
         from rtmlib.tools.pose_estimation.rtmpose3d import RTMPose3d
+        pose_cls = RTMPose3d
+        if baked_decoder:
+            # models with a baked-in decoder (e.g. RabbitDaisuke RTMW3D-l):
+            # no simcc heads, session returns keypoints+scores directly
+            from .baked_rtmpose3d import RTMPose3d as RTMPose3dBaked
+            pose_cls = RTMPose3dBaked
 
         class _Wholebody3dCached:
             """rtmlib Wholebody3d with the letterbox-cached detector."""
@@ -111,7 +118,7 @@ class RTMW3D:
                 self.det_model = CachedYOLOX(
                     det, model_input_size=det_input_size,
                     backend=backend, device=device)
-                self.pose_model = RTMPose3d(
+                self.pose_model = pose_cls(
                     pose, model_input_size=pose_input_size,
                     to_openpose=to_openpose, backend=backend, device=device)
 

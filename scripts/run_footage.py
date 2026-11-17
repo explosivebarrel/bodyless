@@ -149,7 +149,8 @@ def main() -> None:
                        motion_gate_enabled=config.pose.motion_gate_enabled,
                        motion_gate_frac=config.pose.motion_gate_frac,
                        motion_gate_force=config.pose.motion_gate_force,
-                       precision=precision)
+                       precision=precision,
+                       baked_decoder=config.pose.baked_decoder)
     solver = SkeletonSolver(
         fov_deg=config.solve.fov_deg, depth_mode=config.solve.depth_mode,
         camera_height_m=config.solve.camera_height_m,
