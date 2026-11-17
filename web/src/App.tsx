@@ -159,11 +159,15 @@ export default function App() {
 
         <div className="col">
           <Panel title="Skeleton (isometric)">
-            <IsoView trackers={trackers} />
+            <IsoView
+              trackers={trackers}
+              anchorM={solve?.hip_depth_m}
+              camHeight={solve?.camera_height_m}
+              hipHeight={solve?.hip_height_m}
+            />
             <div className="hint">
-              view orbits around the camera↔person midpoint; yellow = tracker
-              forward, green = tracker up; walk toward the camera icon to
-              test depth
+              view pivots on the camera↔anchor midpoint (from Camera
+              geometry); yellow = tracker forward, green = tracker up
             </div>
           </Panel>
           <TelemetryPanel telemetry={telemetry} />

@@ -6,8 +6,6 @@ const COLORS: Record<string, string> = {
   r_knee: "#44aaff", l_knee: "#aa88ff", r_ankle: "#66d9ff", l_ankle: "#ff7dd4",
 };
 
-const CAM = { x: 0, y: 1.2, z: 0 };
-const DEFAULT_PERSON = { x: 0, y: 1.0, z: 2.5 };
 const AXES_LEN = 0.18; // meters
 
 const clamp = (v: number, lo: number, hi: number) =>
@@ -25,16 +23,27 @@ function quatToMat(qx: number, qy: number, qz: number, qw: number) {
   ];
 }
 
-/** Isometric view: orbit camera (drag), zoom (wheel), pivot auto-placed
- * halfway between the camera and the person, optional tracker axes
+/** Isometric view: orbit camera (drag), zoom (wheel), pivot fixed at the
+ * midpoint between the camera and the CONFIGURED anchor point (the expected
+ * person position from Camera geometry) — never the live skeleton, which
+ * would swing the whole view as the person moves. Optional tracker axes
  * (yellow = tracker forward, green = tracker up). */
-export function IsoView({ trackers }: { trackers: Tracker[] }) {
+export function IsoView({
+  trackers, anchorM = 2.5, camHeight = 1.2, hipHeight = 1.0,
+}: {
+  trackers: Tracker[];
+  anchorM?: number;
+  camHeight?: number;
+  hipHeight?: number;
+}) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [yaw, setYaw] = useState(Math.PI * 0.25);
   const [pitch, setPitch] = useState(0.45);
   const [zoom, setZoom] = useState(1);
   const [axes, setAxes] = useState(true);
   const drag = useRef<{ x: number; y: number } | null>(null);
+  // camera world position: height from Camera geometry config
+  const CAM = { x: 0, y: camHeight, z: 0 };
 
   // non-passive wheel handler: the page must not scroll while zooming
   useEffect(() => {
@@ -62,11 +71,9 @@ export function IsoView({ trackers }: { trackers: Tracker[] }) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
 
-    // pivot: halfway between camera and the person (live hip if tracked)
-    const hip = trackers.find((t) => t.name === "hip");
-    const person = hip
-      ? { x: hip.x, y: Math.max(hip.y, 0.4), z: hip.z }
-      : DEFAULT_PERSON;
+    // STATIC anchor: the configured expected person position — the view
+    // must never follow the live skeleton (it would swing every frame)
+    const person = { x: 0, y: Math.max(hipHeight, 0.4), z: anchorM };
     const pivot = {
       x: (CAM.x + person.x) / 2,
       y: (CAM.y + person.y) / 2,

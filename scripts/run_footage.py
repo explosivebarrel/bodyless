@@ -117,9 +117,19 @@ def main() -> None:
                     help="send trackers to VRChat while replaying")
     ap.add_argument("--max-frames", type=int, default=0,
                     help="cap frames per video (0 = all)")
+    ap.add_argument("--config",
+                    default="assets/test/actions_footage/config.json",
+                    help="config to replay with; defaults to the footage "
+                    "test config next to the clips (the live config would "
+                    "drag personal calibration into the test)")
     args = ap.parse_args()
 
-    config = AppConfig.load()
+    if os.path.exists(args.config):
+        config = AppConfig.load(args.config)
+        print(f"config: {args.config}")
+    else:
+        config = AppConfig.load()
+        print(f"config: LIVE (no test config at {args.config})")
     if config.pose.enabled and not glob.glob(config.pose.model_path):
         sys.exit(f"pose model not found: {config.pose.model_path}")
 

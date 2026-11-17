@@ -1,0 +1,40 @@
+{
+  "_comment": "Camera settings used while RECORDING the actions_footage clips. These are PRESUMED values — correct them to the real recording setup (the solver geometry must match the footage, not your live calibration). Used automatically by scripts/run_footage.py.",
+  "solve": {
+    "fov_deg": 113.0,
+    "depth_mode": "body_size",
+    "camera_height_m": 0.8,
+    "camera_pitch_deg": 0.0,
+    "camera_roll_deg": 0.0,
+    "hip_height_m": null,
+    "hip_depth_m": 2.5,
+    "yaw_offset_deg": 0.0,
+    "swap_feet": false,
+    "scale_m": 1.0,
+    "hip_y_offset_m": 0.0,
+    "user_height_m": 1.85,
+    "invert_z": false,
+    "flip_x": false,
+    "depth_slew_mps": 1.2,
+    "max_offset_m": 1.5,
+    "max_depth_delta_m": 1.0,
+    "min_mean_score": 0.15,
+    "dz_gain": 1.0
+  },
+  "anthro": {
+    "user_height_m": 1.85,
+    "segments_m": {},
+    "source": {}
+  },
+  "filt": {
+    "enabled": true,
+    "min_cutoff": 1.0,
+    "beta": 0.02,
+    "rot_alpha": 0.35
+  },
+  "pose": {
+    "enabled": true,
+    "model_path": "models/rtmw3d-x_384x288.onnx",
+    "device": "cuda"
+  }
+}
