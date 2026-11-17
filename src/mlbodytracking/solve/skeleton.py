@@ -500,6 +500,20 @@ class SkeletonSolver:
             out.append(TrackerPose(name, hip_world + off(knee_i),
                                    R.from_matrix(knee_rot).as_quat()))
 
+        # ankles (lower leg): SlimeVR's x8 "Enhanced Core Set" slot — same
+        # joint as the foot tracker, orientation follows the shin. VRChat has
+        # no ankle role; these ride only to SlimeVR/SteamVR (OSC drops them).
+        ankles = ((R_KNEE, R_ANKLE, "r_ankle"),
+                  (L_KNEE, L_ANKLE, "l_ankle"))
+        lateral = _unit(pts[R_HIP] - pts[L_HIP])
+        for knee_i, ankle_i, name in ankles:
+            y = _unit(pts[knee_i] - pts[ankle_i])
+            z = _unit(np.cross(lateral, y))
+            x = _unit(np.cross(y, z))
+            ankle_rot = np.vstack((x, y, z)).T
+            out.append(TrackerPose(name, hip_world + off(ankle_i),
+                                   R.from_matrix(ankle_rot).as_quat()))
+
         if self.flip_x:
             # mirror positions and rotations across the YZ plane. Rotations
             # must be conjugated by the reflection matrix (M·R·M stays a

@@ -147,7 +147,10 @@ def main() -> None:
                         gate = "low_score"
                     else:
                         if sender:
-                            sender.send(trackers)
+                            # VRChat OSC/legacy calibration has no ankle role:
+                            # keep the classic 6-tracker set on this path
+                            sender.send([t for t in trackers
+                                         if not t.name.endswith("_ankle")])
                         if steamvr and solver.last_metric is not None:
                             steamvr.update_trackers(solver.last_metric,
                                                    config.steamvr.hmd_to_neck_offset)

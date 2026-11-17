@@ -65,7 +65,9 @@ def replay_video(path: str, estimator: RTMW3D, solver: SkeletonSolver,
             if (st.get("body_score") or 0.0) < min_score else "sent"
         stats[gate] += 1
         if gate == "sent" and sender is not None:
-            sender.send(trackers)
+            # keep VRChat's 6-tracker OSC set (no ankle role there)
+            sender.send([t for t in trackers
+                         if not t.name.endswith("_ankle")])
         stats["body_score"].append(st.get("body_score") or 0.0)
         stats["hip"].append(tuple(np.round(trackers[0].position, 3)))
         for tr in trackers:

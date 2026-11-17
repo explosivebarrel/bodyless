@@ -125,3 +125,35 @@ def test_untrusted_handshake_fails_cleanly():
     feeder.update([], t=1.1)
     assert all(struct.unpack(">i", d[:4])[0] != PACKET_ROTATION
                for d in fake2.sent)
+
+
+def test_tracker_map_has_ankle_slots():
+    from mlbodytracking.output.slimevr import (
+        POSITION_LEFT_LOWER_LEG, POSITION_RIGHT_LOWER_LEG)
+    assert TRACKER_MAP["r_ankle"] == (6, POSITION_RIGHT_LOWER_LEG)
+    assert TRACKER_MAP["l_ankle"] == (7, POSITION_LEFT_LOWER_LEG)
+
+
+def test_solver_emits_ankle_trackers():
+    """SlimeVR x8 set: ankle trackers share the foot joint but carry a
+    shin-aligned orientation."""
+    import numpy as np
+    from mlbodytracking.solve.skeleton import SkeletonSolver
+    solver = SkeletonSolver(user_height_m=1.75)
+    k3 = np.zeros((133, 3))
+    k2 = np.zeros((133, 2))
+    k2[11] = (600, 460)   # L_HIP
+    k2[12] = (660, 460)   # R_HIP
+    k2[13] = (602, 560)   # L_KNEE
+    k2[14] = (658, 560)   # R_KNEE
+    k2[15] = (600, 660)   # L_ANKLE
+    k2[16] = (660, 660)   # R_ANKLE
+    trackers = solver.solve(k3, k2, 1280, 720)
+    by_name = {t.name: t for t in trackers}
+    assert {"hip", "chest", "r_foot", "l_foot", "r_knee", "l_knee",
+            "r_ankle", "l_ankle"} <= set(by_name)
+    for side in ("r", "l"):
+        assert np.allclose(by_name[f"{side}_ankle"].position,
+                           by_name[f"{side}_foot"].position)
+        q = by_name[f"{side}_ankle"].quat_xyzw
+        assert abs(np.linalg.norm(q) - 1.0) < 1e-6
