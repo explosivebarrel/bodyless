@@ -103,6 +103,31 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             runtime["config"].save()
         return res
 
+    @app.post("/api/slimevr/reconnect")
+    async def slimevr_reconnect():
+        """Force the feeder to re-handshake: SlimeVR Server started late or
+        restarted and forgot us (its GUI shows no trackers)."""
+        f = (runtime or {}).get("slimevr")
+        if f is None:
+            return JSONResponse(
+                {"error": "SlimeVR feeder not initialized (disabled in config?)"},
+                status_code=400)
+        f.reconnect()
+        await asyncio.to_thread(f.connect, 2.0)
+        return {"connected": f.connected}
+
+    @app.post("/api/steamvr/reconnect")
+    async def steamvr_reconnect():
+        """Force the legacy named-pipe driver to re-initialize trackers."""
+        svr = (runtime or {}).get("steamvr")
+        if svr is None:
+            return JSONResponse(
+                {"error": "SteamVR driver not initialized (disabled in config?)"},
+                status_code=400)
+        svr.reconnect()
+        ok = await asyncio.to_thread(svr.ensure_connected)
+        return {"connected": svr.connected, "available": ok}
+
     @app.post("/api/debug/pattern")
     async def debug_pattern():
         p = (runtime or {}).get("pattern")

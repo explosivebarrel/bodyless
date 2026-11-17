@@ -57,6 +57,12 @@ class SteamVRDriver:
         except Exception as e:
             return ["error", str(e)]
 
+    def reconnect(self) -> None:
+        """Drop the connection state: ensure_connected() re-initializes on
+        the next update (wired to a UI button)."""
+        self.connected = False
+        self._last_connect_try = 0.0
+
     def is_available(self) -> bool:
         """Check if the SteamVR driver named pipe is currently listening."""
         if not sys.platform.startswith("win32"):

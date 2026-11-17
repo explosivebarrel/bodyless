@@ -202,6 +202,10 @@ export const api = {
     post<{ success?: boolean; error?: string; scale?: number; yaw_deg?: number; hmd_height_m?: number }>(
       "/api/steamvr/calibrate"
     ),
+  slimevrReconnect: () =>
+    post<{ connected: boolean }>("/api/slimevr/reconnect"),
+  steamvrReconnect: () =>
+    post<{ connected: boolean; available?: boolean }>("/api/steamvr/reconnect"),
   reloadConfig: () => post<Record<string, unknown>>("/api/config/reload"),
   anthroMeasure: () => post<{ measuring: boolean; frames_needed: number }>("/api/anthro/measure"),
   sourceSwitch: (patch: Partial<SourceConfigState>) =>

@@ -157,3 +157,38 @@ def test_solver_emits_ankle_trackers():
                            by_name[f"{side}_foot"].position)
         q = by_name[f"{side}_ankle"].quat_xyzw
         assert abs(np.linalg.norm(q) - 1.0) < 1e-6
+
+
+def test_liveness_flip_and_reconnect(monkeypatch):
+    """Server silence (restart) must flip connected off; reconnect() forces
+    an immediate re-handshake."""
+    feeder = SlimeVRFeeder()
+    feeder._sock = FakeSock()   # nothing to receive: server absent
+    feeder.connected = True
+    feeder._last_server_rx = 0.0
+
+    import time as _t
+    t = _t.time()
+    feeder._last_server_rx = t - feeder.SERVER_TIMEOUT - 1
+    feeder.update([], t)
+    assert feeder.connected is False
+
+    feeder.reconnect()
+    assert feeder.connected is False
+    assert feeder._last_connect_try == 0.0
+
+
+def test_ping_keeps_liveness(monkeypatch):
+    """A received packet (ping) refreshes the server-rx stamp: no flip."""
+    import struct as _s
+    import time as _t
+    feeder = SlimeVRFeeder()
+    ping = _s.pack(">iq", 10, 1) + b"\xde\xad\xbe\xef"
+    feeder._sock = FakeSock(recv=[ping])
+    feeder.connected = True
+    feeder._last_server_rx = _t.time() - 60
+    feeder.update([], _t.time())
+    assert feeder.connected is True
+    # pong was sent back with the same ping id
+    assert any(_s.unpack(">i", s[:4])[0] == 10 and s[12:16] == b"\xde\xad\xbe\xef"
+               for s in feeder._sock.sent)

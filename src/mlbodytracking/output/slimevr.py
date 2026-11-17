@@ -98,6 +98,9 @@ class SlimeVRFeeder:
         self._packet_number = 0
         self._last_connect_try = 0.0
         self._last_heartbeat = 0.0
+        self._last_server_rx = 0.0
+
+    SERVER_TIMEOUT = 8.0   # no rx for this long -> server restarted/gone
 
     # -- packet framing ------------------------------------------------------
 
@@ -159,6 +162,14 @@ class SlimeVRFeeder:
             if not self.connect():
                 return
         self._pump_rx()
+        # liveness: the server pings regularly; silence means it restarted
+        # and forgot us (its GUI would show no trackers) -> re-handshake
+        if self._last_server_rx and t - self._last_server_rx > self.SERVER_TIMEOUT:
+            log.warning("slimevr: server silent for %.0fs — re-handshaking",
+                        t - self._last_server_rx)
+            self.connected = False
+            self._last_server_rx = 0.0
+            return
         # heartbeat every second on top of the data packets
         if t - self._last_heartbeat > 1.0:
             self._last_heartbeat = t
@@ -183,6 +194,7 @@ class SlimeVRFeeder:
                 data, _addr = self._sock.recvfrom(4096)
             except (BlockingIOError, InterruptedError, OSError):
                 break
+            self._last_server_rx = time.time()
             if b"Hey OVR =D 5" in data:
                 got_handshake = True
                 continue
@@ -194,6 +206,13 @@ class SlimeVRFeeder:
                         struct.pack(">iq", PACKET_PING_PONG, 0) +
                         data[12:16], (self.host, self.port))
         return got_handshake or not expect_handshake
+
+    def reconnect(self) -> None:
+        """Drop the connection state: the next update() re-handshakes and
+        re-registers the trackers (also wired to a UI button)."""
+        self.connected = False
+        self._last_connect_try = 0.0
+        self._last_server_rx = 0.0
 
     def close(self) -> None:
         self._sock.close()

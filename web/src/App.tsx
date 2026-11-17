@@ -76,18 +76,32 @@ export default function App() {
         >
           {status?.slimevr?.enabled
             ? (status.slimevr.connected ? "SlimeVR: Connected"
-                                        : "SlimeVR: Not Trusted/Offline")
+                                        : "SlimeVR: Offline")
             : ""}
         </span>
-        <span
-          className="chip"
-          style={{
-            borderColor: status?.steamvr?.connected ? "#4caf50" : "#777",
-            color: status?.steamvr?.connected ? "#a5d6a7" : "#aaa",
-          }}
-        >
-          {status?.steamvr?.connected ? "SteamVR: Connected" : "SteamVR: Offline"}
-        </span>
+        {status?.slimevr?.enabled && (
+          <button className="chip" title="re-handshake with SlimeVR Server"
+                  onClick={() => api.slimevrReconnect().catch(() => undefined)}>
+            ↻
+          </button>
+        )}
+        {status?.steamvr?.enabled && (
+          <>
+            <span
+              className="chip"
+              style={{
+                borderColor: status?.steamvr?.connected ? "#4caf50" : "#777",
+                color: status?.steamvr?.connected ? "#a5d6a7" : "#aaa",
+              }}
+            >
+              {status?.steamvr?.connected ? "SteamVR: Connected" : "SteamVR: Offline"}
+            </span>
+            <button className="chip" title="re-initialize the SteamVR driver trackers"
+                    onClick={() => api.steamvrReconnect().catch(() => undefined)}>
+              ↻
+            </button>
+          </>
+        )}
       </header>
 
       <main>
