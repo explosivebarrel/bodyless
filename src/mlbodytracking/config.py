@@ -24,6 +24,29 @@ class CameraConfig:
 
 
 @dataclass
+class SourceConfig:
+    """Frame source selection (capture/source.py).
+
+    type "opencv": USB/DirectShow webcam via Camera (also covers a phone in
+    Android's USB-webcam mode). "scrcpy": phone camera streamed by the bundled
+    scrcpy-server over adb (USB or Wi-Fi), decoded in-process with PyAV —
+    replaces the scrcpy window -> OBS virtual camera chain entirely.
+    """
+    type: str = "opencv"           # opencv | scrcpy
+    scrcpy_dir: str = r"X:\Games\VRCHAT_TOOLS\BodyTracking\scrcpy-win64-v5.0.1"
+    transport: str = "usb"         # usb | wifi (wireless adb)
+    wifi_addr: str = ""            # "192.168.x.x:port", remembered last used
+    device_serial: str = ""        # pick a device when several are attached
+    mode: str = "camera"           # camera | display (screen-mirror fallback)
+    camera_facing: str = "back"
+    camera_id: str = ""            # explicit camera id wins over camera_facing
+    max_size: int = 1280           # scrcpy caps the larger video side
+    max_fps: int = 30
+    orientation: int = 0           # scrcpy rotation, degrees (0/90/180/270)
+    server_version: str = ""       # auto-detected from `scrcpy --version`
+
+
+@dataclass
 class PoseConfig:
     enabled: bool = True
     # RTMW3D-x, 133 whole-body 3D keypoints (docs/03). Downloaded, not committed.
@@ -126,6 +149,7 @@ class SlimeVRConfig:
 @dataclass
 class AppConfig:
     camera: CameraConfig = field(default_factory=CameraConfig)
+    source: SourceConfig = field(default_factory=SourceConfig)
     pose: PoseConfig = field(default_factory=PoseConfig)
     solve: SolveConfig = field(default_factory=SolveConfig)
     osc: OSCConfig = field(default_factory=OSCConfig)
@@ -163,6 +187,7 @@ class AppConfig:
                 return type(obj)(**{**asdict(obj), **saved})
 
             cfg.camera = merge("camera", cfg.camera)
+            cfg.source = merge("source", cfg.source)
             cfg.pose = merge("pose", cfg.pose)
             cfg.solve = merge("solve", cfg.solve)
             cfg.osc = merge("osc", cfg.osc)

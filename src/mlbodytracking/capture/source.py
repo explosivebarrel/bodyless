@@ -1,0 +1,108 @@
+"""Frame source selection: webcam (DirectShow) or phone camera over scrcpy.
+
+SourceHub delegates the Camera frame interface to whichever source is active
+so the pose thread never notices a switch; the web UI swaps sources through
+build_source + SourceHub.switch.
+"""
+
+import threading
+
+from mlbodytracking.capture.camera import Camera
+from mlbodytracking.capture.scrcpy import ScrcpySource
+
+
+def build_source(config) -> object:
+    """Build the frame source described by config.source."""
+    s = config.source
+    if s.type == "scrcpy":
+        import os
+        adb = os.path.join(s.scrcpy_dir, "adb.exe")
+        jar = os.path.join(s.scrcpy_dir, "scrcpy-server")
+        exe = os.path.join(s.scrcpy_dir, "scrcpy.exe")
+        return ScrcpySource(
+            adb_path=adb, server_jar=jar, scrcpy_exe=exe,
+            mirror_input=config.camera.mirror_input,
+            transport=s.transport, wifi_addr=s.wifi_addr,
+            device_serial=s.device_serial, mode=s.mode,
+            camera_facing=s.camera_facing, camera_id=s.camera_id,
+            max_size=s.max_size, max_fps=s.max_fps,
+            orientation=s.orientation, server_version=s.server_version)
+    return Camera(index=config.camera.index,
+                  width=config.camera.width,
+                  height=config.camera.height,
+                  dshow=config.camera.dshow,
+                  mirror_input=config.camera.mirror_input)
+
+
+class SourceHub:
+    """Holds the active frame source and hot-swaps it on demand.
+
+    Exposes the Camera frame interface (latest/meta/fps/opened/actual_size/
+    apply_resolution/mirror_input/close) plus kind/info for the status API.
+    The old source is closed in a background thread: Camera.close() joins its
+    worker and must never block the pose loop or a request handler.
+    """
+
+    def __init__(self, source):
+        self._source = source
+        self._lock = threading.Lock()
+
+    def switch(self, source) -> None:
+        with self._lock:
+            old, self._source = self._source, source
+
+        def _close_old():
+            try:
+                old.close()
+            except Exception:
+                pass
+        threading.Thread(target=_close_old, name="source-close",
+                         daemon=True).start()
+
+    @property
+    def source(self):
+        return self._source
+
+    @property
+    def kind(self) -> str:
+        return getattr(self._source, "kind", "opencv")
+
+    def info(self) -> dict:
+        return self._source.info()
+
+    # -- Camera-compatible delegation ----------------------------------------
+
+    def latest(self) -> tuple:
+        return self._source.latest()
+
+    def meta(self) -> tuple:
+        return self._source.meta()
+
+    @property
+    def opened(self) -> bool:
+        return self._source.opened
+
+    @property
+    def fps(self) -> float:
+        return self._source.fps
+
+    def actual_size(self):
+        return self._source.actual_size()
+
+    def apply_resolution(self, width: int, height: int) -> None:
+        self._source.apply_resolution(width, height)
+
+    @property
+    def mirror_input(self) -> bool:
+        return self._source.mirror_input
+
+    @mirror_input.setter
+    def mirror_input(self, v: bool) -> None:
+        self._source.mirror_input = v
+
+    @property
+    def index(self):
+        return getattr(self._source, "index", None)
+
+    def close(self) -> None:
+        self._source.close()

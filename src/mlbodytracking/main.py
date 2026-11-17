@@ -7,7 +7,7 @@ import time
 import numpy as np
 import uvicorn
 
-from mlbodytracking.capture.camera import Camera
+from mlbodytracking.capture.source import SourceHub, build_source
 from mlbodytracking.config import AppConfig
 from mlbodytracking.server.app import create_app
 from mlbodytracking.solve.anthro import measure_from_frames
@@ -20,14 +20,10 @@ def main() -> None:
                         format="%(asctime)s %(name)s: %(message)s",
                         datefmt="%H:%M:%S")
     config = AppConfig.load()
-    log.info("camera config: index=%s %sx%s dshow=%s",
-             config.camera.index, config.camera.width, config.camera.height,
-             config.camera.dshow)
-    camera = Camera(index=config.camera.index,
-                    width=config.camera.width,
-                    height=config.camera.height,
-                    dshow=config.camera.dshow,
-                    mirror_input=config.camera.mirror_input)
+    log.info("source: %s (camera index=%s %sx%s dshow=%s)",
+             config.source.type, config.camera.index, config.camera.width,
+             config.camera.height, config.camera.dshow)
+    source = SourceHub(build_source(config))
 
     pose_worker = None
     solver = None
@@ -36,7 +32,7 @@ def main() -> None:
     # swap them without touching the running thread
     runtime = {"config": config, "solver": None, "sender": None,
                "steamvr": None, "slimevr": None, "filters": None,
-               "camera": camera, "pattern": None, "telemetry": None,
+               "camera": source, "pattern": None, "telemetry": None,
                "anthro_collect": None, "anthro_result": None}
     if config.pose.enabled:
         if os.path.exists(config.pose.model_path):
@@ -203,7 +199,7 @@ def main() -> None:
                             runtime["anthro_result"] = res
                     return annotated, stats
 
-                pose_worker = PoseWorker(camera, estimator, frame_hook=frame_hook)
+                pose_worker = PoseWorker(source, estimator, frame_hook=frame_hook)
                 log.info("pose: enabled, providers=%s", estimator.providers)
             except Exception:
                 log.exception("pose init failed — continuing with raw preview")
@@ -211,7 +207,7 @@ def main() -> None:
             log.warning("pose model not found at %s — raw preview only "
                         "(see scripts/download_models.py)", config.pose.model_path)
 
-    app = create_app(camera, config.camera, pose_worker=pose_worker,
+    app = create_app(source, config.camera, pose_worker=pose_worker,
                      solver=solver, runtime=runtime)
     # restart-friendly: kill our own stale instance on the port, or fall
     # through to a neighbor port if a foreign app holds it (docs/00 D9)
@@ -229,7 +225,7 @@ def main() -> None:
     finally:
         if pose_worker is not None:
             pose_worker.close()
-        camera.close()
+        source.close()
 
 
 if __name__ == "__main__":

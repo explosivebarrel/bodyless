@@ -22,6 +22,8 @@ class Camera:
     retries opening every `reconnect_s` seconds instead of crashing the app.
     """
 
+    kind = "opencv"
+
     def __init__(self, index: int = 0, width: int = 1280, height: int = 720,
                  dshow: bool = True, reconnect_s: float = 2.0,
                  mirror_input: bool = False):
@@ -64,6 +66,11 @@ class Camera:
 
     def actual_size(self) -> tuple[int, int] | None:
         return self._actual
+
+    def info(self) -> dict:
+        return {"kind": self.kind, "state": "streaming" if self.opened
+                else "closed", "index": self.index, "opened": self.opened,
+                "fps": round(self.fps, 1)}
 
     def _loop(self) -> None:
         while not self._stop.is_set():

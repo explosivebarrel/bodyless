@@ -5,7 +5,9 @@ the built assets and the JSON/MJPEG API the frontend consumes. `npm run dev`
 proxies /api to this server for frontend development (decision D8).
 """
 
+import os
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 import cv2
@@ -233,30 +235,46 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
     @app.get("/api/camera/resolution")
     async def camera_resolution_get():
         actual = camera.actual_size()
+        scrcpy = camera.kind == "scrcpy"
         return {
-            "requested": {"width": camera_cfg.width, "height": camera_cfg.height},
+            "requested": ({"width": runtime["config"].source.max_size,
+                           "height": None} if scrcpy else
+                          {"width": camera_cfg.width,
+                           "height": camera_cfg.height}),
             "actual": actual,
             "aspect": (round(actual[0] / actual[1], 3) if actual else None),
-            "note": "POST width/height to request a new capture size",
+            "note": ("scrcpy: width = max_size, caps the larger video side"
+                     if scrcpy else
+                     "POST width/height to request a new capture size"),
         }
 
     @app.post("/api/camera/resolution")
     async def camera_resolution_set(width: int = 0, height: int = 0):
+        cfg_app = runtime.get("config") if runtime else None
         if width > 0 and height > 0:
             camera.apply_resolution(width, height)
-            camera_cfg.width = width
-            camera_cfg.height = height
-            cfg_app = runtime.get("config") if runtime else None
             if cfg_app is not None:
-                cfg_app.camera.width = width
-                cfg_app.camera.height = height
+                if camera.kind == "scrcpy":
+                    cfg_app.source.max_size = max(width, height)
+                else:
+                    camera_cfg.width = width
+                    camera_cfg.height = height
+                    cfg_app.camera.width = width
+                    cfg_app.camera.height = height
                 cfg_app.save()
         actual = camera.actual_size()
+        scrcpy = camera.kind == "scrcpy"
         return {
-            "requested": {"width": camera_cfg.width, "height": camera_cfg.height},
+            "requested": ({"width": (cfg_app.source.max_size if cfg_app
+                                     else camera.source.max_size),
+                           "height": None} if scrcpy else
+                          {"width": camera_cfg.width,
+                           "height": camera_cfg.height}),
             "actual": actual,
             "aspect": (round(actual[0] / actual[1], 3) if actual else None),
-            "note": "live reopen; the driver may negotiate a different size",
+            "note": ("scrcpy: live stream restart with the new max_size"
+                     if scrcpy else
+                     "live reopen; the driver may negotiate a different size"),
         }
 
     @app.post("/api/config/mirror")
@@ -269,6 +287,78 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             cfg_app.camera.mirror_input = enable
             cfg_app.save()
         return {"mirror_input": enable, "saved": True}
+
+    # -- frame source (webcam | phone over scrcpy) ---------------------------
+
+    _SOURCE_KEYS = {"type", "transport", "wifi_addr", "device_serial", "mode",
+                    "camera_facing", "camera_id", "max_size", "max_fps",
+                    "orientation", "server_version", "scrcpy_dir"}
+
+    def _adb_for(cfg):
+        from mlbodytracking.capture.scrcpy import AdbTool
+        return AdbTool(os.path.join(cfg.source.scrcpy_dir, "adb.exe"))
+
+    @app.get("/api/source")
+    async def source_get():
+        cfg = runtime["config"]
+        return {"current": camera.kind, "info": camera.info(),
+                "config": asdict(cfg.source)}
+
+    @app.post("/api/source/switch")
+    async def source_switch(request: Request):
+        """Swap the frame source live; persists to the source config section."""
+        from mlbodytracking.capture.source import build_source
+        cfg = runtime["config"]
+        body = await request.json()
+        for k, v in (body or {}).items():
+            if k in _SOURCE_KEYS:
+                setattr(cfg.source, k, v)
+        cfg.save()
+        camera.switch(build_source(cfg))
+        return {"current": camera.kind, "info": camera.info(),
+                "config": asdict(cfg.source)}
+
+    @app.get("/api/source/adb")
+    async def source_adb():
+        """adb status for the source picker: devices + toolchain presence."""
+        cfg = runtime["config"]
+        adb = _adb_for(cfg)
+        jar = os.path.join(cfg.source.scrcpy_dir, "scrcpy-server")
+        try:
+            devs = await asyncio.to_thread(adb.devices)
+        except Exception as e:
+            return {"adb_path": adb.adb_path, "error": str(e)[:200],
+                    "devices": [], "server_jar": os.path.exists(jar)}
+        return {"adb_path": adb.adb_path,
+                "devices": [{"serial": s, "state": st} for s, st in devs],
+                "server_jar": os.path.exists(jar)}
+
+    @app.post("/api/source/adb/connect")
+    async def source_adb_connect(request: Request):
+        """Wireless adb pairing button: `adb connect <ip:port>`."""
+        body = await request.json()
+        addr = (body or {}).get("addr", "").strip()
+        if not addr:
+            return JSONResponse({"error": "addr required"}, status_code=400)
+        adb = _adb_for(runtime["config"])
+        try:
+            out = await asyncio.to_thread(adb.connect, addr)
+        except Exception as e:
+            return JSONResponse({"error": str(e)[:200]}, status_code=502)
+        return {"connected": addr, "output": out}
+
+    @app.post("/api/source/adb/disconnect")
+    async def source_adb_disconnect(request: Request):
+        body = await request.json()
+        addr = (body or {}).get("addr", "").strip()
+        if not addr:
+            return JSONResponse({"error": "addr required"}, status_code=400)
+        adb = _adb_for(runtime["config"])
+        try:
+            out = await asyncio.to_thread(adb.disconnect, addr)
+        except Exception as e:
+            return JSONResponse({"error": str(e)[:200]}, status_code=502)
+        return {"disconnected": addr, "output": out}
 
     @app.post("/api/config/anthro")
     async def config_anthro(height: float | None = None):
@@ -292,25 +382,29 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         """Single status shape for REST and WebSocket — the frontend types both
         as one `Status`, so they must never diverge again. Everything the UI
         renders rides here; the only REST polls left are action responses."""
-        (fw, fh), ts = camera.meta()
+        size, ts = camera.meta()
+        fw, fh = size if size else (None, None)
         tel = (runtime or {}).get("telemetry")
         cfg = (runtime or {}).get("config")
         ac = cfg.anthro if cfg is not None else None
         collect = (runtime or {}).get("anthro_collect")
+        opencv = camera.kind == "opencv"
         return {
             "version": "0.0.1",
             "uptime_s": round(time.time() - started, 1),
             "camera": {
+                "kind": camera.kind,
                 "index": camera.index,
                 "opened": camera.opened,
                 "fps": round(camera.fps, 1),
-                "width": fw if fw else camera_cfg.width,
-                "height": fh if fh else camera_cfg.height,
+                "width": fw if fw else (camera_cfg.width if opencv else None),
+                "height": fh if fh else (camera_cfg.height if opencv else None),
                 "requested": {"width": camera_cfg.width,
                               "height": camera_cfg.height},
                 "last_frame_age_s": round(time.time() - ts, 2) if ts else None,
                 "mirror": camera.mirror_input,
             },
+            "source": camera.info(),
             "pose": {
                 "enabled": pose_worker is not None,
                 **(pose_worker.stats() if pose_worker is not None else {}),

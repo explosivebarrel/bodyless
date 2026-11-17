@@ -17,6 +17,10 @@ the prototype pipeline), then rebuilt on a modern stack:
 - **Model**: RTMW3D — 133 whole-body 3D keypoints, one pass, Apache-2.0
 - **Runtime**: ONNX Runtime CUDA EP on an NVIDIA RTX GPU (~20 ms/frame;
   TensorRT opt-in; DirectML/OpenVINO fallbacks in the same code path)
+- **Frame sources**: webcam (DirectShow) **or phone camera streamed
+  in-process over scrcpy** (`capture/scrcpy.py`: adb USB or Wi-Fi, raw
+  H.264 → PyAV) — replaces the old scrcpy-window → OBS-virtual-camera chain
+  entirely; sources hot-swap from the web UI
 - **Output**: 6 trackers (hips, chest, 2 feet, 2 knees) over **VRChat OSC**
   (zero-install, PC + standalone Quest) **and** as SteamVR trackers via a
   SlimeVR feeder (`output/slimevr.py` → SlimeVR Server → SteamVR driver;
@@ -34,11 +38,15 @@ the prototype pipeline), then rebuilt on a modern stack:
 ## Quick start
 
 ```powershell
-# camera chain first: scrcpy window -> OBS (virtual camera, active scene)
 cd X:\Games\VRCHAT_TOOLS\BodyTracking\MLBodyTracking
 python -m mlbodytracking
 # UI at http://127.0.0.1:8100/
 ```
+
+Camera source is picked in the web UI ("Camera" panel → Webcam / Phone):
+the phone option needs wireless adb enabled (Wi-Fi: enter `ip:port` →
+Connect → Switch; USB: just plug the cable → Switch). The legacy OBS
+virtual-camera chain still works as the Webcam source.
 
 VRChat (Steam, PC): OSC enabled → Settings → Tracking & IK → Tracker Model:
 **Tracker: System** → Auto-center OSC Trackers → Options → Calibrate.
@@ -69,7 +77,7 @@ project status, reading order, hardware context, decision log, roadmap.
 
 ## Tests
 
-`python -m pytest tests/` — 58 passing (protocol math, skeleton/depth/
+`python -m pytest tests/` — 91 passing (protocol math, skeleton/depth/
 calibration/anthro round-trips on synthetic skeletons, filter behavior,
 debug + server API infra incl. REST/WS status parity, camera smoke test that
 skips when the camera is offline).

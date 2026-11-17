@@ -13,6 +13,8 @@ from mlbodytracking.solve.skeleton import SkeletonSolver
 
 
 class MockCamera:
+    kind = "opencv"
+
     def __init__(self):
         self.index = 0
         self.width = 1280
@@ -34,13 +36,21 @@ class MockCamera:
     def latest(self):
         return None, 0.0
 
+    def info(self):
+        return {"kind": self.kind, "state": "streaming", "index": self.index,
+                "opened": self.opened, "fps": round(self.fps, 1)}
+
+    def close(self):
+        pass
+
 
 @pytest.fixture
 def app_client(tmp_path):
     cfg_file = str(tmp_path / "config.json")
     cfg = AppConfig.load(cfg_file)
 
-    camera = MockCamera()
+    from mlbodytracking.capture.source import SourceHub
+    camera = SourceHub(MockCamera())
     solver = SkeletonSolver()
     sender = OSCTrackerSender("127.0.0.1", 9000)
     runtime = {
@@ -241,3 +251,106 @@ def test_calibration_persists_across_restart(app_client, tmp_path):
     from mlbodytracking.config import AppConfig
     restored = AppConfig.load(str(tmp_path / "config.json"))
     assert restored.solve.scale_m == pytest.approx(solver.scale_m)
+
+
+class FakeSource:
+    kind = "fake"
+
+    def __init__(self, **kw):
+        self.kw = kw
+        self.mirror_input = False
+
+    def latest(self):
+        return None, 0.0
+
+    def meta(self):
+        return (None, 0.0)
+
+    opened = False
+    fps = 0.0
+
+    def actual_size(self):
+        return None
+
+    def apply_resolution(self, w, h):
+        pass
+
+    def info(self):
+        return {"kind": self.kind, "state": "connecting"}
+
+    def close(self):
+        pass
+
+
+def test_source_switch_persists_and_swaps(app_client, monkeypatch):
+    client, runtime, hub = app_client
+    from mlbodytracking.capture import source as source_mod
+    built = []
+
+    def fake_build(cfg):
+        built.append(cfg.source.type)
+        return FakeSource()
+
+    monkeypatch.setattr(source_mod, "build_source", fake_build)
+    res = client.post("/api/source/switch", json={
+        "type": "scrcpy", "transport": "wifi",
+        "wifi_addr": "192.168.1.5:41579", "max_size": 960})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["current"] == "fake"
+    assert built == ["scrcpy"]
+
+    cfg = runtime["config"]
+    assert cfg.source.type == "scrcpy"
+    assert cfg.source.transport == "wifi"
+    assert cfg.source.wifi_addr == "192.168.1.5:41579"
+    assert cfg.source.max_size == 960
+    saved = json.loads(
+        open(runtime["config"]._path, encoding="utf-8").read())
+    assert saved["source"]["type"] == "scrcpy"
+
+    # unknown keys are ignored, not persisted
+    res = client.post("/api/source/switch", json={"hax": "sure"})
+    assert res.status_code == 200
+    assert "hax" not in runtime["config"].source.__dict__
+
+
+def test_source_adb_devices_endpoint(app_client, monkeypatch):
+    client, runtime, _ = app_client
+
+    class FakeAdb:
+        def __init__(self, adb_path):
+            self.adb_path = adb_path
+
+        def devices(self):
+            return [("USB1", "device"), ("1.2.3.4:5555", "offline")]
+
+    monkeypatch.setattr("mlbodytracking.capture.scrcpy.AdbTool", FakeAdb)
+    res = client.get("/api/source/adb")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["devices"] == [{"serial": "USB1", "state": "device"},
+                               {"serial": "1.2.3.4:5555", "state": "offline"}]
+    assert body["server_jar"] is True   # default scrcpy_dir exists on this machine
+
+
+def test_source_adb_connect_endpoint(app_client, monkeypatch):
+    client, runtime, _ = app_client
+
+    class FakeAdb:
+        def __init__(self, adb_path):
+            pass
+
+        def connect(self, addr):
+            return f"connected to {addr}"
+
+        def connect_fail(self, addr):
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr("mlbodytracking.capture.scrcpy.AdbTool", FakeAdb)
+    ok = client.post("/api/source/adb/connect", json={"addr": "1.2.3.4:5555"})
+    assert ok.status_code == 200
+    assert ok.json()["connected"] == "1.2.3.4:5555"
+
+    bad = client.post("/api/source/adb/connect", json={})
+    assert bad.status_code == 400
