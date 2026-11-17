@@ -67,6 +67,24 @@ Not caused by the optimization round (solve math untouched).
   extracting trackers from the mesh (feet/knees become mesh-anchored, much
   more stable than per-joint z), plus foot-contact ground snapping.
 
+### Architecture + strategy results (2026-11-18, phases 1-4 done)
+
+- Audit top-5 fixed (config identity / save race / unified Pipeline /
+  scrcpy races / monotonic clock); commit 93e508f.
+- Detector/Solver split with factory (contracts.py, strategies.py);
+  kinematic IK strategy (2D + anthropometry, NN z as weak prior) —
+  footage PASS, commit abe1b98.
+- Multi-HMR mesh detector + MeshSolver (caae14e): foot stability
+  categorically better (walking 0.417->0.110 m, standing 0.003) but
+  ~230 ms/frame PyTorch and sitting wobbles. Backlog for it: ONNX/TRT
+  export, seated tuning. Assets: ../multi-hmr checkout + HF downloads
+  (see memory mlbt_multihmr_mesh).
+- Remaining audit items parked here: depth_mode "fixed" has no live path;
+  calibrate_fov dead outside body_size mode; phone-tilt year/tz bug;
+  MJPEG mirror toggle needs scrcpy reconnect; status payload rot
+  (hardcoded enabled:true); validation style inconsistencies; magic
+  numbers -> config (see audit session notes).
+
 ## 3. Product
 
 - [ ] Stable server port (8103/8104 drifts when a stale instance lingers);
