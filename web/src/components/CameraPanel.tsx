@@ -136,7 +136,13 @@ export function CameraPanel({
     setTiltMsg(null);
     try {
       const r = await api.phoneTilt();
-      setTiltMsg(`pitch ${r.pitch_deg_est}° · roll ${r.roll_deg_est}° — enter both in Calibration → Camera geometry`);
+      // apply straight to the solver + config: re-read anytime, the values
+      // are estimates but overridable in Calibration → Camera geometry
+      await api.cameraGeometry({
+        camera_pitch_deg: r.pitch_deg_est,
+        camera_roll_deg: r.roll_deg_est,
+      });
+      setTiltMsg(`applied: pitch ${r.pitch_deg_est}° · roll ${r.roll_deg_est}° (saved to config)`);
     } catch (e) {
       setTiltMsg(String(e));
     }
