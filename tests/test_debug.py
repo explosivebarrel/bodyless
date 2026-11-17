@@ -43,3 +43,16 @@ def test_test_pattern_motion():
     assert 0.7 < hip["y"] < 1.3               # around hip height, bobbing
     time.sleep(1.2)
     assert p.active() is False                # duration expired
+
+
+def test_telemetry_percentiles():
+    tel = Telemetry()
+    for i in range(100):
+        tel.record({"infer_ms": i + 1, "solve_ms": 1.0, "e2e_ms": 0.0})
+    p = tel.percentiles()
+    assert p["infer_ms"]["p50"] == 51  # median of 1..100
+    assert p["infer_ms"]["p99"] == 100  # index int(0.99*n)=99 -> largest value
+    assert p["infer_ms"]["n"] == 100
+    assert p["solve_ms"]["p50"] == 1.0
+    assert "e2e_ms" not in p          # all-zero values are skipped
+    assert "frame_ms" not in p        # not recorded here

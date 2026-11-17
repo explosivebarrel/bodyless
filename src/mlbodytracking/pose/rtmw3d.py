@@ -259,6 +259,9 @@ class PoseWorker:
             try:
                 draw = self.want_draw() if self.want_draw else True
                 annotated, stats, raw = self.estimator.process(frame, draw=draw)
+                # frame_ts = when the source decoded this frame (wall clock):
+                # the frame hook measures end-to-end latency against it
+                raw = {**raw, "frame_ts": ts}
                 if self.frame_hook is not None:
                     annotated, stats = self.frame_hook(frame, annotated, stats, raw)
             except Exception:  # keep the worker alive on single-frame failures

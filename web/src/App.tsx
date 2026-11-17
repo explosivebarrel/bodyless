@@ -6,6 +6,7 @@ import { AnthroPanel } from "./components/AnthroPanel";
 import { DebugPanel, TelemetryPanel } from "./components/DebugPanel";
 import { TrackersPanel } from "./components/TrackersPanel";
 import { FilteringPanel } from "./components/FilteringPanel";
+import { ModelPanel } from "./components/ModelPanel";
 import { Toasts } from "./components/Toasts";
 import { Panel } from "./components/Panel";
 import { api } from "./api";
@@ -19,6 +20,7 @@ const TEL_BUFFER_MAX = 900;
 
 const MemoCalibration = memo(CalibrationPanel);
 const MemoFiltering = memo(FilteringPanel);
+const MemoModel = memo(ModelPanel);
 const MemoAnthro = memo(AnthroPanel);
 
 export default function App() {
@@ -177,6 +179,7 @@ export default function App() {
           beta={status?.filter?.beta}
           rotAlpha={status?.filter?.rot_alpha}
         />
+        <MemoModel model={status?.model ?? null} timing={status?.timing ?? null} />
         <TelemetryPanel telemetry={telemetry} />
         <MemoAnthro
           segments={anthroSegments}

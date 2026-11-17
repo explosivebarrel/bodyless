@@ -145,6 +145,7 @@ def main() -> None:
                                           "gate": "no_person"})
                         return annotated, stats
 
+                    t_solve = time.perf_counter()
                     trackers = solver.solve(raw["keypoints"], raw["kpt2d"],
                                             raw["frame_w"], raw["frame_h"])
                     flt = runtime.get("filters")
@@ -182,8 +183,18 @@ def main() -> None:
                          "qy": round(float(t.quat_xyzw[1]), 3),
                          "qz": round(float(t.quat_xyzw[2]), 3),
                          "qw": round(float(t.quat_xyzw[3]), 3)} for t in trackers]
+                    solve_ms = (time.perf_counter() - t_solve) * 1000
+                    stats["solve_ms"] = round(solve_ms, 1)
+                    # decode-to-send latency: the Wi-Fi/capture leg before the
+                    # decode is not visible here (phone-side timestamps are not)
+                    frame_ts = raw.get("frame_ts")
+                    if frame_ts:
+                        e2e = (time.time() - frame_ts) * 1000
+                        stats["e2e_ms"] = round(max(e2e, 0.0), 1)
                     rec = {"body_score": stats.get("body_score"),
                            "infer_ms": stats.get("infer_ms"),
+                           "solve_ms": stats.get("solve_ms"),
+                           "e2e_ms": stats.get("e2e_ms"),
                            "gate": gate,
                            "trackers_sent": stats["trackers_sent"]}
                     if trackers:

@@ -332,7 +332,12 @@ class ScrcpySource:
                 "frame_ms": frame_ms,
                 "phone_temp": self.phone_temp,
                 "error": self._last_error or None,
-                "opened": self.opened, "fps": round(self.fps, 1)}
+                "opened": self.opened, "fps": round(self.fps, 1),
+                # scrcpy's max_fps is a device-side hint: the camera silently
+                # clamps to what it supports at this size (and thermally),
+                # so surface requested-vs-actual instead of failing silently
+                "fps_clamped": (self.opened and self.fps > 0
+                                and self.fps < 0.8 * self.max_fps)}
 
     def close(self) -> None:
         self._stop.set()

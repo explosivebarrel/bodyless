@@ -48,9 +48,14 @@ def convert(src: Path, dst: Path) -> None:
         return
     print(f"loading {src} ...")
     model = onnx.load(str(src))
+    # rtmw3d-l's compact_decoder subgraph breaks under a blind fp16 cast
+    # (nested-graph output type constraints) — keep its nodes in fp32
+    node_block = [n.name for n in model.graph.node
+                  if "compact_decoder" in n.name]
     t0 = time.perf_counter()
     fp16 = float16.convert_float_to_float16(
-        model, keep_io_types=True, op_block_list=FP32_OPS)
+        model, keep_io_types=True, op_block_list=FP32_OPS,
+        node_block_list=node_block)
     onnx.save(fp16, str(dst))
     mb = dst.stat().st_size / 1e6
     print(f"wrote {dst} ({mb:.0f} MB) in {time.perf_counter() - t0:.0f}s")

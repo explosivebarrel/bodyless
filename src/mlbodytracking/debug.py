@@ -57,6 +57,26 @@ class Telemetry:
             items = list(self._buf)[-n:]
         return items
 
+    def percentiles(self, keys=("infer_ms", "solve_ms", "e2e_ms")
+                    ) -> dict[str, dict]:
+        """p1/p50/p90/p99 over the ring buffer, skipping zero values (the
+        motion gate records infer_ms=0 for skipped frames)."""
+        with self._lock:
+            items = list(self._buf)
+        out: dict[str, dict] = {}
+        for key in keys:
+            vals = sorted(r[key] for r in items
+                          if isinstance(r.get(key), (int, float)) and r[key] > 0)
+            if not vals:
+                continue
+            n = len(vals)
+            out[key] = {"p1": round(vals[int(n * 0.01)], 1),
+                        "p50": round(vals[n // 2], 1),
+                        "p90": round(vals[int(n * 0.90)], 1),
+                        "p99": round(vals[min(n - 1, int(n * 0.99))], 1),
+                        "n": n}
+        return out
+
     def since(self, seq: int) -> list[dict]:
         """Records with seq greater than the given value."""
         with self._lock:

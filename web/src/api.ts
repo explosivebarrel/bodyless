@@ -39,6 +39,7 @@ export interface SourceInfo {
   opened?: boolean;
   fps?: number;
   index?: number | null;
+  fps_clamped?: boolean;
 }
 
 export interface PhoneCamera {
@@ -82,6 +83,8 @@ export interface PoseStatus {
   enabled: boolean;
   detected?: boolean;
   infer_ms?: number;
+  solve_ms?: number;
+  e2e_ms?: number;
   trackers_sent?: number;
   body_score?: number | null;
   mean_score?: number | null;
@@ -90,6 +93,31 @@ export interface PoseStatus {
   mode?: string;
   trackers?: Tracker[];
   providers?: Record<string, string | null>;
+}
+
+export interface ModelGate {
+  skipped_frames: number;
+  frames: number;
+  last_changed_frac: number;
+  frac: number;
+  enabled: boolean;
+}
+
+export interface ModelState {
+  precision: string;
+  pose_file: string;
+  det_file: string;
+  input_size: number[];
+  gate: ModelGate;
+  requested_precision: string;
+}
+
+export interface TimingBlock {
+  p1: number;
+  p50: number;
+  p90: number;
+  p99: number;
+  n: number;
 }
 
 export interface SolveStatus {
@@ -145,6 +173,8 @@ export interface Status {
   filter?: FilterStatus;
   debug: DebugStatus;
   telemetry: TelemetryState;
+  timing?: Record<string, TimingBlock> | null;
+  model?: ModelState | null;
   anthro: AnthroState | null;
 }
 
@@ -242,6 +272,9 @@ export const api = {
   calibReset: () => post<Record<string, unknown>>("/api/calib/reset"),
   filterApply: (patch: Record<string, unknown>) =>
     postJson<{ applied: Record<string, unknown> }>("/api/config/filter", patch),
+  modelApply: (precision: string) =>
+    postJson<{ precision: string; pose_file: string; applied: boolean }>(
+      "/api/config/model", { precision }),
   cameraGeometry: (patch: Record<string, unknown>) =>
     postJson<{ applied: Record<string, unknown> }>("/api/config/camera-geometry", patch),
   calibFov: (distance: number) =>

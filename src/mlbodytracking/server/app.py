@@ -772,6 +772,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                            "recording": tel.recording}
                           if tel is not None else
                           {"records": [], "recording": False}),
+            "timing": (tel.percentiles() if tel is not None else None),
             "anthro": ({
                 "user_height_m": ac.user_height_m,
                 "segments_m": ac.segments_m,

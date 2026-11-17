@@ -45,6 +45,47 @@ export function PhoneSettingsModal({
     api.adbDevices().then((d) => setDevices(d.devices)).catch(() => setDevices([]));
   }, []);
 
+  // Wi-Fi adb serials look like "192.168.x.x:port" — plain hex strings are USB
+  const wifiDevs = (devices ?? []).filter((d) => d.serial.includes(":"));
+  const usbDevs = (devices ?? []).filter((d) => !d.serial.includes(":"));
+
+  const disconnectWifi = async (serial: string) => {
+    setBusy(true);
+    try {
+      await api.adbDisconnect(serial);
+      toast(`adb disconnected ${serial}`, "ok");
+      refreshDevices();
+    } catch (e) {
+      toast(String(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const switchTransport = async (t: "usb" | "wifi") => {
+    setBusy(true);
+    try {
+      if (t === "wifi") {
+        if (!addr.trim()) {
+          toast("enter a Wi-Fi adb address first", "error");
+          setBusy(false);
+          return;
+        }
+        await api.adbConnect(addr.trim());
+      }
+      await api.sourceSwitch({ transport: t,
+                               device_serial: t === "usb" ? "" : addr.trim() });
+      toast(`switched to ${t} — stream restarting`, "ok");
+      refreshDevices();
+      refreshCameras();
+    } catch (e) {
+      toast(String(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+
   const refreshCameras = useCallback(() => {
     setCameras(null);
     api.sourceCameras()
@@ -143,6 +184,32 @@ export function PhoneSettingsModal({
         )}
       </div>
       <div className="hint">
+        connections — USB: {usbDevs.length === 0 ? "none" : usbDevs.map((d) => d.serial).join(", ")}
+        {" · Wi-Fi: "}
+        {wifiDevs.length === 0 ? "none" : wifiDevs.map((d) => d.serial).join(", ")}
+      </div>
+      <div className="row">
+        <button onClick={() => switchTransport("usb")} disabled={busy || usbDevs.length === 0}>
+          Switch to USB
+        </button>
+        <button onClick={() => switchTransport("wifi")}
+                disabled={busy || (!addr.trim() && wifiDevs.length === 0)}>
+          Switch to Wi-Fi
+        </button>
+        {wifiDevs.map((d) => (
+          <button key={d.serial} onClick={() => disconnectWifi(d.serial)}
+                  disabled={busy} title="drop this wireless adb connection">
+            ✕ {d.serial}
+          </button>
+        ))}
+      </div>
+      <div className="hint">
+        a Wi-Fi connection blocks nothing automatically — disconnect it here
+        first if USB does not pick up (adb can hold one transport per device).
+      </div>
+
+      <div className="sep" />
+      <div className="hint">
         {devices === null
           ? "adb: …"
           : devices.length === 0
@@ -211,6 +278,14 @@ export function PhoneSettingsModal({
           {busy ? "…" : "Apply — restart stream"}
         </button>
       </div>
+      {cur.fps_clamped && (
+        <div className="hint" style={{ color: "var(--bad, #e57373)" }}>
+          requested {cur.max_fps} fps, the camera delivers {cur.fps} — the
+          device clamped it silently (not supported at this size, or thermal
+          throttling). max_fps is only a hint to scrcpy; try a smaller size or
+          accept the lower rate.
+        </div>
+      )}
       <div className="row">
         <button onClick={readTilt} disabled={busy}>Read phone tilt</button>
         {tiltMsg && <span className="hint">{tiltMsg}</span>}

@@ -1,12 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 
+const FPS_CAPS = ["0", "5", "10", "15", "30"];
+
+const load = (key: string, fallback: string) =>
+  localStorage.getItem(key) ?? fallback;
+
 /** MJPEG stream with automatic reconnection when the server restarts.
  * Pauses while the tab is hidden — the raw stream is ~1.3 MB/s and would
- otherwise burn gigabytes in a background tab. */
+ otherwise burn gigabytes in a background tab. Scale/fps caps are per viewer
+ (localStorage) and carried as query params the server honors (dedup +
+ rate limit happen server-side). */
 export function CameraPreview() {
   const [failed, setFailed] = useState(false);
   const [paused, setPaused] = useState(document.hidden);
   const [nonce, setNonce] = useState(0);
+  const [scale, setScale] = useState(() => load("preview_scale", "1"));
+  const [fps, setFps] = useState(() => load("preview_fps", "0"));
   const retryTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -21,6 +30,13 @@ export function CameraPreview() {
     return () => clearTimeout(retryTimer.current);
   }, [failed, nonce, paused]);
 
+  const pick = (key: string, v: string) => {
+    localStorage.setItem(key, v);
+    if (key === "preview_scale") setScale(v);
+    else setFps(v);
+    setNonce((n) => n + 1); // reattach the stream with the new params
+  };
+
   return (
     <>
       {failed && <div className="stream-dead">camera stream offline — retrying…</div>}
@@ -30,11 +46,28 @@ export function CameraPreview() {
         <img
           className="cam"
           alt="camera"
-          src={`/video.mjpeg?ts=${nonce}`}
+          src={`/video.mjpeg?scale=${scale}&fps=${fps}&ts=${nonce}`}
           onError={() => setFailed(true)}
           onLoad={() => setFailed(false)}
         />
       )}
+      <div className="row">
+        <span className="hint">preview</span>
+        <select value={scale} onChange={(e) => pick("preview_scale", e.target.value)}
+                title="preview resolution">
+          <option value="1">full</option>
+          <option value="0.5">½</option>
+          <option value="0.25">¼</option>
+        </select>
+        <select value={fps} onChange={(e) => pick("preview_fps", e.target.value)}
+                title="max preview fps">
+          {FPS_CAPS.map((f) => (
+            <option key={f} value={f}>
+              {f === "0" ? "fps: all" : `${f} fps`}
+            </option>
+          ))}
+        </select>
+      </div>
     </>
   );
 }
