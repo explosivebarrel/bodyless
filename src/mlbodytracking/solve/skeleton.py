@@ -126,6 +126,9 @@ class SkeletonSolver:
         self.dz_gain = dz_gain                 # root-relative z multiplier
         self._last_torso_px: float | None = None   # fov calibration anchor
         self._last_frame_w: int | None = None
+        # rolling torso-size samples (~3 s at 30 fps): single-frame fov
+        # calibration swings with one lean/breath — the median is stable
+        self._torso_px_hist: deque = deque(maxlen=90)
         self._z_out: float | None = None       # slew-limited output depth
         self._last_t: float | None = None
         # plausibility gate on the depth measurement: a sudden large jump of
@@ -146,6 +149,7 @@ class SkeletonSolver:
             k: deque(maxlen=10) for k in self._seg_refs}
         self._seg_boot_frames = 0
         self._seg_boot_done = False
+        self._torso_px_hist.clear()
         self._torso_hist: deque[np.ndarray] = deque(maxlen=5)  # anti-Jackson
         self.last_metric: np.ndarray | None = None   # (133,3) world points
         self.last_hip_mid: np.ndarray | None = None
@@ -167,6 +171,7 @@ class SkeletonSolver:
             b.clear()
         self._seg_boot_frames = 0
         self._seg_boot_done = False
+        self._torso_px_hist.clear()
         self._ground.reset()
         self._torso_hist.clear()
 
@@ -365,6 +370,9 @@ class SkeletonSolver:
         the fov_deg guess (113 for the ultrawide at zoom 0.6) is replaced
         by a measurement."""
         px, w = self._last_torso_px, self._last_frame_w
+        samples = [s for s in self._torso_px_hist if s >= 12]
+        if len(samples) >= 10:
+            px = float(np.median(samples))
         if px is None or px < 12 or w is None:
             return {"error": "no torso measured yet — stand facing the camera"}
         real_m = (self.segments_m.get("torso_len") or self.torso_len_m
@@ -373,9 +381,21 @@ class SkeletonSolver:
         fov = 2.0 * math.degrees(math.atan((w / 2.0) / fx))
         if not 30.0 <= fov <= 160.0:
             return {"error": f"implausible fov {fov:.0f}° — check the distance"}
+        # spread: fov implied by the p10/p90 torso samples — a wide spread
+        # means the user moved/leaned during the window; treat as suspect
+        spread = 0.0
+        if len(samples) >= 10:
+            lo = float(np.percentile(samples, 10))
+            hi = float(np.percentile(samples, 90))
+            f_lo = 2.0 * math.degrees(math.atan((w / 2.0)
+                          / (lo * distance_m / real_m)))
+            f_hi = 2.0 * math.degrees(math.atan((w / 2.0)
+                          / (hi * distance_m / real_m)))
+            spread = round(abs(f_lo - f_hi), 1)
         self.fov_deg = round(fov, 1)
         return {"fov_deg": self.fov_deg, "torso_px": round(px, 1),
-                "distance_m": distance_m, "torso_m": round(real_m, 3)}
+                "distance_m": distance_m, "torso_m": round(real_m, 3),
+                "samples": len(samples), "spread_deg": spread}
 
     def _ray_dir(self, u: float, v: float, frame_w: int, frame_h: int,
                  fx: float, fy: float) -> np.ndarray:
@@ -397,9 +417,13 @@ class SkeletonSolver:
 
     def _unproject(self, u: float, v: float, depth_z: float,
                    frame_w: int, frame_h: int, fx: float, fy: float) -> np.ndarray:
-        """World point at given z-depth (into scene) along the pixel ray."""
+        """World point at given z-depth (into scene) along the pixel ray.
+        t is clamped: with a steep camera pitch the horizon-row rays run
+        nearly parallel to the floor (d[2] ~ 0) and would explode the
+        position to infinity — a degenerate frame, not real motion."""
         d = self._ray_dir(u, v, frame_w, frame_h, fx, fy)
         t = depth_z / d[2] if abs(d[2]) > 1e-6 else 0.0
+        t = float(np.clip(t, -25.0, 25.0))
         return np.array([t * d[0],
                          self.camera_height_m + t * d[1],
                          t * d[2]])
@@ -436,6 +460,7 @@ class SkeletonSolver:
             torso_px = float(np.linalg.norm(sh_mid - hp_mid))
             self._last_torso_px = torso_px            # fov calibration anchor
             self._last_frame_w = frame_w
+            self._torso_px_hist.append(torso_px)
             if torso_px > 12:
                 # multi-segment depth vote (see _depth_from_segments): the
                 # torso alone is thrown by bow/lean/sit foreshortening

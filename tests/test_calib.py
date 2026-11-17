@@ -75,3 +75,16 @@ def test_scale_calibration_refuses_implausible_depth():
     assert "error" in res
     assert "FOV" in res["error"]
     assert solver.scale_m == pytest.approx(0.85)   # unchanged, not poisoned
+
+
+def test_unprojection_clamped_at_steep_pitch():
+    """pitch ~90 deg makes horizon-row rays near-parallel to the floor:
+    the unprojection must clamp instead of launching trackers to infinity
+    (the 'depth estimate is 40x off' poison)."""
+    from mlbodytracking.solve.skeleton import SkeletonSolver
+    solver = SkeletonSolver(user_height_m=1.85, camera_pitch_deg=89.6,
+                            camera_height_m=0.8)
+    d = solver._ray_dir(640, 361, 1280, 720, 559.0, 559.0)
+    assert abs(d[2]) < 0.01          # horizon row: ray ~parallel to floor
+    p = solver._unproject(640, 361, 2.35, 1280, 720, 559.0, 559.0)
+    assert abs(p[1]) < 50 and abs(p[2]) < 50, p   # clamped, not infinity

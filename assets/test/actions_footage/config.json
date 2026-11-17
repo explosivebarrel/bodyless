@@ -1,7 +1,7 @@
 {
-  "_comment": "Camera settings used while RECORDING the actions_footage clips. These are PRESUMED values — correct them to the real recording setup (the solver geometry must match the footage, not your live calibration). Used automatically by scripts/run_footage.py.",
+  "_comment": "Camera settings used while RECORDING the actions_footage clips. fov_deg = MEASURED by the anchor FOV calibration (2026-11-17, 97.8); the other values are presumed \u2014 correct to the real recording setup. Used automatically by scripts/run_footage.py.",
   "solve": {
-    "fov_deg": 113.0,
+    "fov_deg": 97.8,
     "depth_mode": "body_size",
     "camera_height_m": 0.8,
     "camera_pitch_deg": 0.0,
