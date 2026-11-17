@@ -192,6 +192,15 @@ export function CalibrationPanel({
                  ? `auto ${hipHeight ?? "?"} m`
                  : String(hipHeight ?? "?")}
                onChange={(e) => setHipH(e.target.value)} />
+        {hipHeight != null && !hipHeightAuto && (
+          <button
+            onClick={() => act(() => api.cameraGeometry({ hip_height_m: null }),
+              () => "hip height switched to auto")}
+            title="clear the override: derive from the measured leg + ankle height"
+          >
+            auto
+          </button>
+        )}
         <span className="hint">anchor m</span>
         <input className="num" value={anchor}
                placeholder={anchorM != null ? String(anchorM) : "2.5"}
