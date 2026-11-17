@@ -30,6 +30,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 
+from mlbodytracking.solve.anthro import priors as _anthro_priors
 from mlbodytracking.solve.ground import FootGroundConstraint
 
 log = logging.getLogger(__name__)
@@ -141,9 +142,6 @@ class SkeletonSolver:
         # plausibility gate on the depth measurement: a sudden large jump of
         # the measured size is a POSE change (turning, sitting), not a
         # distance change — discard it instead of throwing the skeleton
-        self._px_hist: deque[float] = deque(maxlen=15)
-        self._px_ref: float | None = None
-        self._outlier_frames: int = 0
         # per-segment depth references for the multi-segment depth vote
         self._seg_refs: dict[str, float | None] = {
             "torso": None, "shw": None, "hipw": None, "leg": None}
@@ -156,7 +154,6 @@ class SkeletonSolver:
             k: deque(maxlen=10) for k in self._seg_refs}
         self._seg_boot_frames = 0
         self._seg_boot_done = False
-        self._torso_px_hist.clear()
         self._torso_hist: deque[np.ndarray] = deque(maxlen=5)  # anti-Jackson
         self.last_metric: np.ndarray | None = None   # (133,3) world points
         self.last_hip_mid: np.ndarray | None = None
@@ -169,46 +166,69 @@ class SkeletonSolver:
         self._z_hist.clear()
         self._z_out = None
         self._last_t = None
-        self._px_hist.clear()
-        self._px_ref = None
-        self._outlier_frames = 0
         self._seg_refs = {k: None for k in self._seg_refs}
         self._distrust_frames = {k: 0 for k in self._distrust_frames}
         for b in self._seg_boot.values():
             b.clear()
         self._seg_boot_frames = 0
         self._seg_boot_done = False
-        self._torso_px_hist.clear()
         self._ground.reset()
         self._torso_hist.clear()
 
-    def _push_depth(self, z_raw: float | None, measure_px: float | None = None,
+    def apply_config(self, c) -> None:
+        """Apply a SolveConfig onto the live solver — the single apply point
+        for reload/strategy paths (was hand-copied per endpoint, new solver
+        params silently missed the reload).
+
+        History invalidation: changing camera geometry or depth scaling makes
+        previously learned segment/depth references wrong (they were learned
+        against the old fov/height/gain) — clear them so the estimator
+        re-learns against the new geometry instead of blending old and new."""
+        geometry_keys = ("fov_deg", "camera_height_m", "camera_pitch_deg",
+                         "camera_roll_deg", "depth_mode")
+        depth_keys = ("dz_gain", "leg_dz_gain", "leg_dz_max_m",
+                      "max_depth_delta_m", "depth_slew_mps")
+        invalidate = any(getattr(self, k, None) != getattr(c, k)
+                         for k in geometry_keys + depth_keys)
+        self.fov_deg = c.fov_deg
+        self.depth_mode = c.depth_mode
+        self.camera_height_m = c.camera_height_m
+        self.camera_pitch_deg = c.camera_pitch_deg
+        self.camera_roll_deg = c.camera_roll_deg
+        self.hip_depth_m = c.hip_depth_m
+        self.hip_height_m = c.hip_height_m
+        self.yaw_offset_deg = c.yaw_offset_deg
+        self.swap_feet = c.swap_feet
+        self.max_offset_m = c.max_offset_m
+        self.max_depth_delta_m = c.max_depth_delta_m
+        self.user_height_m = c.user_height_m
+        self.hip_y_offset = c.hip_y_offset_m
+        self.invert_z = c.invert_z
+        self.flip_x = c.flip_x
+        self.depth_slew_mps = c.depth_slew_mps
+        self.dz_gain = c.dz_gain
+        self.leg_dz_gain = c.leg_dz_gain
+        self.leg_dz_max_m = c.leg_dz_max_m
+        # scale_m is calibration state, NOT applied here: reload must not
+        # wipe an in-session scale/yaw calibration
+        if invalidate:
+            self._z_hist.clear()
+            self._z_out = None
+            self._seg_refs = {k: None for k in self._seg_refs}
+            self._seg_boot_frames = 0
+            self._seg_boot_done = False
+            self._torso_hist.clear()
+
+    def _push_depth(self, z_raw: float | None,
                     t: float | None = None) -> float:
         """Hip depth with three stabilizers against pose-induced throws:
-        1. plausibility gate: a sudden >40% change of the measured size is a
-           pose change (turn / sit), not a distance change. If sustained for >20
-           frames, the user has settled into a new posture so the reference updates.
-        2. median over the accepted depth history
-        3. slew limit (depth_slew_mps) on the final output
+        1. median over the accepted depth history
+        2. slew limit (depth_slew_mps) on the final output
+        (the old single-torso plausibility gate is gone: it only ran on
+        measure_px, which solve() stopped passing when the per-segment trust
+        gates superseded it — dead path kept alive by tests, audit 3.2)
         """
-        now = t if t is not None else time.time()
-        if measure_px is not None:
-            if self._px_ref is None:
-                self._px_ref = measure_px
-                self._outlier_frames = 0
-            elif abs(measure_px - self._px_ref) > 0.40 * self._px_ref:
-                self._outlier_frames += 1
-                if self._outlier_frames > 20:   # sustained new posture (~0.6s at 30fps)
-                    self._px_ref = measure_px
-                    self._px_hist.clear()
-                    self._outlier_frames = 0
-                else:
-                    z_raw = None                # temporary throw / pose change, hold depth
-            else:
-                self._outlier_frames = 0
-                self._px_hist.append(measure_px)
-                if len(self._px_hist) >= 10:
-                    self._px_ref = float(np.median(self._px_hist))
+        now = t if t is not None else time.monotonic()
         if z_raw is not None and 0.3 < z_raw < 8.0:
             self._z_hist.append(z_raw)
         if not self._z_hist:
@@ -240,7 +260,8 @@ class SkeletonSolver:
         seg = self.segments_m
         h = self.user_height_m
         if name == "torso":
-            return float(seg.get("torso_len") or self.torso_len_m or 0.28 * h)
+            return float(seg.get("torso_len") or self.torso_len_m
+                       or _anthro_priors(h)["torso_len"])
         if name == "shw":
             return float(seg.get("shoulder_w") or 0.259 * h)
         if name == "hipw":
@@ -383,7 +404,7 @@ class SkeletonSolver:
         if px is None or px < 12 or w is None:
             return {"error": "no torso measured yet — stand facing the camera"}
         real_m = (self.segments_m.get("torso_len") or self.torso_len_m
-                  or 0.28 * self.user_height_m)
+                  or _anthro_priors(self.user_height_m)["torso_len"])
         fx = px * distance_m / real_m
         fov = 2.0 * math.degrees(math.atan((w / 2.0) / fx))
         if not 30.0 <= fov <= 160.0:
@@ -483,10 +504,7 @@ class SkeletonSolver:
             if d[1] < -1e-4:
                 z_raw = (self.hip_height_eff - self.camera_height_m) / d[1] \
                         * d[2]
-        # measure_px=None: the single-torso plausibility gate is superseded by
-        # the per-segment trust checks inside _depth_from_segments — a gate on
-        # torso_px alone would discard valid depth votes from other segments
-        Z_hip = float(np.clip(self._push_depth(z_raw, None, time.time()),
+        Z_hip = float(np.clip(self._push_depth(z_raw, time.monotonic()),
                               0.3, 8.0))
 
         hip_world = self._unproject(u_hip, v_hip, Z_hip,
@@ -617,6 +635,6 @@ class SkeletonSolver:
                 t.quat_xyzw = R.from_matrix(M @ Rm @ M).as_quat()
 
         if self.ground_constraint:
-            self._ground.apply(out, time.time())
+            self._ground.apply(out, time.monotonic())
 
         return out

@@ -19,7 +19,6 @@ from fastapi.staticfiles import StaticFiles
 
 from mlbodytracking.capture.scrcpy import AdbError
 import asyncio
-import json
 
 WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
 
@@ -377,27 +376,11 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         from mlbodytracking.config import AppConfig
         from mlbodytracking.filter.one_euro import TrackerFilterSet
         cfg = AppConfig.load()
-        s, c = runtime["solver"], cfg.solve
-        s.fov_deg = c.fov_deg
-        s.depth_mode = c.depth_mode
-        s.camera_height_m = c.camera_height_m
-        s.camera_pitch_deg = c.camera_pitch_deg
-        s.camera_roll_deg = c.camera_roll_deg
-        s.hip_depth_m = c.hip_depth_m
-        s.hip_height_m = c.hip_height_m
-        s.yaw_offset_deg = c.yaw_offset_deg
-        s.swap_feet = c.swap_feet
-        s.scale_m = c.scale_m
-        s.user_height_m = c.user_height_m
-        s.hip_y_offset = c.hip_y_offset_m
-        s.max_offset_m = c.max_offset_m
-        s.max_depth_delta_m = c.max_depth_delta_m
-        s.invert_z = c.invert_z
-        s.flip_x = c.flip_x
-        s.depth_slew_mps = c.depth_slew_mps
-        s.dz_gain = c.dz_gain
-        s.leg_dz_gain = c.leg_dz_gain
-        s.leg_dz_max_m = c.leg_dz_max_m
+        # identity swap: every reader (frame_hook included) must see the new
+        # object, otherwise endpoints keep mutating/saving the stale one and
+        # silently revert manual config.json edits (audit issue 1.1)
+        runtime["config"] = cfg
+        runtime["solver"].apply_config(cfg.solve)
         applied = ["solve"]
         if runtime.get("sender") is not None:
             runtime["sender"].reconnect(cfg.osc.ip, cfg.osc.port)

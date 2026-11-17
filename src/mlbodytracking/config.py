@@ -4,11 +4,17 @@ import json
 import logging
 import os
 import shutil
+import tempfile
+import threading
 from dataclasses import asdict, dataclass, field
 
 log = logging.getLogger(__name__)
 
 CONFIG_FILE = "config.json"
+
+# save() is called from both the pose thread and web endpoints: a shared
+# lock plus a unique tmp name prevents interleaved half-written files
+_SAVE_LOCK = threading.Lock()
 
 
 @dataclass
@@ -236,6 +242,16 @@ class AppConfig:
         except FileNotFoundError:
             log.info("no config file, writing defaults to %s", path)
             cfg.save(path)
+        except (json.JSONDecodeError, OSError) as e:
+            # a half-written/corrupt config must not brick startup: fall back
+            # to the .bak that save() keeps, else defaults
+            bak = path + ".bak"
+            if os.path.exists(bak):
+                log.error("config %s unreadable (%s) — loading %s", path, e,
+                          bak)
+                return cls.load(bak)
+            log.error("config %s unreadable (%s) — using defaults", path, e)
+            cfg.save(path)
         return cfg
 
     def save(self, path: str | None = None) -> None:
@@ -244,8 +260,18 @@ class AppConfig:
         in-place write could leave a half-written file on a collision. With no
         explicit path, saves go back to the file the instance was loaded from."""
         path = path or self._path
-        with open(path + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(asdict(self), f, indent=2)
-        if os.path.exists(path):
-            shutil.copy2(path, path + ".bak")
-        os.replace(path + ".tmp", path)
+        with _SAVE_LOCK:
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".",
+                                       suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(asdict(self), f, indent=2)
+                if os.path.exists(path):
+                    shutil.copy2(path, path + ".bak")
+                os.replace(tmp, path)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise

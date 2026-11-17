@@ -27,8 +27,8 @@ from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
 from mlbodytracking.solve.skeleton import SkeletonSolver
 
 
-def replay_video(path: str, estimator: RTMW3D, solver: SkeletonSolver,
-                 filters, sender, min_score: float, max_frames: int) -> dict:
+def replay_video(path: str, estimator: RTMW3D, pipeline, solver: SkeletonSolver,
+                 filters, max_frames: int) -> dict:
     cap = cv2.VideoCapture(path)
     if not cap.isOpened():
         return {"error": "cannot open"}
@@ -61,19 +61,12 @@ def replay_video(path: str, estimator: RTMW3D, solver: SkeletonSolver,
         if raw.get("keypoints") is None:
             continue
         stats["detected"] += 1
-        trackers = solver.solve(raw["keypoints"], raw["kpt2d"],
-                                raw["frame_w"], raw["frame_h"])
+        st["body_score"] = st.get("body_score") or 0.0
+        trackers = pipeline.process(raw, st)
         stats["z_out"].append(None if solver._z_out is None
                               else float(solver._z_out))
-        if filters is not None:
-            trackers = filters.apply(trackers, time.time())
-        gate = "low_score" \
-            if (st.get("body_score") or 0.0) < min_score else "sent"
+        gate = st.get("gate", "sent")
         stats[gate] += 1
-        if gate == "sent" and sender is not None:
-            # keep VRChat's 6-tracker OSC set (no ankle role there)
-            sender.send([t for t in trackers
-                         if not t.name.endswith("_ankle")])
         stats["body_score"].append(st.get("body_score") or 0.0)
         stats["hip"].append(tuple(np.round(trackers[0].position, 3)))
         for tr in trackers:
@@ -166,12 +159,24 @@ def main() -> None:
         invert_z=config.solve.invert_z, flip_x=config.solve.flip_x,
         depth_slew_mps=config.solve.depth_slew_mps,
         torso_len_m=config.anthro.segments_m.get("torso_len"))
+    # one pipeline shape for replay and production: the solver gets the full
+    # config via apply_config (dz gains, foot scales, calibrated segments)
+    solver.apply_config(config.solve)
+    solver.torso_len_m = config.anthro.segments_m.get("torso_len")
+    solver.segments_m = dict(config.anthro.segments_m)
     filters = TrackerFilterSet(min_cutoff=config.filt.min_cutoff,
                                beta=config.filt.beta,
-                               rot_base_alpha=config.filt.rot_alpha) \
+                               rot_base_alpha=config.filt.rot_alpha,
+                               foot_min_cutoff_scale=config.filt.foot_min_cutoff_scale,
+                               foot_beta_scale=config.filt.foot_beta_scale) \
         if config.filt.enabled else None
     sender = OSCTrackerSender(config.osc.ip, config.osc.port) \
         if args.send_osc else None
+    from mlbodytracking.solve.pipeline import Pipeline
+    from mlbodytracking.solve.predict import PosePredictor
+    pipeline = Pipeline(solver=solver, filters=filters,
+                        predictor=PosePredictor(), sender=sender,
+                        config=config)
 
     if args.pattern.endswith((".mkv", ".mp4", ".avi")):
         videos = [args.pattern]
@@ -185,8 +190,8 @@ def main() -> None:
         sys.exit(f"no videos matched: {args.pattern}")
 
     for v in videos:
-        res = replay_video(v, estimator, solver, filters, sender,
-                           config.solve.min_mean_score, args.max_frames)
+        res = replay_video(v, estimator, pipeline, solver, filters,
+                           args.max_frames)
         print(res)
 
 

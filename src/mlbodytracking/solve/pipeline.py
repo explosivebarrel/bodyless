@@ -1,0 +1,173 @@
+"""Single orchestration point for the post-inference stages.
+
+solve -> filter -> predict -> gate -> outputs (OSC/SteamVR/SlimeVR) ->
+telemetry + anthropometry collection. Used by BOTH the live frame_hook and
+the offline footage replay so the regression harness exercises the same
+pipeline as production (the two used to drift: replay missed foot filter
+scales, calibrated segments, the predictor).
+
+All components are optional/duck-typed; None disables the stage (offline
+replay passes sender=None etc.). Config is read through `runtime["config"]`
+when a runtime dict is provided (live: reload swaps the object) or through
+the frozen config passed at construction (offline).
+"""
+
+import logging
+import time
+
+import numpy as np
+
+log = logging.getLogger(__name__)
+
+
+class Pipeline:
+    def __init__(self, solver, filters, predictor, sender=None, steamvr=None,
+                 slimevr=None, telemetry=None, config=None, runtime=None):
+        self.solver = solver
+        self.filters = filters
+        self.predictor = predictor
+        self.sender = sender
+        self.steamvr = steamvr
+        self.slimevr = slimevr
+        self.telemetry = telemetry
+        self._config = config
+        self._runtime = runtime
+
+    # -- config access: live identity when available -------------------------
+
+    def _cfg(self):
+        if self._runtime is not None:
+            return self._runtime["config"]
+        return self._config
+
+    # -- main entry ----------------------------------------------------------
+
+    def process(self, obs: dict, stats: dict) -> list:
+        """obs: the detector's raw dict (keypoints/kpt2d/frame dims/ts).
+        Returns the final tracker list; stats is updated in place with gate /
+        per-stage timings."""
+        cfg = self._cfg()
+        now = time.monotonic()
+
+        if obs.get("keypoints") is None:
+            stats["gate"] = "no_person"
+            if self.telemetry is not None:
+                self.telemetry.record({"detected": False,
+                                       "gate": "no_person"})
+            return []
+
+        t0 = time.perf_counter()
+        trackers = self.solver.solve(obs["keypoints"], obs["kpt2d"],
+                                     obs["frame_w"], obs["frame_h"])
+        solve_ms = (time.perf_counter() - t0) * 1000
+        stats["solve_ms"] = round(solve_ms, 1)
+        # decode-to-send latency: the Wi-Fi/capture leg before the decode is
+        # not visible here (phone-side timestamps are not) — wall clock,
+        # matching the frame_ts the source stamps
+        frame_ts = obs.get("frame_ts")
+        if frame_ts:
+            e2e = (time.time() - frame_ts) * 1000
+            stats["e2e_ms"] = round(max(e2e, 0.0), 1)
+
+        t_f = time.perf_counter()
+        if self.filters is not None:
+            trackers = self.filters.apply(trackers, now)
+        stats["filt_ms"] = round((time.perf_counter() - t_f) * 1000, 2)
+
+        # predictive compensation: shift poses forward by the measured
+        # pipeline latency (0 = passthrough)
+        predict_ms = cfg.filt.predict_ms
+        t_p = time.perf_counter()
+        trackers = self.predictor.apply(trackers, now, predict_ms)
+        stats["predict_ms"] = predict_ms
+        stats["pred_us"] = round((time.perf_counter() - t_p) * 1e6, 1)
+
+        # hard floor only: really garbage frames are not sent; gating on the
+        # 133-landmark mean froze the trackers, the body_score floor (14
+        # body joints) is the proven variant
+        osc_ms = steamvr_ms = slimevr_ms = None
+        gate = "sent"
+        if (stats.get("body_score") or 0.0) < cfg.solve.min_mean_score:
+            gate = "low_score"
+        else:
+            if self.sender:
+                # VRChat OSC/legacy calibration has no ankle role: keep the
+                # classic 6-tracker set on this path
+                t_o = time.perf_counter()
+                self.sender.send([t for t in trackers
+                                  if not t.name.endswith("_ankle")])
+                osc_ms = (time.perf_counter() - t_o) * 1000
+            if self.steamvr and self.solver.last_metric is not None:
+                t_sv = time.perf_counter()
+                self.steamvr.update_trackers(
+                    self.solver.last_metric,
+                    cfg.steamvr.hmd_to_neck_offset)
+                steamvr_ms = (time.perf_counter() - t_sv) * 1000
+        if self.slimevr:
+            # connection liveness is independent of the gate: heartbeats keep
+            # the SteamVR trackers alive, but data only flows for gated frames
+            t_sl = time.perf_counter()
+            self.slimevr.update(trackers if gate == "sent" else [], time.time())
+            slimevr_ms = (time.perf_counter() - t_sl) * 1000
+
+        stats["gate"] = gate
+        stats["trackers_sent"] = len(trackers) if gate == "sent" else 0
+        stats["steamvr_connected"] = self.steamvr.connected if self.steamvr \
+            else False
+        if osc_ms is not None:
+            stats["osc_ms"] = round(osc_ms, 2)
+        if steamvr_ms is not None:
+            stats["steamvr_ms"] = round(steamvr_ms, 2)
+        if slimevr_ms is not None:
+            stats["slimevr_ms"] = round(slimevr_ms, 2)
+
+        if self.telemetry is not None:
+            rec = {"body_score": stats.get("body_score"),
+                   "infer_ms": stats.get("infer_ms"),
+                   "solve_ms": stats.get("solve_ms"),
+                   "filt_ms": stats.get("filt_ms"),
+                   "osc_ms": stats.get("osc_ms"),
+                   "steamvr_ms": stats.get("steamvr_ms"),
+                   "slimevr_ms": stats.get("slimevr_ms"),
+                   "e2e_ms": stats.get("e2e_ms"),
+                   "predict_ms": predict_ms,
+                   "gate": gate,
+                   "trackers_sent": stats["trackers_sent"]}
+            if trackers:
+                rec.update({"hip_y": round(float(trackers[0].position[1]), 3),
+                            "hip_z": round(float(trackers[0].position[2]), 3),
+                            "r_foot_y": round(float(trackers[2].position[1]),
+                                              3)})
+            self.telemetry.record(rec)
+            self._anthro_collect(stats)
+
+        return trackers
+
+    def _anthro_collect(self, stats: dict) -> None:
+        """T-pose measurement collection (live only: needs runtime)."""
+        if self._runtime is None:
+            return
+        collect = self._runtime.get("anthro_collect")
+        if collect is None:
+            return
+        cfg = self._cfg()
+        if (stats.get("body_score") or 0) >= 0.4 \
+                and self.solver.last_metric is not None:
+            collect["frames"].append(self.solver.last_metric.copy())
+        collect["frames_n"] = len(collect["frames"])
+        if (len(collect["frames"]) >= collect["frames_needed"]
+                or time.monotonic() - collect["started"] > collect["timeout_s"]):
+            self._runtime["anthro_collect"] = None
+            from mlbodytracking.solve.anthro import measure_from_frames
+            height = cfg.anthro.user_height_m
+            res = measure_from_frames(collect["frames"], height)
+            if "error" not in res:
+                segs = res["segments"]
+                self.solver.torso_len_m = segs["torso_len"]
+                self.solver.segments_m = dict(segs)
+                ac = cfg.anthro
+                ac.segments_m = segs
+                ac.source = {k: "tpose" for k in segs}
+                cfg.save()
+                res["saved"] = True
+            self._runtime["anthro_result"] = res

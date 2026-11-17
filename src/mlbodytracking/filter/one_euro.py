@@ -41,7 +41,9 @@ class OneEuro1D:
             self._t = t
             self._x.filter(x, 1.0)
             return x
-        dt = max(t - self._t, 1e-4)
+        # t must be monotonic (time.monotonic): a wall-clock jump would
+        # otherwise spike the velocity estimate through the roof
+        dt = float(np.clip(t - self._t, 1e-4, 0.5))
         self._t = t
         prev_x = self._x.y
         dx = (x - prev_x) / dt
@@ -85,7 +87,6 @@ class RotationSmoother:
         alpha = min(self.max_alpha, self.base_alpha + self.speed_gain * angle)
         if dot < 0:  # shortest path
             q_xyzw = -q_xyzw
-        key = (name, id(self))
         sm = Slerp([0.0, 1.0], R.from_quat([q_prev, q_xyzw]))
         q = sm([min(max(alpha, 0.0), 1.0)]).as_quat()[0]
         self._prev[name] = q
@@ -93,8 +94,9 @@ class RotationSmoother:
 
 
 class TrackerFilterSet:
-    """Per-tracker position filter + rotation smoother; drops state for
-    trackers that disappear (person lost) so re-acquisition snaps.
+    """Per-tracker position filter + rotation smoother. Filter state for
+    trackers absent from a frame is dropped, so re-acquisition after a
+    lost person snaps instead of gliding from stale coordinates.
 
     Leg trackers (feet/ankles) take scaled filter params: they must sit
     still when the body stands, so they tolerate stronger smoothing than
@@ -110,6 +112,8 @@ class TrackerFilterSet:
         self.beta = beta
         self.foot_min_cutoff_scale = foot_min_cutoff_scale
         self.foot_beta_scale = foot_beta_scale
+        self.drop_after_s = 1.0
+        self._last_seen: dict[str, float] = {}
 
     def _params(self, name: str) -> tuple[float, float]:
         if name.endswith("_foot") or name.endswith("_ankle"):
@@ -119,8 +123,13 @@ class TrackerFilterSet:
 
     def apply(self, trackers: list, t: float) -> list:
         import copy
+        # drop state for trackers absent longer than the grace window
+        # (person lost): stale One Euro history would glide on re-acquisition.
+        # Grace matters: callers may feed per-name subsets (footage metrics)
         out = []
+        now = t
         for tr in trackers:
+            self._last_seen[tr.name] = now
             f = self.pos.get(tr.name)
             if f is None:
                 mc, beta = self._params(tr.name)
@@ -132,8 +141,14 @@ class TrackerFilterSet:
             nt.position = pos
             nt.quat_xyzw = quat
             out.append(nt)
+        for gone in [n for n, seen in self._last_seen.items()
+                     if now - seen > self.drop_after_s]:
+            self.pos.pop(gone, None)
+            self._last_seen.pop(gone, None)
+            self.rot._prev.pop(gone, None)
         return out
 
     def reset(self) -> None:
         self.pos.clear()
+        self._last_seen.clear()
         self.rot = RotationSmoother(self.rot.base_alpha, self.rot.speed_gain)

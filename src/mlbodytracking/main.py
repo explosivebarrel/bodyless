@@ -52,8 +52,7 @@ def main() -> None:
                     motion_gate_force=config.pose.motion_gate_force,
                     precision=_precision,
                     engine=config.pose.engine,
-                    trt_model_path=config.pose.model_path
-                    if os.path.exists(config.pose.model_path) else None,
+                    trt_model_path=config.pose.model_path,
                     baked_decoder=config.pose.baked_decoder)
 
                 # solve + filter + OSC/SteamVR ride on the pose thread
@@ -63,6 +62,7 @@ def main() -> None:
                 from mlbodytracking.output.osc import OSCTrackerSender
                 from mlbodytracking.output.slimevr import SlimeVRFeeder
                 from mlbodytracking.output.steamvr import SteamVRDriver
+                from mlbodytracking.solve.pipeline import Pipeline
                 from mlbodytracking.solve.predict import PosePredictor
                 from mlbodytracking.solve.skeleton import SkeletonSolver, TrackerPose
 
@@ -148,61 +148,13 @@ def main() -> None:
                 threading.Thread(target=_pattern_loop, name="pattern",
                                  daemon=True).start()
 
-                def frame_hook(frame, annotated, stats, raw):
-                    if raw.get("keypoints") is None:
-                        stats["gate"] = "no_person"
-                        telemetry.record({"detected": False,
-                                          "gate": "no_person"})
-                        return annotated, stats
+                pipeline = Pipeline(solver=solver, filters=filters,
+                                    predictor=predictor, sender=sender,
+                                    steamvr=steamvr, slimevr=slimevr,
+                                    telemetry=telemetry, runtime=runtime)
 
-                    t_solve = time.perf_counter()
-                    trackers = solver.solve(raw["keypoints"], raw["kpt2d"],
-                                            raw["frame_w"], raw["frame_h"])
-                    solve_ms = (time.perf_counter() - t_solve) * 1000
-                    flt = runtime.get("filters")
-                    now = time.time()
-                    t_f = time.perf_counter()
-                    if flt is not None:
-                        trackers = flt.apply(trackers, now)
-                    filt_ms = (time.perf_counter() - t_f) * 1000
-                    # predictive compensation: shift poses forward by the
-                    # measured pipeline latency (0 = passthrough)
-                    predict_ms = config.filt.predict_ms
-                    t_p = time.perf_counter()
-                    trackers = predictor.apply(trackers, now, predict_ms)
-                    pred_us = (time.perf_counter() - t_p) * 1e6
-                    stats["predict_ms"] = predict_ms
-                    # hard floor only: really garbage frames are not sent;
-                    # gating on the 133-landmark mean froze the trackers, the
-                    # body_score floor (14 body joints) is the proven variant
-                    osc_ms = steamvr_ms = slimevr_ms = None
-                    gate = "sent"
-                    if (stats.get("body_score") or 0.0) < config.solve.min_mean_score:
-                        gate = "low_score"
-                    else:
-                        if sender:
-                            # VRChat OSC/legacy calibration has no ankle role:
-                            # keep the classic 6-tracker set on this path
-                            t_o = time.perf_counter()
-                            sender.send([t for t in trackers
-                                         if not t.name.endswith("_ankle")])
-                            osc_ms = (time.perf_counter() - t_o) * 1000
-                        if steamvr and solver.last_metric is not None:
-                            t_sv = time.perf_counter()
-                            steamvr.update_trackers(solver.last_metric,
-                                                   config.steamvr.hmd_to_neck_offset)
-                            steamvr_ms = (time.perf_counter() - t_sv) * 1000
-                    if slimevr:
-                        # connection liveness is independent of the gate:
-                        # heartbeats keep the SteamVR trackers alive, but
-                        # tracker data only flows for gated frames
-                        t_sl = time.perf_counter()
-                        slimevr.update(trackers if gate == "sent" else [],
-                                       time.time())
-                        slimevr_ms = (time.perf_counter() - t_sl) * 1000
-                    stats["gate"] = gate
-                    stats["trackers_sent"] = len(trackers) if gate == "sent" else 0
-                    stats["steamvr_connected"] = steamvr.connected if steamvr else False
+                def frame_hook(frame, annotated, stats, raw):
+                    trackers = pipeline.process(raw, stats)
                     stats["trackers"] = [
                         {"name": t.name, "x": round(float(t.position[0]), 3),
                          "y": round(float(t.position[1]), 3),
@@ -211,60 +163,6 @@ def main() -> None:
                          "qy": round(float(t.quat_xyzw[1]), 3),
                          "qz": round(float(t.quat_xyzw[2]), 3),
                          "qw": round(float(t.quat_xyzw[3]), 3)} for t in trackers]
-                    stats["solve_ms"] = round(solve_ms, 1)
-                    stats["filt_ms"] = round(filt_ms, 2)
-                    if osc_ms is not None:
-                        stats["osc_ms"] = round(osc_ms, 2)
-                    if steamvr_ms is not None:
-                        stats["steamvr_ms"] = round(steamvr_ms, 2)
-                    if slimevr_ms is not None:
-                        stats["slimevr_ms"] = round(slimevr_ms, 2)
-                    # decode-to-send latency: the Wi-Fi/capture leg before the
-                    # decode is not visible here (phone-side timestamps are not)
-                    frame_ts = raw.get("frame_ts")
-                    if frame_ts:
-                        e2e = (time.time() - frame_ts) * 1000
-                        stats["e2e_ms"] = round(max(e2e, 0.0), 1)
-                    rec = {"body_score": stats.get("body_score"),
-                           "infer_ms": stats.get("infer_ms"),
-                           "solve_ms": stats.get("solve_ms"),
-                           "filt_ms": stats.get("filt_ms"),
-                           "osc_ms": stats.get("osc_ms"),
-                           "steamvr_ms": stats.get("steamvr_ms"),
-                           "slimevr_ms": stats.get("slimevr_ms"),
-                           "e2e_ms": stats.get("e2e_ms"),
-                           "predict_ms": predict_ms,
-                           "gate": gate,
-                           "trackers_sent": stats["trackers_sent"]}
-                    if trackers:
-                        rec.update({"hip_y": round(float(trackers[0].position[1]), 3),
-                                    "hip_z": round(float(trackers[0].position[2]), 3),
-                                    "r_foot_y": round(float(trackers[2].position[1]), 3)})
-                    telemetry.record(rec)
-
-                    # anthropometry: collect metric skeletons for T-pose
-                    collect = runtime.get("anthro_collect")
-                    if collect is not None:
-                        if (stats.get("body_score") or 0) >= 0.4 \
-                                and solver.last_metric is not None:
-                            collect["frames"].append(solver.last_metric.copy())
-                        collect["frames_n"] = len(collect["frames"])
-                        if (len(collect["frames"]) >= collect["frames_needed"]
-                                or time.time() - collect["started"] > collect["timeout_s"]):
-                            runtime["anthro_collect"] = None
-                            height = runtime["config"].anthro.user_height_m
-                            res = measure_from_frames(collect["frames"],
-                                                      height)
-                            if "error" not in res:
-                                segs = res["segments"]
-                                solver.torso_len_m = segs["torso_len"]
-                                solver.segments_m = dict(segs)
-                                ac = runtime["config"].anthro
-                                ac.segments_m = segs
-                                ac.source = {k: "tpose" for k in segs}
-                                runtime["config"].save()
-                                res["saved"] = True
-                            runtime["anthro_result"] = res
                     return annotated, stats
 
                 pose_worker = PoseWorker(

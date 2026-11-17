@@ -294,28 +294,35 @@ class ScrcpySource:
 
     @property
     def fps(self) -> float:
-        ts = list(self._grab_ts)
+        with self._lock:
+            ts = list(self._grab_ts)
         if len(ts) < 2:
             return 0.0
         span = ts[-1] - ts[0]
         return (len(ts) - 1) / span if span > 0 else 0.0
 
     def actual_size(self) -> tuple[int, int] | None:
-        return self._actual
+        with self._lock:
+            return self._actual
 
     def apply_resolution(self, width: int, height: int) -> None:
         # scrcpy max_size caps the larger side; closing the socket makes the
-        # worker tear down and restart the stream with the new max_size
+        # worker tear down and restart the stream with the new max_size.
+        # Close under the lock: a concurrent _teardown could null _sock right
+        # between the check and the close (audit issue 1.3)
         self.max_size = max(int(width), int(height))
         self._set_state("reconnecting")
-        try:
-            if self._sock is not None:
-                self._sock.close()
-        except OSError:
-            pass
+        with self._lock:
+            sock = self._sock
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
 
     def info(self) -> dict:
-        gaps = sorted(self._gaps)
+        with self._lock:
+            gaps = sorted(self._gaps)
         frame_ms = None
         if gaps:
             n = len(gaps)
@@ -508,17 +515,20 @@ class ScrcpySource:
 
     def _store_frame(self, img) -> None:
         now = time.time()
-        if self._last_arrival:
-            self._gaps.append(now - self._last_arrival)
-        self._last_arrival = now
+        first = False
         with self._lock:
+            if self._last_arrival:
+                self._gaps.append(now - self._last_arrival)
+            self._last_arrival = now
             self._frame = img
             self._ts = now
-        self._actual = (img.shape[1], img.shape[0])
-        self._grab_ts.append(now)
-        if not self._connected:
-            self._connected = True
-            self._set_state("streaming")
+            self._actual = (img.shape[1], img.shape[0])
+            self._grab_ts.append(now)
+            if not self._connected:
+                self._connected = True
+                first = True
+        self._set_state("streaming")
+        if first:
             log.info("scrcpy: streaming %sx%s from %s (%s/%s)",
                      img.shape[1], img.shape[0], self._serial,
                      self._transport, self._mode)
