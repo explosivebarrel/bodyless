@@ -347,6 +347,35 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             return JSONResponse({"error": str(e)[:200]}, status_code=502)
         return {"connected": addr, "output": out}
 
+    @app.get("/api/source/cameras")
+    async def source_cameras():
+        """Phone camera inventory for the source picker (scrcpy list)."""
+        from mlbodytracking.capture.scrcpy import list_cameras
+        cfg = runtime["config"]
+        adb = _adb_for(cfg)
+        serial = cfg.source.device_serial
+        if not serial:
+            try:
+                devs = await asyncio.to_thread(adb.devices)
+                devs = [s for s, st in devs if st == "device"]
+            except Exception as e:
+                return JSONResponse({"error": str(e)[:200]}, status_code=502)
+            if not devs:
+                return JSONResponse({"error": "no adb device attached"},
+                                    status_code=409)
+            if len(devs) > 1:
+                return JSONResponse({"error": "multiple adb devices — "
+                                     "set source.device_serial"},
+                                    status_code=409)
+            serial = devs[0]
+        exe = os.path.join(cfg.source.scrcpy_dir, "scrcpy.exe")
+        try:
+            res = await asyncio.to_thread(list_cameras, exe, serial)
+        except Exception as e:
+            return JSONResponse({"error": str(e)[:200]}, status_code=502)
+        res["serial"] = serial
+        return res
+
     @app.post("/api/source/adb/disconnect")
     async def source_adb_disconnect(request: Request):
         body = await request.json()

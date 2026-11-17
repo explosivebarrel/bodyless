@@ -43,6 +43,45 @@ class StreamDown(RuntimeError):
     """Stream died / never started: tear down and reconnect."""
 
 
+_CAM_LINE = re.compile(
+    r"--camera-id=(\d+)\s+\((\w+),\s+(\d+)x(\d+),\s+fps=\{([^}]*)\},\s+"
+    r"zoom-range=\[([^\]]*)\]\)")
+_SIZE_LINE = re.compile(r"^\s+- (\d+)x(\d+)\s*$")
+
+
+def list_cameras(scrcpy_exe: str, serial: str | None = None) -> dict:
+    """`scrcpy --list-camera-sizes` parsed: cameras with facing, max
+    resolution, supported fps set, zoom range and capture size list."""
+    args = [scrcpy_exe]
+    if serial:
+        args += ["--serial", serial]
+    args.append("--list-camera-sizes")
+    out = subprocess.run(args, capture_output=True, timeout=60)
+    text = (out.stdout + b"\n" + out.stderr).decode(errors="replace")
+    cams: dict[str, dict] = {}
+    order: list[str] = []
+    cur: str | None = None
+    for line in text.splitlines():
+        m = _CAM_LINE.search(line)
+        if m:
+            cur = m.group(1)
+            order.append(cur)
+            cams[cur] = {
+                "id": cur,
+                "facing": m.group(2),
+                "max_resolution": f"{m.group(3)}x{m.group(4)}",
+                "fps": [int(v) for v in m.group(5).split(",") if v.strip()],
+                "zoom_range": [float(v) for v
+                               in m.group(6).split(",") if v.strip()],
+                "sizes": [],
+            }
+            continue
+        m = _SIZE_LINE.match(line)
+        if m and cur is not None:
+            cams[cur]["sizes"].append(f"{m.group(1)}x{m.group(2)}")
+    return {"cameras": [cams[i] for i in order]}
+
+
 class AdbTool:
     """Thin adb.exe wrapper. Always uses scrcpy's bundled adb so we never
     fight a second adb server binary over port 5037."""
@@ -273,7 +312,10 @@ class ScrcpySource:
         return {"kind": self.kind, "state": self._state,
                 "mode": self._mode, "transport": self._transport,
                 "serial": self._serial, "max_size": self.max_size,
-                "max_fps": self.max_fps,
+                "max_fps": self.max_fps, "orientation": self._orientation,
+                "camera_id": self._camera_id,
+                "camera_facing": self._camera_facing,
+                "camera_zoom": self.camera_zoom,
                 "error": self._last_error or None,
                 "opened": self.opened, "fps": round(self.fps, 1)}
 

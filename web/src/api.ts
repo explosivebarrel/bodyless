@@ -29,10 +29,23 @@ export interface SourceInfo {
   serial?: string;
   max_size?: number;
   max_fps?: number;
+  orientation?: number;
+  camera_id?: string;
+  camera_facing?: string;
+  camera_zoom?: number;
   error?: string | null;
   opened?: boolean;
   fps?: number;
   index?: number | null;
+}
+
+export interface PhoneCamera {
+  id: string;
+  facing: string;
+  max_resolution: string;
+  fps: number[];
+  zoom_range: number[];
+  sizes: string[];
 }
 
 export interface SourceConfigState {
@@ -44,6 +57,7 @@ export interface SourceConfigState {
   mode: string;
   camera_facing: string;
   camera_id: string;
+  camera_zoom: number;
   max_size: number;
   max_fps: number;
   orientation: number;
@@ -190,6 +204,8 @@ export const api = {
   anthroMeasure: () => post<{ measuring: boolean; frames_needed: number }>("/api/anthro/measure"),
   sourceSwitch: (patch: Partial<SourceConfigState>) =>
     postJson<{ current: string; info: SourceInfo }>("/api/source/switch", patch),
+  sourceCameras: () =>
+    get<{ cameras: PhoneCamera[]; serial?: string; error?: string }>("/api/source/cameras"),
   adbDevices: () => get<AdbState>("/api/source/adb"),
   adbConnect: (addr: string) =>
     postJson<{ connected: string; output?: string; error?: string }>("/api/source/adb/connect", { addr }),
