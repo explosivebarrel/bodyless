@@ -31,11 +31,20 @@ def _mid(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return (a + b) / 2.0
 
 
+def _slot_ok(pts: np.ndarray, *idxs: int) -> bool:
+    """Mesh detectors fill only the slots they have — unmapped joints stay
+    (0, 0, 0). A segment touching a zero slot is not measurable."""
+    return all(np.linalg.norm(pts[i]) > 1e-6 for i in idxs)
+
+
 def validate_tpose(pts: np.ndarray) -> dict | None:
     """Return {"error": ...} if the skeleton is not a plausible T-pose
-    (arms horizontal, spread outward from the shoulders), else None."""
+    (arms horizontal, spread outward from the shoulders), else None.
+    Arms without wrist slots (some mesh detectors) skip the check."""
     errors = []
     for sh_i, wr_i in ((5, 9), (6, 10)):
+        if not _slot_ok(pts, sh_i, wr_i):
+            continue
         sh, wr = pts[sh_i], pts[wr_i]
         dy = abs(float(wr[1] - sh[1]))
         if dy > 0.15:
@@ -50,13 +59,16 @@ def validate_tpose(pts: np.ndarray) -> dict | None:
 def measure_from_tpose(pts: np.ndarray, user_height_m: float) -> dict:
     """pts: (133,3) world-space median skeleton in T-pose.
     Returns {"segments": {...meters...}, "scale", "h_implied"} or
-    {"error": ...}."""
+    {"error": ...}. Segments whose slots the current detector does not
+    emit (mesh models: no separate heel, etc.) fall back to the priors
+    instead of poisoning the profile with zeros."""
     fail = validate_tpose(pts)
     if fail:
         return fail
 
     shoulder_mid = _mid(pts[5], pts[6])
     hip_mid = _mid(pts[11], pts[12])
+    prior = priors(user_height_m)
     seg = {
         "torso_len": _dist(shoulder_mid, hip_mid),
         "shoulder_w": _dist(pts[5], pts[6]),
@@ -69,6 +81,13 @@ def measure_from_tpose(pts: np.ndarray, user_height_m: float) -> dict:
         "foot_len": ((_dist(pts[19], _mid(pts[17], pts[18]))
                       + _dist(pts[22], _mid(pts[20], pts[21]))) / 2.0),
     }
+    # zero-slot guards (values from unmapped joints are 0-distance garbage)
+    if not _slot_ok(pts, 7, 8):
+        seg["upper_arm"] = prior["upper_arm"]
+    if not _slot_ok(pts, 7, 8, 9, 10):
+        seg["forearm"] = prior["forearm"]
+    if not _slot_ok(pts, 17, 18, 19, 20, 21, 22):
+        seg["foot_len"] = prior["foot_len"]
 
     # In standard biomechanics (Drillis-Contini):
     # shoulder line sits at 0.818*H, ankle joint sits at ~0.039*H.

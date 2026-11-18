@@ -47,7 +47,17 @@ SMPLX_JOINTS = {
 
 # COCO-WholeBody slot -> SMPL-X index. world_pts contract (solve/contracts):
 # metric camera-space (133, 3) in these slots, so MeshSolver is source-agnostic
-_SLOT_FROM_SMPLX = {5: 16, 6: 17, 11: 1, 12: 2, 13: 4, 14: 5, 15: 7, 16: 8}
+# arms + toe slots feed the anthropometry T-pose measure (forearm/
+# upper_arm/foot_len read elbows/wrists/toes) and the preview arm drawing
+_SLOT_FROM_SMPLX = {
+    5: 16, 6: 17,            # shoulders
+    7: 18, 8: 19,            # elbows
+    9: 20, 10: 21,           # wrists
+    11: 1, 12: 2,            # hips
+    13: 4, 14: 5,            # knees
+    15: 7, 16: 8,            # ankles
+    17: 11, 20: 10,          # big toes (SMPL-X foot tip)
+}
 
 
 def to_slot_layout(j3d127: np.ndarray) -> np.ndarray:

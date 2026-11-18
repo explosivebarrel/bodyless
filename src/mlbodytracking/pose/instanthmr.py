@@ -43,15 +43,21 @@ IHMR_REPO = os.environ.get(
 # COCO-WholeBody slots of the world_pts contract
 MHR_TO_SLOTS = {
     "left_shoulder": 5, "right_shoulder": 6,
+    "left_elbow": 7, "right_elbow": 8,
+    "left_wrist": 9, "right_wrist": 10,
     "left_hip": 11, "right_hip": 12,
     "left_knee": 13, "right_knee": 14,
     "left_ankle": 15, "right_ankle": 16,
+    # toes feed the anthropometry foot length + draw the feet hints
+    "right_big_toe_tip": 17, "right_heel": 19,
+    "left_big_toe_tip": 20, "left_heel": 22,
 }
 
 # stick figure over the slot joints (COCO-WholeBody indices of the
-# world_pts contract): shoulders, torso, legs
-_SLOT_EDGES = [(5, 6), (5, 11), (6, 12), (11, 12), (11, 13), (13, 15),
-               (12, 14), (14, 16)]
+# world_pts contract): arms, torso, legs
+_SLOT_EDGES = [(5, 6), (5, 11), (6, 12), (11, 12),
+               (5, 7), (7, 9), (6, 8), (8, 10),
+               (11, 13), (13, 15), (12, 14), (14, 16)]
 _SLOT_JOINTS = sorted({i for e in _SLOT_EDGES for i in e})
 
 

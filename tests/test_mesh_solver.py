@@ -172,3 +172,43 @@ def test_floor_overlay_projection():
     img2 = np.zeros((720, 1280, 3), dtype=np.uint8)
     assert draw_floor_geometry(img2, NoGeom()) is img2
     assert not (img2 > 0).any()     # nothing drawn without geometry
+
+
+def test_multihmr_slot_layout_arms_and_toes():
+    """to_slot_layout must fill the arm/toe slots the anthropometry T-pose
+    measure reads (elbows 7/8, wrists 9/10, big toes 17/20) — with the
+    8-slot mapping they were zeros and forearm/upper_arm measured 0/2.33."""
+    from mlbodytracking.pose.multihmr import to_slot_layout, SMPLX_JOINTS
+    j127 = np.zeros((127, 3))
+    j127[18] = (0.1, 0.2, 2.5)   # SMPL-X l_elbow
+    j127[21] = (0.3, 0.4, 2.4)   # SMPL-X r_wrist
+    j127[11] = (0.5, 0.6, 2.3)   # SMPL-X r_foot (toe)
+    m = to_slot_layout(j127)
+    assert np.allclose(m[7], [0.1, 0.2, 2.5])    # slot 7 = l_elbow
+    assert np.allclose(m[10], [0.3, 0.4, 2.4])   # slot 10 = r_wrist
+    assert np.allclose(m[17], [0.5, 0.6, 2.3])   # slot 17 = r_bigtoe
+
+
+def test_anthro_tpose_zero_slots_fall_back_to_priors():
+    """A mesh skeleton with zero arm/toe slots must not poison the profile:
+    upper_arm/forearm/foot_len fall back to priors (the 2.33 m upper arm
+    bug was shoulder->origin distance through a zero elbow slot)."""
+    from mlbodytracking.solve.anthro import measure_from_tpose
+    wp = np.zeros((133, 3))
+    # standing T-pose from the body slots only (arms/toes unmapped = 0)
+    z = 2.5
+    def pt(x, h):
+        return np.array([x, 1.2 - h, z])
+    wp[5] = pt(-0.25, 1.45); wp[6] = pt(0.25, 1.45)
+    wp[11] = pt(-0.10, 0.95); wp[12] = pt(0.10, 0.95)
+    wp[13] = pt(-0.11, 0.50); wp[14] = pt(0.11, 0.50)
+    wp[15] = pt(-0.11, 0.07); wp[16] = pt(0.11, 0.07)
+    res = measure_from_tpose(wp, user_height_m=1.80)
+    assert "error" not in res
+    seg = res["segments"]
+    # prior fallbacks ride the same uniform body scale as measured segments
+    scale = res["scale"]
+    assert seg["forearm"] == round(round(0.146 * 1.80, 4) * scale, 4)
+    assert seg["foot_len"] == round(round(0.152 * 1.80, 4) * scale, 4)
+    assert seg["upper_arm"] == round(round(0.186 * 1.80, 4) * scale, 4)
+    assert 0.3 < seg["torso_len"] < 0.7
