@@ -30,9 +30,12 @@ export function DebugPanel({
         </button>
         <button
           onClick={() => api.debugRecord(!(telemetry?.recording ?? false))
-            .then(() => toast(
-              telemetry?.recording ? "recording stopped" : "recording started",
-              "ok"))
+            .then((r) => toast(
+              (r as { error?: string })?.error
+                ? String((r as { error?: string }).error)
+                : telemetry?.recording ? "recording stopped"
+                                       : "recording started",
+              (r as { error?: string })?.error ? "error" : "ok"))
             .catch((e) => toast(String(e), "error"))}
         >
           Record: {telemetry?.recording ? "on" : "off"}

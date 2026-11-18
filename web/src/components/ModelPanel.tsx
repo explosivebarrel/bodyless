@@ -67,7 +67,7 @@ export const ModelPanel = memo(function ModelPanel({
   const selected = models?.find((m) => m.file === currentBase);
 
   const run = (label: string, fn: () => Promise<unknown>,
-               after?: () => Promise<unknown>) => {
+               after?: (r: unknown) => Promise<unknown> | unknown) => {
     if (busyRef.current) {
       toast(`wait — ${busyRefLabel.current} still applying`, "error");
       return;
@@ -76,8 +76,14 @@ export const ModelPanel = memo(function ModelPanel({
     busyRef.current = true;
     setBusy(true);
     fn()
-      .then(() => (after ? after() : null))
-      .then(() => toast(`${label}: applied`, "ok"))
+      .then((r) => (after ? after(r) : r))
+      // the endpoints report applied=false when pose is disabled or a mesh
+      // detector holds the model slot — the toast must not lie about it
+      .then((r) => {
+        const applied = (r as { applied?: boolean })?.applied ?? true;
+        toast(`${label}: ${applied ? "applied" : "saved (needs restart / detector switch)"}`,
+              applied ? "ok" : "error");
+      })
       .catch((e) => toast(`${label}: ${e}`, "error"))
       .finally(() => {
         busyRef.current = false;
