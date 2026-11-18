@@ -1,7 +1,7 @@
 import { api } from "../api";
 import type { TelemetryState, TimingBlock } from "../api";
 import { toast } from "../toast";
-import { Fragment } from "react";
+import { Fragment, memo } from "react";
 import { Panel } from "./Panel";
 import { TelemetryCharts } from "./TelemetryCharts";
 
@@ -59,7 +59,11 @@ export function DebugPanel({
   );
 }
 
-export function TelemetryPanel({
+/** memo: status frames arrive at 20 Hz and the server rebuilds the timing
+ * object every frame — without the comparator the charts re-render at 20 Hz
+ * over the whole ring buffer (the UI jank source). Records are stable
+ * between 5 Hz coalesced batches, timing only matters when values change. */
+export const TelemetryPanel = memo(function TelemetryPanel({
   telemetry, timing, collapsible = true, defaultOpen = true,
 }: {
   telemetry: TelemetryState | null;
@@ -94,4 +98,8 @@ export function TelemetryPanel({
       </div>
     </Panel>
   );
-}
+}, (a, b) =>
+  a.telemetry === b.telemetry
+  && JSON.stringify(a.timing) === JSON.stringify(b.timing)
+  && a.collapsible === b.collapsible
+  && a.defaultOpen === b.defaultOpen);

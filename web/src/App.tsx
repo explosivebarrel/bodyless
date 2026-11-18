@@ -33,6 +33,10 @@ export default function App() {
   // the client keeps the rolling buffer the charts render
   const [telRecords, setTelRecords] = useState<TelemetryRecord[]>([]);
   const lastSeq = useRef(0);
+  // charts don't need 20 Hz: increments coalesce in a pending buffer and
+  // flush at 5 Hz — every flush re-renders all sparklines over the ring
+  const pendingTel = useRef<TelemetryRecord[]>([]);
+  const flushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // a server restart restarts seq at 1 — on a fresh connection, drop the
   // buffer and the seq watermark or every new record is filtered out and
   // the charts freeze until a page reload
@@ -40,6 +44,11 @@ export default function App() {
   useEffect(() => {
     if (up && !wasUp.current) {
       lastSeq.current = 0;
+      pendingTel.current = [];
+      if (flushTimer.current != null) {
+        clearTimeout(flushTimer.current);
+        flushTimer.current = null;
+      }
       setTelRecords([]);
     }
     wasUp.current = up;
@@ -52,7 +61,18 @@ export default function App() {
       lastSeq.current, ...inc.records.map((r) => r.seq ?? 0),
     );
     if (fresh.length > 0) {
-      setTelRecords((prev) => [...prev, ...fresh].slice(-TEL_BUFFER_MAX));
+      pendingTel.current.push(...fresh);
+      if (flushTimer.current == null) {
+        flushTimer.current = setTimeout(() => {
+          flushTimer.current = null;
+          const batch = pendingTel.current;
+          pendingTel.current = [];
+          if (batch.length > 0) {
+            setTelRecords((prev) => [...prev, ...batch]
+              .slice(-TEL_BUFFER_MAX));
+          }
+        }, 200);
+      }
     }
   }, [status]);
 
@@ -88,10 +108,12 @@ export default function App() {
     : null, [status?.camera.width, status?.camera.height,
             status?.camera.requested]);
 
-  const telemetry: TelemetryState = {
-    records: telRecords,
-    recording: status?.telemetry.recording ?? false,
-  };
+  const telRecording = status?.telemetry.recording ?? false;
+  // stable identity between record batches: memoized panels compare refs
+  const telemetry: TelemetryState = useMemo(
+    () => ({ records: telRecords, recording: telRecording }),
+    [telRecords, telRecording],
+  );
   const trackers = pose?.trackers ?? [];
 
   return (

@@ -67,3 +67,21 @@ def test_telemetry_records_carry_time(tmp_path):
     assert recs and all("t" in r for r in recs)
     assert all(isinstance(r["t"], (int, float)) and r["t"] <= time.time() + 5
                for r in recs)
+
+
+def test_percentiles_cached_but_fresh():
+    """percentiles() is called from the 20 Hz WS loop — it must serve a
+    1 s cache, yet reflect new records once the cache expires."""
+    from mlbodytracking.debug import Telemetry
+    tel = Telemetry()
+    for v in (10.0, 20.0, 30.0):
+        tel.record({"infer_ms": v})
+    p1 = tel.percentiles()
+    assert p1["infer_ms"]["p50"] == 20.0
+    # within the cache window: same dict identity, no recompute
+    assert tel.percentiles() is p1
+    tel.record({"infer_ms": 40.0})
+    assert tel.percentiles() is p1  # still cached
+    tel._pct_at = 0.0  # expire the cache
+    p2 = tel.percentiles()
+    assert p2 is not p1 and p2["infer_ms"]["p50"] == 30.0

@@ -7,8 +7,8 @@ import pytest
 from scipy.spatial.transform import Rotation as Rot
 
 from mlbodytracking.output.slimevr import (
-    PACKET_POSITION, PACKET_ROTATION, SlimeVRFeeder, TRACKER_MAP,
-    quat_to_slimevr, vec_to_slimevr)
+    PACKET_HANDSHAKE, PACKET_POSITION, PACKET_ROTATION, SlimeVRFeeder,
+    TRACKER_MAP, quat_to_slimevr, vec_to_slimevr)
 from mlbodytracking.solve.skeleton import TrackerPose
 
 HOLE = BlockingIOError()
@@ -125,6 +125,41 @@ def test_untrusted_handshake_fails_cleanly():
     feeder.update([], t=1.1)
     assert all(struct.unpack(">i", d[:4])[0] != PACKET_ROTATION
                for d in fake2.sent)
+
+
+def test_handshake_never_blocks_frame_loop():
+    """update() must fire-and-forget the handshake: with the server absent
+    it returns fast (the old connect() slept up to 2 s inside
+    pipeline.process_frame — the whole frame loop froze every 3 s)."""
+    import time as _t
+    feeder = SlimeVRFeeder(mac="01:02:03:04:05:06")
+    feeder._sock = FakeSock()   # server absent: no response ever
+    t0 = _t.monotonic()
+    feeder.update([], 1.0)      # within the 3 s retry window: nothing yet
+    feeder.update([], 3.0)      # window elapsed: fires handshake
+    feeder.update([], 3.03)     # within retry window: nothing
+    feeder.update([], 6.5)      # window elapsed: re-fire
+    assert _t.monotonic() - t0 < 0.5
+    assert feeder.connected is False
+    hs = [d for d in feeder._sock.sent
+          if struct.unpack(">i", d[:4])[0] == PACKET_HANDSHAKE]
+    assert len(hs) == 2  # t=3.0 and t=6.5 only
+
+
+def test_handshake_completes_on_next_frame():
+    """The server reply lands after the send frame; a later update() must
+    promote to connected and register the sensors — no blocking wait."""
+    feeder = SlimeVRFeeder(mac="01:02:03:04:05:06")
+    magic = b"\x03Hey OVR =D 5" + b"\x00" * 52
+    fake = FakeSock()
+    feeder._sock = fake
+    feeder.update([], 3.0)          # handshake sent, reply not there yet
+    assert feeder.connected is False
+    fake._recv.append(magic)        # server answers between frames
+    feeder.update([], 3.03)
+    assert feeder.connected is True
+    infos = [d for d in fake.sent if struct.unpack(">i", d[:4])[0] == 15]
+    assert len(infos) == len(TRACKER_MAP)
 
 
 def test_tracker_map_has_ankle_slots():

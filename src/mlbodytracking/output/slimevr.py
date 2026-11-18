@@ -166,12 +166,25 @@ class SlimeVRFeeder:
 
     def update(self, trackers, t: float) -> None:
         """Send rotation+position for every mapped tracker. Reconnects if
-        the handshake never happened or the server went silent too long."""
+        the handshake never happened or the server went silent too long.
+
+        Non-blocking: connect() used to sleep up to 2 s inside
+        pipeline.process_frame — with SlimeVR offline the whole frame loop
+        (preview, WS, OSC) froze for 2 s every 3 s. Now the handshake is
+        fire-and-forget and the response is picked up on the next frames."""
         if not self.connected:
-            if t - self._last_connect_try < 3.0:
-                return
-            self._last_connect_try = t
-            if not self.connect():
+            if self._pump_rx(expect_handshake=True):
+                self.connected = True
+                for _name, (sid, pos) in TRACKER_MAP.items():
+                    self._send(PACKET_SENSOR_INFO,
+                               self.sensor_info_payload(sid, pos))
+                log.info("slimevr: connected to %s:%s as %s (%s trackers)",
+                         self.host, self.port, self.mac, len(TRACKER_MAP))
+            else:
+                if t - self._last_connect_try >= 3.0:
+                    self._last_connect_try = t
+                    self._packet_number = 0
+                    self._send(PACKET_HANDSHAKE, self.handshake_payload())
                 return
         self._pump_rx()
         # liveness: the server pings regularly; silence means it restarted

@@ -36,6 +36,8 @@ class Telemetry:
         self._seq = 0
         self._jsonl_path = jsonl_path
         self.recorded_frames = 0
+        self._pct_cache: dict | None = None
+        self._pct_at = 0.0
         if jsonl_path:
             os.makedirs(os.path.dirname(jsonl_path) or ".", exist_ok=True)
             self._fh = open(jsonl_path, "a", encoding="utf-8")
@@ -61,7 +63,14 @@ class Telemetry:
                                 "osc_ms", "slimevr_ms", "steamvr_ms",
                                 "e2e_ms")) -> dict[str, dict]:
         """p1/p50/p90/p99 over the ring buffer, skipping zero values (the
-        motion gate records infer_ms=0 for skipped frames)."""
+        motion gate records infer_ms=0 for skipped frames).
+
+        Cached for 1 s: the status WebSocket builds its payload on the event
+        loop at 20 Hz and sorting 7 keys over the full ring every frame is
+        wasted work — the numbers only move as the ring rolls."""
+        now = time.monotonic()
+        if self._pct_cache is not None and now - self._pct_at < 1.0:
+            return self._pct_cache
         with self._lock:
             items = list(self._buf)
         out: dict[str, dict] = {}
@@ -76,6 +85,8 @@ class Telemetry:
                         "p90": round(vals[int(n * 0.90)], 1),
                         "p99": round(vals[min(n - 1, int(n * 0.99))], 1),
                         "n": n}
+        self._pct_cache = out
+        self._pct_at = now
         return out
 
     def since(self, seq: int) -> list[dict]:

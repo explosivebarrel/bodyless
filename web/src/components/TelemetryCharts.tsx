@@ -33,11 +33,15 @@ const W = 240, H = 56;
 
 function MiniChart({ m, records }: { m: Metric; records: TelemetryRecord[] }) {
   const pts: { x: number; v: number }[] = [];
+  // decimate: the chart is 240px wide — >180 points are invisible anyway,
+  // and every extra point is a path-string segment rebuilt per render
+  const step = Math.max(1, Math.ceil(records.length / 180));
   // Telemetry.record stamps wall-clock t on every record — time-based x
   const t0 = records[0]?.t;
   const t1 = records[records.length - 1]?.t;
   const timed = t0 != null && t1 != null && t1 > t0;
   records.forEach((r, i) => {
+    if (i % step !== 0 && i !== records.length - 1) return;
     const v = (r as unknown as Record<string, number | undefined>)[m.key];
     if (v == null) return;
     const x = timed
