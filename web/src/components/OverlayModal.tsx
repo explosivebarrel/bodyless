@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api, type OverlayStyle } from "../api";
 import { toast } from "../toast";
 import { Modal } from "./Modal";
@@ -14,9 +14,11 @@ export function OverlayModal({
   onClose: () => void;
   onApplied: (o: OverlayStyle) => void;
 }) {
+  // draft initialized on mount only: status.overlay is a fresh object every
+  // WS frame (20 Hz) — syncing from props would wipe the user's edits
+  // before they can hit Apply
   const [draft, setDraft] = useState<OverlayStyle>(overlay);
   const [busy, setBusy] = useState(false);
-  useEffect(() => setDraft(overlay), [overlay]);
 
   const set = (k: keyof OverlayStyle, v: string | number) =>
     setDraft((d) => ({ ...d, [k]: v }));

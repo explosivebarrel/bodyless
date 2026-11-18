@@ -255,7 +255,7 @@ export default function App() {
         <OverlayModal
           overlay={status.overlay}
           onClose={() => setShowOverlayCfg(false)}
-          onApplied={() => setShowOverlayCfg(false)}
+          onApplied={() => { /* stay open: keep tuning, toast confirms */ }}
         />
       )}
     </div>
