@@ -142,6 +142,7 @@ class MultiHMRDetector:
             providers=providers)
         log.info("Multi-HMR ORT engine=%s provider=%s", self.engine,
                  self._sess_a.get_providers()[0])
+        self._warmup()
         if not self._weights_released:
             # the graphs carry the backbone/head weights now — drop the
             # torch copies (~1.2 GB VRAM); smpl_layer stays (LBS runs in it)
@@ -151,6 +152,24 @@ class MultiHMRDetector:
             import torch
             torch.cuda.empty_cache()
             self._weights_released = True
+
+    def _warmup(self):
+        """One dummy forward through both graphs (black frame): TRT engines
+        pay arena/allocator setup on their first call — keep it off the
+        first real frame."""
+        try:
+            import torch
+            x = np.zeros((1, 3, self._img_size, self._img_size), np.float32)
+            z, scores = self._sess_a.run(None, {"image": x})
+            g = scores.shape[-1]
+            row = np.array([g // 2], np.int64)
+            col = np.array([g // 2], np.int64)
+            rotvec, betas, expression, dist, loc = self._sess_b.run(
+                None, {"z_tokens": z, "det_row": row, "det_col": col})
+            self._smpl_forward(rotvec, betas, expression, dist, loc)
+            torch.cuda.empty_cache()
+        except Exception:
+            log.exception("Multi-HMR engine warmup failed (non-fatal)")
 
     def _make_K(self, device):
         import torch

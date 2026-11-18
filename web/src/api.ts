@@ -146,6 +146,7 @@ export interface SolveStatus {
   leg_dz_max_m?: number;
   strategy?: string;
   kin_z_prior?: number | null;
+  kin_flip_deg?: number | null;
   detector?: string;
   detector_engine?: string;
 }

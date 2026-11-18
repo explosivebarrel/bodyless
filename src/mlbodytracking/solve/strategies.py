@@ -23,7 +23,8 @@ def build_solver(cfg_solve, anthro, strategy: str) -> SolverStrategy:
     from mlbodytracking.solve.skeleton import SkeletonSolver
 
     if strategy == "keypoint_dz":
-        solver = SkeletonSolver()
+        solver = SkeletonSolver(
+            ground_constraint=getattr(cfg_solve, "ground_constraint", True))
         solver.apply_config(cfg_solve)
         solver.torso_len_m = anthro.segments_m.get("torso_len")
         solver.segments_m = dict(anthro.segments_m)

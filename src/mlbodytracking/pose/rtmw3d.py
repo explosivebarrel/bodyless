@@ -151,6 +151,7 @@ class RTMW3D:
         if engine == "tensorrt":
             self._apply_trt(trt_model_path or model_path, trt_cache_dir)
         self.providers = self._session_providers()
+        self._warmup_trt()
 
         # motion gate state
         self.motion_gate_enabled = motion_gate_enabled
@@ -172,6 +173,25 @@ class RTMW3D:
             sess = getattr(getattr(self.tracker, name, None), "session", None)
             out[name] = sess.get_providers()[0] if sess is not None else None
         return out
+
+    def _warmup_trt(self) -> None:
+        """One dummy pose inference at startup: even with a cached engine the
+        first TRT call pays arena/allocator setup that would otherwise land
+        on the first real frame. Black input -> garbage keypoints, discarded."""
+        sess = getattr(getattr(self.tracker, "pose_model", None), "session",
+                       None)
+        if sess is None or "TensorrtExecutionProvider" not in \
+                sess.get_providers()[0]:
+            return
+        inp = sess.get_inputs()[0]
+        shape = [d if isinstance(d, int) else 1 for d in inp.shape]
+        try:
+            t0 = time.perf_counter()
+            sess.run(None, {inp.name: np.zeros(shape, np.float32)})
+            log.info("TRT warmup done in %.1f s",
+                     time.perf_counter() - t0)
+        except Exception:
+            log.exception("TRT warmup inference failed (non-fatal)")
 
     def _apply_trt(self, onnx_path: str, cache_dir: str) -> None:
         """Swap the pose model's session to the TensorRT EP. The detector is

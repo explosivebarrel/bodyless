@@ -174,6 +174,8 @@ export default function App() {
           dzGain={solve?.dz_gain}
           legDzGain={solve?.leg_dz_gain}
           legDzMax={solve?.leg_dz_max_m}
+          kinZPrior={solve?.kin_z_prior}
+          kinFlipDeg={solve?.kin_flip_deg}
         />
         <MemoFiltering
           enabled={status?.filter?.enabled}

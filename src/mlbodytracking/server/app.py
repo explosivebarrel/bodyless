@@ -277,6 +277,10 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             "dz_gain": (0.5, 4.0),
             "leg_dz_gain": (0.0, 2.0),
             "leg_dz_max_m": (0.05, 1.0),
+            # kinematic strategy: NN-z weak-prior weight and the flip
+            # threshold angle (both read live by solve_obs)
+            "kin_z_prior": (0.0, 1.0),
+            "kin_flip_deg": (5.0, 60.0),
         }
         applied = {}
         if "hip_height_m" in body:
@@ -920,6 +924,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                        "leg_dz_max_m": getattr(sv, "leg_dz_max_m", 0.4),
                        "strategy": getattr(sv, "strategy", "keypoint_dz"),
                        "kin_z_prior": getattr(sv, "kin_z_prior", None),
+                       "kin_flip_deg": getattr(sv, "kin_flip_deg", None),
                        "detector": cfg.pose.detector,
                        "detector_engine": cfg.pose.detector_engine}
                       )((runtime or {}).get("solver") or solver)

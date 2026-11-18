@@ -39,6 +39,9 @@ from pathlib import Path
 
 import numpy as np
 
+import cv2
+import re
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -322,6 +325,196 @@ def do_bench(model, kwargs, sess_a, sess_b, engine="cuda", runs=20):
     return 0
 
 
+def collect_calibration_frames(img_size, limit=32):
+    """Spread a few preprocessed frames over every footage clip — enough
+    for MinMax-symmetric activation ranges (absmax), cheap and biased to
+    our real camera domain."""
+    import glob as _glob
+    frames = []
+    for video in sorted(_glob.glob(str(ROOT / "assets/test/actions_footage/*.mkv"))):
+        cap = cv2.VideoCapture(video)
+        n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        step = max(n // 4, 1)
+        for pos in range(0, n, step):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, pos)
+            ok, bgr = cap.read()
+            if ok:
+                frames.append(preprocess(bgr, img_size)[None])
+            if len(frames) >= limit:
+                break
+        cap.release()
+        if len(frames) >= limit:
+            break
+    return frames
+
+
+def attention_matmul_nodes(graph_path):
+    """Names of the two per-block attention batched MatMuls (QK^T and AV).
+    Their activations are [1,16,4096,4096] — quantizing them explodes the
+    calibrator's memory AND int8 hurts attention accuracy most; the GEMM
+    projections + MLP (qkv/proj/fc1/fc2, ~60% of FLOPs) are the int8
+    targets. TRT runs the excluded region in fp16."""
+    import onnx
+    import re
+    m = onnx.load(graph_path, load_external_data=False)
+    pat = re.compile(r"^/backbone/blocks\.\d+/attn/MatMul(_\d+)?$")
+    return [n.name for n in m.graph.node
+            if n.op_type == "MatMul" and pat.match(n.name)]
+
+
+def calibrate_absmax_torch(model, img_size, limit=16):
+    """absmax of every nn.Linear input activation over footage frames —
+    torch hooks during CUDA forwards. (The ORT MinMax calibrator OOMs on
+    this graph: its augmented model retains full-size min/max tensors for
+    every instrumented input while fp32 attention churns 1 GB transients;
+    a plain torch forward fits.)"""
+    import torch
+    stats: dict[str, float] = {}
+    hooks = []
+
+    def mk_hook(path):
+        def hook(_mod, inp):
+            v = float(inp[0].detach().abs().max().item())
+            stats[path] = max(stats.get(path, 0.0), v)
+        return hook
+
+    for path, mod in model.named_modules():
+        if isinstance(mod, torch.nn.Linear):
+            hooks.append(mod.register_forward_pre_hook(mk_hook(path)))
+    was_training = model.training
+    model.eval()
+    try:
+        for i, f in enumerate(collect_calibration_frames(img_size,
+                                                         limit=limit)):
+            x = torch.from_numpy(f).cuda()
+            with torch.no_grad():
+                # det_thresh above the sigmoid clamp -> no detections ->
+                # early return after the backbone (all Linear hooks fired)
+                model(x, is_training=False, nms_kernel_size=1, det_thresh=1.1,
+                      K=make_K(img_size, "cuda"))
+            print(f"  calib frame {i + 1}/{limit}")
+    finally:
+        for h in hooks:
+            h.remove()
+        model.train(was_training)
+    # the ONNX node names skip the hub-ViT 'encoder' level:
+    # /backbone/blocks.0/attn/qkv/MatMul vs module backbone.encoder.blocks...
+    aliased = dict(stats)
+    for path, v in stats.items():
+        aliased[path.replace(".encoder.", ".")] = v
+    return aliased
+
+
+def node_to_module(node_name: str) -> str | None:
+    """/backbone/blocks.0/attn/qkv/MatMul -> backbone.blocks.0.attn.qkv."""
+    return re.sub(r"/(MatMul(_\d+)?|Gemm(_\d+)?)$", "", node_name) \
+        .lstrip("/").replace("/", ".")
+
+
+def quantize_graph_int8(src_path: Path, dst_path: Path, ranges: dict,
+                        exclude: list[str]):
+    """Insert symmetric INT8 Q/DQ pairs around the non-attention GEMMs:
+    per-tensor scale on the input activation, per-output-channel scale on
+    the weight (dequantized weight == original, so any fp32 fallback stays
+    exact). TRT folds Q/DQ into int8 kernels; ORT CUDA dequantizes."""
+    import onnx
+    from onnx import helper, numpy_helper
+
+    m = onnx.load(str(src_path))
+    g = m.graph
+    init_names = {i.name for i in g.initializer}
+    produced = {o: n for n in g.node for o in n.output}
+    plan: dict[str, list] = {}
+    n_q = 0
+
+    for n in g.node:
+        if n.op_type not in ("MatMul", "Gemm") or n.name in exclude:
+            continue
+        mod = node_to_module(n.name)
+        if mod not in ranges:
+            continue
+        chains = []
+        # activation input (index 0; index 1 is the weight side)
+        a_in = n.input[0]
+        if a_in not in init_names:
+            scale = numpy_helper.from_array(
+                np.float32([ranges[mod] / 127.0]), f"{n.name}_ascale")
+            zp = numpy_helper.from_array(np.int8([0]), f"{n.name}_azp")
+            tq, tdq = f"{n.name}_aq", f"{n.name}_adq"
+            chains += [
+                helper.make_node("QuantizeLinear",
+                                 [a_in, scale.name, zp.name], [tq],
+                                 name=f"{n.name}_q"),
+                helper.make_node("DequantizeLinear",
+                                 [tq, scale.name, zp.name], [tdq],
+                                 name=f"{n.name}_dq"),
+            ]
+            g.initializer.extend([scale, zp])
+            n.input[0] = tdq
+            n_q += 1
+        # weight input (index 1): traced nn.Linear is MatMul(Act, Transpose(W));
+        # per-out-channel scale along the transposed weight's last axis
+        w_in = n.input[1]
+        prod = produced.get(w_in)
+        if prod is not None and prod.op_type == "Transpose":
+            w = numpy_helper.to_array(inits[prod.input[0]])  # [out, in]
+            per_ch = (np.abs(w).max(axis=1) / 127.0).astype(np.float32)
+            scale = numpy_helper.from_array(per_ch, f"{n.name}_wscale")
+            zp = numpy_helper.from_array(
+                np.zeros(len(per_ch), np.int8), f"{n.name}_wzp")
+            tq, tdq = f"{n.name}_wq", f"{n.name}_wdq"
+            chains += [
+                helper.make_node("QuantizeLinear",
+                                 [prod.output[0], scale.name, zp.name], [tq],
+                                 axis=1, name=f"{n.name}_wqn"),
+                helper.make_node("DequantizeLinear",
+                                 [tq, scale.name, zp.name], [tdq],
+                                 axis=1, name=f"{n.name}_wdqn"),
+            ]
+            g.initializer.extend([scale, zp])
+            n.input[1] = tdq
+            n_q += 1
+        if chains:
+            plan[n.name] = chains
+
+    # rebuild in topological order: each chain reads tensors produced
+    # before its consumer and is consumed only by it
+    ordered = []
+    for n in g.node:
+        ordered.extend(plan.pop(n.name, []))
+        ordered.append(n)
+    del g.node[:]
+    g.node.extend(ordered)
+
+    onnx.save(m, str(dst_path))
+    print(f"INT8 graph: {n_q} Q/DQ pairs -> {dst_path.name}")
+
+
+def do_int8(img_size, model):
+    """Static INT8 QDQ quantization of the backbone's GEMMs (qkv/proj/
+    fc1/fc2). Ranges from torch-hook calibration (the ORT MinMax calibrator
+    OOMs on this graph), then direct Q/DQ graph surgery."""
+    exclude = attention_matmul_nodes(str(OUT_DIR / "backbone.onnx"))
+    print(f"INT8: excluding {len(exclude)} attention MatMuls")
+
+    was_cpu = next(model.parameters()).device.type == "cpu"
+    if was_cpu:
+        model = model.cuda()
+    t0 = time.perf_counter()
+    try:
+        ranges = calibrate_absmax_torch(model, img_size)
+    finally:
+        if was_cpu:
+            model.cpu()
+        import gc
+        gc.collect()
+        torch.cuda.empty_cache()
+    print(f"ranges for {len(ranges)} linears in "
+          f"{time.perf_counter() - t0:.0f}s")
+    quantize_graph_int8(OUT_DIR / "backbone.onnx",
+                        OUT_DIR / "backbone.int8.onnx", ranges, exclude)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--fp16", action="store_true",
@@ -334,6 +527,14 @@ def main():
                     help="ORT provider for --check/--bench")
     ap.add_argument("--force", action="store_true",
                     help="re-export even when the .onnx files exist")
+    ap.add_argument("--int8", action="store_true",
+                    help="static INT8 QDQ quantization of the backbone "
+                         "(MinMax-symmetric calibration on footage frames, "
+                         "CUDA) -> backbone.int8.onnx; TRT runs it mixed "
+                         "int8/fp16")
+    ap.add_argument("--quant", default="", choices=["", ".int8"],
+                    help="graph suffix for --check/--bench (e.g. "
+                         "--quant .int8 --engine tensorrt)")
     ap.add_argument("--check", action="store_true",
                     help="j3d parity ONNX vs PyTorch on a footage frame")
     ap.add_argument("--bench", action="store_true",
@@ -346,13 +547,17 @@ def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     model, kwargs = load_torch_model()
     img_size = kwargs["img_size"]
-    model = model.cuda()
+    graphs_exist = (OUT_DIR / "backbone.onnx").exists() \
+        and (OUT_DIR / "head.onnx").exists()
+    # torch CUDA copy is only needed for export and the PyTorch reference —
+    # keep it off the GPU for pure graph post-processing (--optimize/--int8)
+    if args.force or not graphs_exist or args.check or args.bench:
+        model = model.cuda()
     g = img_size // model.patch_size
     print(f"img_size={img_size} patch={model.patch_size} grid={g}x{g} "
           f"num_betas={kwargs.get('num_betas')}")
 
-    if not args.force and (OUT_DIR / "backbone.onnx").exists() \
-            and (OUT_DIR / "head.onnx").exists():
+    if not args.force and graphs_exist:
         print("graphs exist — skipping export (use --force to re-export)")
     else:
         bb = BackboneGraph(model, nms_kernel_size=1).eval()
@@ -376,6 +581,9 @@ def main():
         for stem in ("backbone", "head"):
             p = OUT_DIR / f"{stem}.onnx"
             print(f"exported {p.name} ({p.stat().st_size / 1e6:.0f} MB)")
+
+    if args.int8:
+        do_int8(img_size, model)
 
     if args.optimize:
         from onnxruntime.transformers.optimizer import optimize_model
@@ -418,7 +626,8 @@ def main():
             # export — the transformers-optimizer bakes NCHWc layout ops
             # that crash the TRT builder
             order = ((f"{stem}.opt.onnx", f"{stem}.onnx") if
-                     args.engine == "cuda" else (f"{stem}.onnx",))
+                     args.engine == "cuda"
+                     else (f"{stem}{args.quant}.onnx", f"{stem}.onnx"))
             for name in order:
                 if not (OUT_DIR / name).exists():
                     continue

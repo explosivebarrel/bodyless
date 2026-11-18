@@ -12,12 +12,15 @@ const GEOM_LABELS: Record<string, string> = {
   dz_gain: "dz gain",
   leg_dz_gain: "leg dz gain",
   leg_dz_max_m: "leg dz cap",
+  kin_z_prior: "kin z prior",
+  kin_flip_deg: "kin flip",
 };
 
 export function CalibrationPanel({
   height, steamvrEnabled, steamvrConnected, steamvrCalibrated,
   scaleM, yawDeg, depthMode, fovDeg, camHeight, pitchDeg, rollDeg,
   hipHeight, hipHeightAuto, anchorM, dzGain, legDzGain, legDzMax,
+  kinZPrior, kinFlipDeg,
   collapsible = true, defaultOpen = true,
 }: {
   height: number | undefined;
@@ -39,6 +42,8 @@ export function CalibrationPanel({
   dzGain?: number;
   legDzGain?: number;
   legDzMax?: number;
+  kinZPrior?: number | null;
+  kinFlipDeg?: number | null;
 }) {
   // input values: empty string = "leave as the server has it"
   const [h, setH] = useState("");
@@ -50,6 +55,8 @@ export function CalibrationPanel({
   const [dzGainIn, setDzGainIn] = useState("");
   const [legDzGainIn, setLegDzGainIn] = useState("");
   const [legDzMaxIn, setLegDzMaxIn] = useState("");
+  const [kinZPriorIn, setKinZPriorIn] = useState("");
+  const [kinFlipIn, setKinFlipIn] = useState("");
   const [fovDist, setFovDist] = useState("");
 
   const act = (fn: () => Promise<unknown>, okMsg?: (r: unknown) => string) =>
@@ -88,6 +95,8 @@ export function CalibrationPanel({
       ["dz_gain", dzGainIn],
       ["leg_dz_gain", legDzGainIn],
       ["leg_dz_max_m", legDzMaxIn],
+      ["kin_z_prior", kinZPriorIn],
+      ["kin_flip_deg", kinFlipIn],
     ];
     for (const [key, input] of pairs) {
       const v = num(input);
@@ -104,6 +113,7 @@ export function CalibrationPanel({
     });
     setCamH(""); setPitch(""); setRoll(""); setHipH(""); setAnchor("");
     setDzGainIn(""); setLegDzGainIn(""); setLegDzMaxIn("");
+    setKinZPriorIn(""); setKinFlipIn("");
   };
 
   const calibFov = () => {
@@ -254,6 +264,17 @@ export function CalibrationPanel({
                onChange={(e) => setLegDzMaxIn(e.target.value)} />
       </div>
       <div className="row">
+        <span className="hint">kin z prior</span>
+        <input className="num" value={kinZPriorIn}
+               placeholder={kinZPrior != null ? String(kinZPrior) : "0.2"}
+               onChange={(e) => setKinZPriorIn(e.target.value)} />
+        <span className="hint">kin flip °</span>
+        <input className="num" value={kinFlipIn}
+               placeholder={kinFlipDeg != null ? String(kinFlipDeg) : "25"}
+               onChange={(e) => setKinFlipIn(e.target.value)} />
+        <span className="hint">kinematic strategy only</span>
+      </div>
+      <div className="row">
         <button onClick={applyGeometry}>Apply</button>
         <span className="hint">empty fields stay unchanged</span>
       </div>
@@ -263,7 +284,10 @@ export function CalibrationPanel({
         raise until forward leg lifts look right (iso view). leg dz: the
         model's ankle/heel depth is biased (measured 13–20 cm off the hip
         plane standing still) — gain &lt; 1 and a tight cap keep the legs
-        under the body; raise if kicks forward stop registering.
+        under the body; raise if kicks forward stop registering. kinematic:
+        z prior = how much the NN's relative depth steers the IK (0 = pure
+        2D + anthropometry), flip° = angle needed before a knee bend side
+        is allowed to switch.
       </div>
 
       <div className="sep" />

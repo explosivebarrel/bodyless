@@ -127,6 +127,10 @@ class SolveConfig:
     # separate gain + hard cap keep the legs under the body
     leg_dz_gain: float = 1.0
     leg_dz_max_m: float = 0.4
+    # ZUPT-style foot ground constraint (freeze planted feet): sitting on a
+    # chair is a valid planted pose, but wobbly seated mesh ankles made the
+    # freeze/release flapping worse than the noise it removes
+    ground_constraint: bool = True
 
 
 @dataclass

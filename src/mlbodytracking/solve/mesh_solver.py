@@ -44,7 +44,8 @@ class MeshSolver(SolverStrategy):
         return cls(yaw_offset_deg=cfg_solve.yaw_offset_deg,
                    scale_m=cfg_solve.scale_m,
                    max_offset_m=cfg_solve.max_offset_m,
-                   ground_constraint=True)
+                   ground_constraint=getattr(cfg_solve,
+                                             "ground_constraint", True))
 
     def reset(self) -> None:
         self._ground.reset()
@@ -75,23 +76,29 @@ class MeshSolver(SolverStrategy):
         y_rot = math.radians(self.yaw_offset_deg)
         c, s = math.cos(y_rot), math.sin(y_rot)
 
-        def place(name, pos, quat=None):
-            if self.scale_m != 1.0:
+        def place(name, pos, quat=None, absolute=False):
+            # emit ABSOLUTE world positions (keypoint_dz emits hip_world +
+            # offsets — mesh hips used to collapse to (0,0,0), which glued
+            # the avatar to the origin and made foot metrics track real hip
+            # motion instead of planted feet). scale_m scales the hip offset
+            # of the non-absolute trackers.
+            if not absolute and self.scale_m != 1.0:
                 pos = hip + (pos - hip) * self.scale_m
-            v = pos - hip
-            v = np.array([c * v[0] + s * v[2], v[1], -s * v[0] + c * v[2]])
+            pos = np.array([c * pos[0] + s * pos[2], pos[1],
+                            -s * pos[0] + c * pos[2]])
             if quat is not None:
                 q = R.from_matrix(np.asarray(quat))
                 q = R.from_euler("y", self.yaw_offset_deg) * q
                 quat = q.as_quat()
-            return TrackerPose(name, v, quat)
+            return TrackerPose(name, pos, quat)
 
         torso_vec = _norm(pts["l_shoulder"] + pts["r_shoulder"]
                           - pts["l_hip"] - pts["r_hip"])
         out = []
         hip_line = pts["r_hip"] - pts["l_hip"]
         out.append(place("hip", hip, _rot_from_triad(_norm(hip_line),
-                                                     torso_vec)))
+                                                     torso_vec),
+                         absolute=True))
         chest = hip + torso_vec * float(np.linalg.norm(
             pts["l_shoulder"] + pts["r_shoulder"] - 2 * hip)) * 0.65
         out.append(place("chest", chest,
