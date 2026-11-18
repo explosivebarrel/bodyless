@@ -39,8 +39,12 @@ def calibrate_scale(solver: SkeletonSolver) -> dict:
             "leg_m": round(leg, 3), "expected_m": round(expected, 3),
             "factor": round(factor, 3),
         }
-    solver.scale_m = float(np.clip(solver.scale_m * factor, 0.3, 3.0))
-    # Align standing hip height to expected hip height
+    # SET, not multiply: last_metric is raw (scale-independent), so each
+    # measure computes the same factor — accumulating multiplied the same
+    # noise factor on every click and the value never converged
+    solver.scale_m = float(np.clip(factor, 0.3, 3.0))
+    # Align standing hip height to expected hip height (this one DOES
+    # converge by accumulation: current_hip_y already includes the offset)
     current_hip_y = float(hip_mid[1])
     solver.hip_y_offset += (solver.hip_height_eff - current_hip_y)
     return {"leg_m": round(leg, 3), "expected_m": round(expected, 3),
@@ -54,7 +58,10 @@ def calibrate_yaw(solver: SkeletonSolver) -> dict:
         return {"error": "no pose detected yet — stand in frame first"}
     d = pts[R_SHOULDER] - pts[L_SHOULDER]
     ang = float(np.degrees(np.arctan2(d[2], d[0])))
-    solver.yaw_offset_deg = float(solver.yaw_offset_deg + ang)
+    # SET, not add: last_metric is pre-yaw, so the measured correction is
+    # the same on every click (accumulating re-added ~180 each time and
+    # the value never converged)
+    solver.yaw_offset_deg = ang
     return {"shoulder_axis_deg": round(ang, 1),
             "yaw_offset_deg": round(solver.yaw_offset_deg, 1)}
 
