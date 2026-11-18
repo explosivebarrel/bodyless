@@ -721,9 +721,10 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             "instanthmr": ("cuda", "tensorrt"),
         }[detector]
         if engine not in engine_vocab:
-            return JSONResponse(
-                {"error": f"engine must be one of {engine_vocab}"},
-                status_code=400)
+            # normalize instead of rejecting: a UI switch to another detector
+            # carries the PREVIOUS detector's engine (e.g. pytorch -> cuda),
+            # which must not block the switch
+            engine = engine_vocab[0]
         if variant not in MHMR_VARIANTS:
             return JSONResponse(
                 {"error": f"variant must be one of {sorted(MHMR_VARIANTS)}"},

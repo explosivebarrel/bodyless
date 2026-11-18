@@ -79,31 +79,21 @@ def main() -> None:
                 from mlbodytracking.output.steamvr import SteamVRDriver
                 from mlbodytracking.solve.pipeline import Pipeline
                 from mlbodytracking.solve.predict import PosePredictor
-                from mlbodytracking.solve.skeleton import SkeletonSolver, TrackerPose
+                from mlbodytracking.solve.skeleton import TrackerPose
+                from mlbodytracking.solve.strategies import build_solver
 
-                solver = SkeletonSolver(
-                    fov_deg=config.solve.fov_deg,
-                    depth_mode=config.solve.depth_mode,
-                    camera_height_m=config.solve.camera_height_m,
-                    camera_pitch_deg=config.solve.camera_pitch_deg,
-                    camera_roll_deg=config.solve.camera_roll_deg,
-                    hip_depth_m=config.solve.hip_depth_m,
-                    hip_height_m=config.solve.hip_height_m,
-                    yaw_offset_deg=config.solve.yaw_offset_deg,
-                    swap_feet=config.solve.swap_feet,
-                    max_offset_m=config.solve.max_offset_m,
-                    max_depth_delta_m=config.solve.max_depth_delta_m,
-                    scale_m=config.solve.scale_m,
-                    user_height_m=config.solve.user_height_m,
-                    invert_z=config.solve.invert_z,
-                    flip_x=config.solve.flip_x,
-                    depth_slew_mps=config.solve.depth_slew_mps,
-                    torso_len_m=config.anthro.segments_m.get("torso_len"),
-                    hip_y_offset_m=config.solve.hip_y_offset_m,
-                    segment_lens_m=config.anthro.segments_m,
-                    dz_gain=config.solve.dz_gain,
-                    leg_dz_gain=config.solve.leg_dz_gain,
-                    leg_dz_max_m=config.solve.leg_dz_max_m)
+                # the strategy must match the BOOT detector: mesh detectors
+                # feed world_pts (keypoint_dz would return [] — a restart
+                # with a mesh detector used to come up tracking nothing)
+                if config.pose.detector in ("multihmr", "instanthmr"):
+                    strategy = "mesh"
+                    config.solve.strategy = "mesh"
+                else:
+                    strategy = ("keypoint_dz"
+                                if config.solve.strategy == "mesh"
+                                else config.solve.strategy)
+                    config.solve.strategy = strategy
+                solver = build_solver(config.solve, config.anthro, strategy)
 
                 sender = OSCTrackerSender(config.osc.ip, config.osc.port,
                                           send_head=config.osc.send_head) if config.osc.enabled else None

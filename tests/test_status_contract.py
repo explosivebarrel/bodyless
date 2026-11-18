@@ -173,9 +173,18 @@ def test_detector_switch_validates_inputs(tmp_path):
                                AppConfig.load().anthro, "keypoint_dz"))
     res = client.post("/api/config/detector", json={"detector": "hax"})
     assert res.status_code == 400
+    # an incompatible engine is NORMALIZED to the detector's default
+    # (a UI switch carries the previous detector's engine — it must not
+    # block the switch), unknown garbage values normalize the same way
     res = client.post("/api/config/detector",
                       json={"detector": "multihmr", "engine": "hax"})
-    assert res.status_code == 400
+    assert res.status_code == 200
+    assert runtime["config"].pose.detector_engine == "pytorch"
+    res = client.post("/api/config/detector",
+                      json={"detector": "instanthmr", "engine": "pytorch"})
+    assert res.status_code == 200
+    assert runtime["config"].pose.detector_engine == "cuda"  # normalized
+
     res = client.post("/api/config/detector",
                       json={"detector": "multihmr", "variant": "hax"})
     assert res.status_code == 400
