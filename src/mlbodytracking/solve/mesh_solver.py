@@ -37,15 +37,17 @@ class MeshSolver(SolverStrategy):
         self.max_offset_m = max_offset_m
         self.ground_constraint = ground_constraint
         # status-payload compatible fields (the web UI reads the same solve
-        # block for every strategy — missing fields crash /api/status)
+        # block for every strategy — missing fields crash /api/status).
+        # Camera geometry comes from the config: mesh doesn't ray-cast for
+        # depth, but the iso view / preview overlay visualize the setup
         self.user_height_m = user_height_m
         self.fov_deg = fov_deg
         self.depth_mode = "mesh"
-        self.camera_height_m = None
-        self.camera_pitch_deg = None
-        self.camera_roll_deg = None
+        self.camera_height_m: float | None = None
+        self.camera_pitch_deg: float | None = None
+        self.camera_roll_deg: float | None = None
         self.hip_height_m = None
-        self.hip_depth_m = None
+        self.hip_depth_m: float | None = None
         self.hip_height_eff = None
         self._ground = FootGroundConstraint()
         self.last_metric: np.ndarray | None = None
@@ -56,17 +58,27 @@ class MeshSolver(SolverStrategy):
 
     @classmethod
     def from_config(cls, cfg_solve, anthro):
-        return cls(yaw_offset_deg=cfg_solve.yaw_offset_deg,
-                   scale_m=cfg_solve.scale_m,
-                   max_offset_m=cfg_solve.max_offset_m,
-                   ground_constraint=getattr(cfg_solve,
-                                             "ground_constraint", True),
-                   user_height_m=cfg_solve.user_height_m,
-                   fov_deg=cfg_solve.fov_deg)
+        s = cls(yaw_offset_deg=cfg_solve.yaw_offset_deg,
+                scale_m=cfg_solve.scale_m,
+                max_offset_m=cfg_solve.max_offset_m,
+                ground_constraint=getattr(cfg_solve,
+                                          "ground_constraint", True),
+                user_height_m=cfg_solve.user_height_m,
+                fov_deg=cfg_solve.fov_deg)
+        s.apply_camera_geometry(cfg_solve)
+        return s
 
     def reset(self) -> None:
         self._ground.reset()
         self.last_metric = None
+
+    def apply_camera_geometry(self, cfg) -> None:
+        """Camera setup (visualization-only for mesh: no ray casting) —
+        read by the iso view and the preview floor overlay."""
+        self.camera_height_m = cfg.camera_height_m
+        self.camera_pitch_deg = cfg.camera_pitch_deg
+        self.camera_roll_deg = cfg.camera_roll_deg
+        self.hip_depth_m = cfg.hip_depth_m
 
     def calibrate_fov(self, distance_m: float) -> dict:
         """FOV from a known distance: the mesh regressor's pelvis depth is
@@ -109,6 +121,7 @@ class MeshSolver(SolverStrategy):
         self.max_offset_m = cfg.max_offset_m
         self.user_height_m = cfg.user_height_m
         self.fov_deg = cfg.fov_deg
+        self.apply_camera_geometry(cfg)
 
     def solve_obs(self, obs: Observation) -> list:
         j3d = obs.world_pts

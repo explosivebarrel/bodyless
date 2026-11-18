@@ -182,6 +182,7 @@ export default function App() {
               anchorM={solve?.hip_depth_m}
               camHeight={solve?.camera_height_m}
               hipHeight={solve?.hip_height_m}
+              camPitch={solve?.camera_pitch_deg}
             />
             <div className="hint">
               yellow = tracker forward, green = tracker up; the anchor pivot

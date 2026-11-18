@@ -100,3 +100,40 @@ def test_mesh_calibrate_fov_without_person():
     s = MeshSolver()
     res = s.calibrate_fov(2.5)
     assert "error" in res
+
+
+def test_floor_overlay_projection():
+    """draw_floor_geometry: with a level camera the anchor floor point must
+    project BELOW the image center (v > cy), the dashed line must be drawn,
+    and a missing camera setup must leave the frame untouched."""
+    import cv2
+    import numpy as np
+    from mlbodytracking.main import draw_floor_geometry
+
+    class FakeSolver:
+        camera_height_m = 1.2
+        hip_depth_m = 2.5
+        camera_pitch_deg = 0.0
+        fov_deg = 100.0
+
+    img = np.zeros((720, 1280, 3), dtype=np.uint8)
+    out = draw_floor_geometry(img, FakeSolver())
+    # 1280x100deg -> fx ~534; anchor v = 360 + 534*1.2/2.5 ~ 616: on-frame
+    col = out[:, 638:643, :].reshape(-1, 3)
+    assert (col > 0).any()          # something was drawn (dashes/circle)
+    # drawing is in place; the anchor mark must be orange (BGR)
+    b, g, r = out[:, :, 0], out[:, :, 1], out[:, :, 2]
+    orange = (r > 200) & (g > 100) & (g < 220) & (b < 80)
+    assert orange.any()
+    ys = np.where(orange.any(axis=1))[0]
+    assert (ys > 360).all()         # strictly below the horizon line
+
+    class NoGeom:
+        camera_height_m = None
+        hip_depth_m = None
+        camera_pitch_deg = None
+        fov_deg = 100.0
+
+    img2 = np.zeros((720, 1280, 3), dtype=np.uint8)
+    assert draw_floor_geometry(img2, NoGeom()) is img2
+    assert not (img2 > 0).any()     # nothing drawn without geometry

@@ -27,14 +27,21 @@ function quatToMat(qx: number, qy: number, qz: number, qw: number) {
  * "anchor": fixed midpoint between the camera and the configured expected
  * person position (stable frame); "skeleton": follows the live hip (the
  * view moves with the body — for close-up inspection). Optional tracker
- * axes (yellow = tracker forward, green = tracker up). */
+ * axes (yellow = tracker forward, green = tracker up).
+ *
+ * Scene frame (camera-centric, matches the solver's world output):
+ * camera ground projection at the origin, camera eye at the configured
+ * height with the configured tilt, anchor on the floor at the configured
+ * distance. All geometry comes from the solve block — nulls fall back to
+ * defaults instead of poisoning the math with NaN. */
 export function IsoView({
-  trackers, anchorM = 2.5, camHeight = 1.2, hipHeight = 1.0,
+  trackers, anchorM, camHeight, hipHeight, camPitch,
 }: {
   trackers: Tracker[];
-  anchorM?: number;
-  camHeight?: number;
-  hipHeight?: number;
+  anchorM?: number | null;
+  camHeight?: number | null;
+  hipHeight?: number | null;
+  camPitch?: number | null;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [yaw, setYaw] = useState(Math.PI * 0.25);
@@ -43,8 +50,11 @@ export function IsoView({
   const [axes, setAxes] = useState(true);
   const [pivotMode, setPivotMode] = useState<"anchor" | "skeleton">("anchor");
   const drag = useRef<{ x: number; y: number } | null>(null);
-  // camera world position: height from Camera geometry config
-  const CAM = { x: 0, y: camHeight, z: 0 };
+  // scene geometry: null-safe (mesh strategy serves config values, but a
+  // fresh boot may still report null for a frame or two)
+  const CAM = { x: 0, y: camHeight ?? 1.2, z: 0 };
+  const ANCHOR_M = anchorM && anchorM > 0.2 ? anchorM : 2.5;
+  const PITCH = ((camPitch ?? 0) * Math.PI) / 180;
 
   // non-passive wheel handler: the page must not scroll while zooming
   useEffect(() => {
@@ -74,7 +84,7 @@ export function IsoView({
 
     // pivot source: the configured anchor (stable frame) or the live hip
     // (view follows the body)
-    let person = { x: 0, y: Math.max(hipHeight, 0.4), z: anchorM };
+    let person = { x: 0, y: Math.max(hipHeight ?? 1.0, 0.4), z: ANCHOR_M };
     if (pivotMode === "skeleton") {
       const hip = trackers.find((t) => t.name === "hip");
       if (hip) person = { x: hip.x, y: Math.max(hip.y, 0.4), z: hip.z };
@@ -119,13 +129,31 @@ export function IsoView({
       ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
     }
 
-    // camera box + view direction
+    // camera box + tilted view direction
     const cp2 = proj(CAM.x, CAM.y, CAM.z);
+
+    // floor geometry: dashed camera-ground->anchor line, anchor circle,
+    // solid vertical drop from the camera to its ground projection
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "#888";
+    const fa = proj(0, 0, ANCHOR_M);
+    const fg = proj(0, 0, 0);
+    ctx.beginPath(); ctx.moveTo(fg[0], fg[1]); ctx.lineTo(fa[0], fa[1]); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = "#e8a23c";
+    ctx.beginPath(); ctx.ellipse(fa[0], fa[1], 9, 4.5, 0, 0, 7); ctx.stroke();
+    ctx.fillStyle = "#e8a23c";
+    ctx.fillText("anchor", fa[0] + 12, fa[1] + 3);
+    ctx.strokeStyle = "#777";
+    ctx.beginPath(); ctx.moveTo(fg[0], fg[1]); ctx.lineTo(cp2[0], cp2[1]); ctx.stroke();
+
     ctx.fillStyle = "#4488ff";
     ctx.fillRect(cp2[0] - 10, cp2[1] - 4, 20, 8);
     ctx.fillStyle = "#77aaff";
     ctx.fillText("camera", cp2[0] - 16, cp2[1] - 8);
-    const cd = proj(CAM.x, CAM.y, CAM.z + 0.5);
+    const cd = proj(CAM.x, CAM.y - Math.sin(PITCH) * 0.6,
+                    CAM.z + Math.cos(PITCH) * 0.6);
     ctx.strokeStyle = "#4488ff";
     ctx.beginPath(); ctx.moveTo(cp2[0], cp2[1]); ctx.lineTo(cd[0], cd[1]); ctx.stroke();
 
@@ -175,7 +203,8 @@ export function IsoView({
       ctx.fillStyle = "#ddd";
       ctx.fillText(t.name, x + 8, y + 3);
     }
-  }, [trackers, yaw, pitch, zoom, axes, pivotMode, anchorM, camHeight, hipHeight]);
+  }, [trackers, yaw, pitch, zoom, axes, pivotMode, ANCHOR_M, camHeight,
+      hipHeight, PITCH]);
 
   return (
     <div>
