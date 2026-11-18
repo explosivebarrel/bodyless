@@ -73,7 +73,9 @@ function MiniChart({ m, records }: { m: Metric; records: TelemetryRecord[] }) {
         </span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H}
-           style={{ background: "#14181d", borderRadius: 5, display: "block" }}>
+           preserveAspectRatio="none"
+           style={{ background: "#14181d", borderRadius: 5,
+                    display: "block" }}>
         <line x1={0} y1={H / 2} x2={W} y2={H / 2} stroke="#1e252c" />
         <path d={path} stroke={m.color} fill="none" strokeWidth="1.5" />
       </svg>

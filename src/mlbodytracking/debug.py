@@ -30,7 +30,7 @@ class Telemetry:
     Records carry a monotonically increasing `seq` so the status WebSocket
     can push only the records a client has not seen yet (no REST polling)."""
 
-    def __init__(self, maxlen: int = 900, jsonl_path: str | None = None):
+    def __init__(self, maxlen: int = 7200, jsonl_path: str | None = None):
         self._lock = threading.Lock()
         self._buf: deque[dict] = deque(maxlen=maxlen)
         self._seq = 0
@@ -67,7 +67,9 @@ class Telemetry:
 
         Cached for 1 s: the status WebSocket builds its payload on the event
         loop at 20 Hz and sorting 7 keys over the full ring every frame is
-        wasted work — the numbers only move as the ring rolls."""
+        wasted work — the numbers only move as the ring rolls. (The ring
+        holds ~4 min at 30 fps — 7200 records; sorting 7 keys over it per
+        frame would be real work, per second it is noise.)"""
         now = time.monotonic()
         if self._pct_cache is not None and now - self._pct_at < 1.0:
             return self._pct_cache

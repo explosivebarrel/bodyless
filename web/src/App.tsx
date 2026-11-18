@@ -18,7 +18,7 @@ import type {
   Status, TelemetryRecord, TelemetryState, ResolutionState,
 } from "./api";
 
-const TEL_BUFFER_MAX = 900;
+const TEL_BUFFER_MAX = 7400;
 
 const MemoCalibration = memo(CalibrationPanel);
 const MemoFiltering = memo(FilteringPanel);

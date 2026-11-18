@@ -5,7 +5,9 @@ import { Fragment, memo } from "react";
 import { Panel } from "./Panel";
 import { TelemetryCharts } from "./TelemetryCharts";
 
-export function DebugPanel({
+/** memo: props are stable between 5 Hz telemetry batches (the App builds
+ * the telemetry object with useMemo) — status frames skip this panel. */
+export const DebugPanel = memo(function DebugPanel({
   telemetry,
   patternActive,
   collapsible = true, defaultOpen = false,
@@ -57,7 +59,7 @@ export function DebugPanel({
       {patternActive && <div className="ok">TEST PATTERN ACTIVE</div>}
     </Panel>
   );
-}
+});
 
 /** memo: status frames arrive at 20 Hz and the server rebuilds the timing
  * object every frame — without the comparator the charts re-render at 20 Hz

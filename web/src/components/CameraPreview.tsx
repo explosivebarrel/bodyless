@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { MJPEG_URL } from "../api";
 
 const FPS_CAPS = ["0", "5", "10", "15", "30"];
@@ -11,7 +11,10 @@ const load = (key: string, fallback: string) =>
  otherwise burn gigabytes in a background tab. Scale/fps caps are per viewer
  (localStorage) and carried as query params the server honors (dedup +
  rate limit happen server-side). */
-export function CameraPreview() {
+/** memo: the parent re-renders at stream rate (frame-timing display);
+ * this component renders only from its own state, so memo skips the
+ * reconciliation entirely and the MJPEG <img> is never touched. */
+export const CameraPreview = memo(function CameraPreview() {
   const [failed, setFailed] = useState(false);
   const [paused, setPaused] = useState(document.hidden);
   const [nonce, setNonce] = useState(0);
@@ -71,4 +74,4 @@ export function CameraPreview() {
       </div>
     </>
   );
-}
+});

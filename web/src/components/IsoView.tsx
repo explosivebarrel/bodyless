@@ -51,6 +51,22 @@ export function IsoView({
   onGear?: () => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  // full panel width: the canvas is measured and redrawn on resize —
+  // a fixed 360px canvas in a ~600px panel wasted half the block
+  const [size, setSize] = useState({ w: 360, h: 330 });
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const w = Math.floor(entries[0].contentRect.width);
+      if (w > 50) {
+        setSize({ w, h: Math.round(Math.min(480, Math.max(300, w * 0.72))) });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const [yaw, setYaw] = useState(Math.PI * 0.25);
   const [pitch, setPitch] = useState(0.45);
   const [zoom, setZoom] = useState(1);
@@ -84,7 +100,7 @@ export function IsoView({
     const ctx = cv.getContext("2d");
     if (!ctx) return;
     const dpr = window.devicePixelRatio || 1;
-    const W = 360, H = 330;
+    const W = size.w, H = size.h;
     if (cv.width !== W * dpr || cv.height !== H * dpr) {
       cv.width = W * dpr;
       cv.height = H * dpr;
@@ -286,16 +302,17 @@ export function IsoView({
       ctx.fillText(t.name, x + 8, y + 3);
     }
   }, [trackers, yaw, pitch, zoom, axes, pivotMode, ANCHOR_M, camHeight,
-      hipHeight, PITCH, YAW, yawRotates, overlay, fovDeg, aspect]);
+      hipHeight, PITCH, YAW, yawRotates, overlay, fovDeg, aspect, size]);
 
   return (
-    <div>
+    <div ref={wrapRef}>
       <canvas
         ref={ref}
-        width={360}
-        height={330}
-        style={{ width: 360, height: 330, background: "#181818", borderRadius: 6,
-                 cursor: "grab", touchAction: "none", display: "block" }}
+        width={size.w}
+        height={size.h}
+        style={{ width: "100%", height: size.h, background: "#181818",
+                 borderRadius: 6, cursor: "grab", touchAction: "none",
+                 display: "block" }}
         onPointerDown={(e) => {
           drag.current = { x: e.clientX, y: e.clientY };
           e.currentTarget.setPointerCapture(e.pointerId);
