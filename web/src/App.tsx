@@ -7,6 +7,7 @@ import { DebugPanel, TelemetryPanel } from "./components/DebugPanel";
 import { TrackersPanel } from "./components/TrackersPanel";
 import { FilteringPanel } from "./components/FilteringPanel";
 import { ModelPanel } from "./components/ModelPanel";
+import { OverlayModal } from "./components/OverlayModal";
 import { Toasts } from "./components/Toasts";
 import { Panel } from "./components/Panel";
 import { api } from "./api";
@@ -32,6 +33,7 @@ export default function App() {
   // telemetry arrives incrementally over the same socket (only unseen seqs);
   // the client keeps the rolling buffer the charts render
   const [telRecords, setTelRecords] = useState<TelemetryRecord[]>([]);
+  const [showOverlayCfg, setShowOverlayCfg] = useState(false);
   const lastSeq = useRef(0);
   // charts don't need 20 Hz: increments coalesce in a pending buffer and
   // flush at 5 Hz — every flush re-renders all sparklines over the ring
@@ -174,7 +176,9 @@ export default function App() {
             status={status}
             resolution={resolution}
             onMirror={(v) => api.setMirror(v).catch((e) => toast(String(e), "error"))}
+            onMirrorTrackers={(v) => api.setMirrorTrackers(v).catch((e) => toast(String(e), "error"))}
             onResolution={(w, h) => api.setResolution(w, h).catch((e) => toast(String(e), "error"))}
+            onGear={() => setShowOverlayCfg(true)}
           />
           <Panel title="Skeleton (isometric)">
             <IsoView
@@ -184,6 +188,11 @@ export default function App() {
               hipHeight={solve?.hip_height_m}
               camPitch={solve?.camera_pitch_deg}
               yawDeg={solve?.yaw_offset_deg}
+              overlay={status?.overlay ?? null}
+              fovDeg={solve?.fov_deg ?? null}
+              aspect={status?.camera.width && status?.camera.height
+                ? status.camera.width / status.camera.height : null}
+              onGear={() => setShowOverlayCfg(true)}
             />
             <div className="hint">
               yellow = tracker forward, green = tracker up; the anchor pivot
@@ -241,6 +250,13 @@ export default function App() {
         <DebugPanel telemetry={telemetry} patternActive={status?.debug.pattern_active ?? false} />
       </main>
       <Toasts />
+      {showOverlayCfg && status?.overlay && (
+        <OverlayModal
+          overlay={status.overlay}
+          onClose={() => setShowOverlayCfg(false)}
+          onApplied={() => setShowOverlayCfg(false)}
+        />
+      )}
     </div>
   );
 }

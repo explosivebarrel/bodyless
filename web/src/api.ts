@@ -133,6 +133,7 @@ export interface TimingBlock {
 export interface SolveStatus {
   scale_m: number;
   yaw_offset_deg: number;
+  mirror_trackers?: boolean;
   user_height_m: number;
   depth_mode: string;
   fov_deg?: number;
@@ -179,6 +180,21 @@ export interface SlimeVRStatus {
   connected: boolean;
 }
 
+/** Overlay style (config.overlay): preview + iso view rendering. */
+export interface OverlayStyle {
+  skel_color: string;
+  skel_width: number;
+  anchor_style: "circle" | "axes";
+  anchor_color: string;
+  anchor_size_cm: number;
+  floor_color: string;
+  floor_width: number;
+  floor_dash_on: number;
+  floor_dash_off: number;
+  iso_camera_color: string;
+  iso_skel_color: string;
+}
+
 export interface Status {
   version: string;
   uptime_s: number;
@@ -195,6 +211,7 @@ export interface Status {
   timing?: Record<string, TimingBlock> | null;
   model?: ModelState | null;
   anthro: AnthroState | null;
+  overlay?: OverlayStyle | null;
 }
 
 export interface ResolutionState {
@@ -311,6 +328,12 @@ export const api = {
     post<ResolutionState>(`/api/camera/resolution?width=${width}&height=${height}`),
   setMirror: (enable: boolean) =>
     post<{ mirror_input: boolean }>(`/api/config/mirror?enable=${enable}`),
+  setMirrorTrackers: (enable: boolean) =>
+    post<{ mirror_trackers: boolean }>(
+      `/api/config/mirror_trackers?enable=${enable}`),
+  setOverlay: (patch: Partial<OverlayStyle>) =>
+    postJson<{ applied: Record<string, unknown>; overlay: OverlayStyle }>(
+      "/api/config/overlay", patch),
   setHeight: (height: number) =>
     post<{ user_height_m: number }>(`/api/config/anthro?height=${height}`),
   calibScale: () => post<{ error?: string; scale?: number }>("/api/calib/scale"),

@@ -9,6 +9,9 @@ import cv2
 import numpy as np
 import uvicorn
 
+from mlbodytracking.overlay import (DEFAULT_OVERLAY, apply_overlay,
+                                    dashed_line, hex_bgr)
+
 from mlbodytracking.capture.source import SourceHub, build_source
 from mlbodytracking.config import AppConfig
 from mlbodytracking.server.app import create_app
@@ -16,16 +19,14 @@ from mlbodytracking.solve.anthro import measure_from_frames
 
 log = logging.getLogger("mlbodytracking")
 
-ANCHOR_COLOR = (0, 165, 255)   # BGR orange — the floor anchor mark
-FLOOR_LINE = (170, 170, 170)
 
-
-def draw_floor_geometry(img, solver):
-    """Preview overlay: the configured anchor as a floor circle + a thin
-    dashed floor line from the camera's ground projection to it. Floor
-    points projected through the pinhole K (fov, height, pitch — the
-    inverse of SkeletonSolver._ray_dir's rotation). Visualization only:
-    a missing/implausible camera setup just draws nothing."""
+def draw_floor_geometry(img, solver, overlay: dict | None = None):
+    """Preview overlay: the configured anchor (circle or axes) + the dashed
+    floor line from the camera's ground projection to it. Floor points
+    projected through the pinhole K (fov, height, pitch — the inverse of
+    SkeletonSolver._ray_dir's rotation). Visualization only: a missing or
+    implausible camera setup just draws nothing."""
+    ov = apply_overlay(None, overlay)
     h_cam = getattr(solver, "camera_height_m", None)
     anchor = getattr(solver, "hip_depth_m", None)
     if (img is None or not h_cam or not anchor or anchor <= 0.2):
@@ -37,33 +38,47 @@ def draw_floor_geometry(img, solver):
     p = math.radians(getattr(solver, "camera_pitch_deg", 0.0) or 0.0)
     sp, cp = math.sin(p), math.cos(p)
 
-    def floor_v(d):
-        """Floor point at ground distance d -> pixel v (u is centered:
-        the pitch axis keeps the vertical floor line image-centered)."""
+    def floor_pt(d, x=0.0):
+        """Floor point at ground distance d, lateral offset x -> pixel."""
         z = d * cp + h_cam * sp
         if z < 0.05:
             return None
         y = h_cam * cp - d * sp   # Y-down camera frame
-        return (int(round(cx)), int(round(cy + fx * y / z)))
+        return (int(round(cx + fx * x / z)), int(round(cy + fx * y / z)))
 
-    va = floor_v(anchor)
+    va = floor_pt(anchor)
     if va is None or not 0 <= va[1] < fh:
         return img
-    # anchor: 15 cm circle on the floor + label
-    r = max(5, int(fx * 0.15 / (anchor * cp + h_cam * sp)))
-    cv2.circle(img, va, r, ANCHOR_COLOR, 2, cv2.LINE_AA)
+    a_color = hex_bgr(ov["anchor_color"], (0, 165, 255))
+    size_m = float(ov["anchor_size_cm"]) / 100.0
+    z_a = anchor * cp + h_cam * sp
+    r = max(5, int(fx * size_m / z_a)) if z_a > 0.05 else 10
+    if ov["anchor_style"] == "axes":
+        # floor axes at the anchor: forward (long, arrowed), right, up
+        vf = floor_pt(anchor + size_m * 2)
+        vr = floor_pt(anchor, x=size_m)
+        up_v = int(round(cy + fx * (h_cam * cp - anchor * sp - size_m) / z_a))
+        w = max(1, int(ov["floor_width"]) + 1)
+        if vf:
+            cv2.arrowedLine(img, va, vf, a_color, w, cv2.LINE_AA, tipLength=0.12)
+        if vr:
+            cv2.line(img, va, vr, a_color, w, cv2.LINE_AA)
+        if 0 <= up_v < fh:
+            cv2.line(img, va, (va[0], up_v), a_color, w, cv2.LINE_AA)
+    else:
+        # circle on the floor plane (squashed ellipse in perspective)
+        ry = max(3, int(r * abs(sp) * 0.8 + 2))  # flatter when level camera
+        cv2.ellipse(img, va, (r, ry), 0, 0, 360, a_color,
+                    max(2, int(ov["floor_width"]) + 1), cv2.LINE_AA)
     cv2.putText(img, "anchor", (va[0] + r + 4, va[1] + 4),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.45, ANCHOR_COLOR, 1, cv2.LINE_AA)
+                cv2.FONT_HERSHEY_SIMPLEX, 0.45, a_color, 1, cv2.LINE_AA)
     # dashed floor line: camera ground point -> anchor; the near end is
     # usually below the frame — clip to the bottom edge
-    v0 = floor_v(0.15)
+    v0 = floor_pt(0.15)
     y0 = fh - 1 if v0 is None else min(v0[1], fh - 1)
-    n = 14
-    for i in range(0, n, 2):  # 2-on 2-off dashes
-        t0, t1 = i / n, min((i + 1) / n, 1.0)
-        a = (int(cx), int(y0 + (va[1] - y0) * t0))
-        b = (int(cx), int(y0 + (va[1] - y0) * t1))
-        cv2.line(img, a, b, FLOOR_LINE, 1, cv2.LINE_AA)
+    dashed_line(img, (cx, y0), va, hex_bgr(ov["floor_color"]),
+                max(1, int(ov["floor_width"])),
+                int(ov["floor_dash_on"]), int(ov["floor_dash_off"]))
     return img
 
 
@@ -96,7 +111,8 @@ def main() -> None:
                     from mlbodytracking.pose.multihmr import MultiHMRDetector
                     estimator = MultiHMRDetector(
                         engine=config.pose.detector_engine,
-                        variant=config.pose.mhmr_variant)
+                        variant=config.pose.mhmr_variant,
+                        overlay=vars(config.overlay))
                 elif config.pose.detector == "instanthmr":
                     from mlbodytracking.pose.instanthmr import \
                         InstantHMRDetector
@@ -105,7 +121,8 @@ def main() -> None:
                         if config.pose.detector_engine in ("cuda", "tensorrt")
                         else "cuda",
                         fov_deg=config.solve.fov_deg,
-                        fit=config.pose.ihmr_fit)
+                        fit=config.pose.ihmr_fit,
+                        overlay=vars(config.overlay))
                 else:
                     pose_path, _precision = resolve_precision(
                         config.pose.model_path, config.pose.model_precision)
@@ -223,7 +240,8 @@ def main() -> None:
                          "qz": round(float(t.quat_xyzw[2]), 3),
                          "qw": round(float(t.quat_xyzw[3]), 3)} for t in trackers]
                     if runtime.get("preview_clients", 0) > 0:
-                        annotated = draw_floor_geometry(annotated, solver)
+                        annotated = draw_floor_geometry(
+                            annotated, solver, vars(config.overlay))
                     return annotated, stats
 
                 pose_worker = PoseWorker(

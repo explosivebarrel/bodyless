@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Tracker } from "../api";
+import type { OverlayStyle, Tracker } from "../api";
 
 const COLORS: Record<string, string> = {
   hip: "#ff4444", chest: "#ffaa00", r_foot: "#44ff44", l_foot: "#44ffaa",
@@ -36,6 +36,7 @@ function quatToMat(qx: number, qy: number, qz: number, qw: number) {
  * defaults instead of poisoning the math with NaN. */
 export function IsoView({
   trackers, anchorM, camHeight, hipHeight, camPitch, yawDeg,
+  overlay, fovDeg, aspect, onGear,
 }: {
   trackers: Tracker[];
   anchorM?: number | null;
@@ -43,6 +44,10 @@ export function IsoView({
   hipHeight?: number | null;
   camPitch?: number | null;
   yawDeg?: number | null;
+  overlay?: OverlayStyle | null;
+  fovDeg?: number | null;
+  aspect?: number | null;
+  onGear?: () => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [yaw, setYaw] = useState(Math.PI * 0.25);
@@ -149,40 +154,91 @@ export function IsoView({
       ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
     }
 
-    // camera box + tilted view direction
+    // camera box + tilted view direction + FOV frustum (like a Unity
+    // editor camera gizmo: rectangle at the anchor plane + 4 rays)
+    const camColor = overlay?.iso_camera_color || "#4488ff";
+    const anchorColor = overlay?.anchor_color || "#ffa500";
+    const floorColor = overlay?.floor_color || "#888";
+    const dashOn = overlay?.floor_dash_on ?? 4;
+    const dashOff = overlay?.floor_dash_off ?? 4;
+    const skelColor = overlay?.iso_skel_color || "#9ad";
+    const skelW = overlay?.skel_width || 3;
+    const anchorStyle = overlay?.anchor_style || "circle";
     const cp2 = proj(CAM.x, CAM.y, CAM.z);
 
-    // floor geometry: dashed camera-ground->anchor line, anchor circle,
+    // floor geometry: dashed camera-ground->anchor line, anchor mark,
     // solid vertical drop from the camera to its ground projection
-    ctx.setLineDash([4, 4]);
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = "#888";
+    ctx.lineWidth = overlay?.floor_width || 1;
+    ctx.strokeStyle = floorColor;
     const fa = proj(0, 0, ANCHOR_M);
     const fg = proj(0, 0, 0);
+    ctx.setLineDash(dashOn > 0 ? [dashOn, dashOff || 1] : []);
     ctx.beginPath(); ctx.moveTo(fg[0], fg[1]); ctx.lineTo(fa[0], fa[1]); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.strokeStyle = "#e8a23c";
-    ctx.beginPath(); ctx.ellipse(fa[0], fa[1], 9, 4.5, 0, 0, 7); ctx.stroke();
-    ctx.fillStyle = "#e8a23c";
+    if (anchorStyle === "axes") {
+      // right / forward / up axes at the anchor (forward is longest)
+      const aLen = ((overlay?.anchor_size_cm ?? 15) / 100) * 2.2;
+      const dir = proj(0, 0, ANCHOR_M + aLen);
+      const rgt = proj(aLen / 2.2, 0, ANCHOR_M);
+      const up = proj(0, aLen / 2.2, ANCHOR_M);
+      ctx.strokeStyle = anchorColor;
+      ctx.lineWidth = (overlay?.floor_width || 1) + 1;
+      ctx.beginPath(); ctx.moveTo(fa[0], fa[1]); ctx.lineTo(dir[0], dir[1]); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(fa[0], fa[1]); ctx.lineTo(rgt[0], rgt[1]); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(fa[0], fa[1]); ctx.lineTo(up[0], up[1]); ctx.stroke();
+    } else {
+      ctx.strokeStyle = anchorColor;
+      ctx.lineWidth = (overlay?.floor_width || 1) + 1;
+      ctx.beginPath(); ctx.ellipse(fa[0], fa[1], 9, 4.5, 0, 0, 7); ctx.stroke();
+    }
+    ctx.fillStyle = anchorColor;
     ctx.fillText("anchor", fa[0] + 12, fa[1] + 3);
     ctx.strokeStyle = "#777";
     ctx.beginPath(); ctx.moveTo(fg[0], fg[1]); ctx.lineTo(cp2[0], cp2[1]); ctx.stroke();
 
-    ctx.fillStyle = "#4488ff";
+    // FOV frustum at the anchor plane
+    if (fovDeg && fovDeg > 10 && fovDeg < 170) {
+      const d = ANCHOR_M;
+      const tanH = Math.tan((fovDeg * Math.PI) / 360);
+      const tanV = tanH / (aspect && aspect > 0 ? aspect : 16 / 9);
+      const sp2 = Math.sin(PITCH), cp2v = Math.cos(PITCH);
+      // camera basis: forward tilted down by PITCH
+      const dirV = [0, -sp2, cp2v];
+      const upV = [0, cp2v, sp2];
+      const corner = (sx: number, sy: number) => proj(
+        CAM.x + d * dirV[0] + sx * d * tanH,
+        CAM.y + d * dirV[1] + sy * d * tanV * cp2v,
+        CAM.z + d * dirV[2] + sy * d * tanV * sp2);
+      const c1 = corner(-1, -1), c2 = corner(1, -1);
+      const c3 = corner(1, 1), c4 = corner(-1, 1);
+      ctx.strokeStyle = camColor;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1;
+      for (const cc of [c1, c2, c3, c4]) {
+        ctx.beginPath(); ctx.moveTo(cp2[0], cp2[1]); ctx.lineTo(cc[0], cc[1]); ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(c1[0], c1[1]); ctx.lineTo(c2[0], c2[1]);
+      ctx.lineTo(c3[0], c3[1]); ctx.lineTo(c4[0], c4[1]); ctx.closePath();
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.fillStyle = camColor;
     ctx.fillRect(cp2[0] - 10, cp2[1] - 4, 20, 8);
     ctx.fillStyle = "#77aaff";
     ctx.fillText("camera", cp2[0] - 16, cp2[1] - 8);
     const cd = proj(CAM.x, CAM.y - Math.sin(PITCH) * 0.6,
                     CAM.z + Math.cos(PITCH) * 0.6);
-    ctx.strokeStyle = "#4488ff";
+    ctx.strokeStyle = camColor;
     ctx.beginPath(); ctx.moveTo(cp2[0], cp2[1]); ctx.lineTo(cd[0], cd[1]); ctx.stroke();
 
     const byName: Record<string, Tracker> = {};
     for (const t of disp) byName[t.name] = t;
 
     // skeleton edges
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = "#9ad";
+    ctx.lineWidth = skelW;
+    ctx.strokeStyle = skelColor;
     const edges: [string, string][] = [
       ["hip", "chest"],
       ["hip", "r_knee"], ["r_knee", "r_foot"],
@@ -224,7 +280,7 @@ export function IsoView({
       ctx.fillText(t.name, x + 8, y + 3);
     }
   }, [trackers, yaw, pitch, zoom, axes, pivotMode, ANCHOR_M, camHeight,
-      hipHeight, PITCH, YAW]);
+      hipHeight, PITCH, YAW, overlay, fovDeg, aspect]);
 
   return (
     <div>
@@ -265,6 +321,11 @@ export function IsoView({
           <option value="anchor">anchor (stable)</option>
           <option value="skeleton">skeleton (follow)</option>
         </select>
+        {onGear && (
+          <button className="chip" title="overlay style" onClick={onGear}>
+            ⚙
+          </button>
+        )}
         <span className="hint">drag: orbit · wheel: zoom · dbl-click: reset</span>
       </div>
     </div>

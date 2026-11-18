@@ -29,6 +29,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from mlbodytracking.overlay import apply_overlay, hex_bgr
 from mlbodytracking.solve.contracts import Observation
 
 log = logging.getLogger(__name__)
@@ -61,17 +62,17 @@ _SMPLX_EDGES = [(16, 17), (16, 12), (17, 12), (12, 15), (12, 0),
                 (0, 1), (0, 2), (1, 4), (4, 7), (2, 5), (5, 8),
                 (16, 18), (18, 20), (17, 19), (19, 21)]
 _SMPLX_DRAW_JOINTS = sorted({i for e in _SMPLX_EDGES for i in e})
-_SKEL_COLOR = (0, 200, 0)
 
 
-def draw_smplx_skeleton(img: np.ndarray, k2d: np.ndarray) -> np.ndarray:
+def draw_smplx_skeleton(img: np.ndarray, k2d: np.ndarray,
+                        color=(0, 200, 0), width: int = 2,
+                        joint_r: int = 3) -> np.ndarray:
     """k2d (127, 2) frame pixels — draws the body skeleton onto img."""
     pts = np.round(k2d).astype(int)
     for a, b in _SMPLX_EDGES:
-        cv2.line(img, tuple(pts[a]), tuple(pts[b]), _SKEL_COLOR, 2,
-                 cv2.LINE_AA)
+        cv2.line(img, tuple(pts[a]), tuple(pts[b]), color, width, cv2.LINE_AA)
     for i in _SMPLX_DRAW_JOINTS:
-        cv2.circle(img, tuple(pts[i]), 3, _SKEL_COLOR, -1, cv2.LINE_AA)
+        cv2.circle(img, tuple(pts[i]), joint_r, color, -1, cv2.LINE_AA)
     return img
 
 # released checkpoints: variant -> (ckpt file under the repo's
@@ -89,12 +90,14 @@ class MultiHMRDetector:
 
     def __init__(self, repo_path: str = MHMR_REPO, img_size: int = 800,
                  fov_deg: float = 97.8, det_thresh: float = 0.3,
-                 engine: str = "pytorch", variant: str = "896_L"):
+                 engine: str = "pytorch", variant: str = "896_L",
+                 overlay: dict | None = None):
         self.repo = repo_path
         self.img_size = img_size
         self.fov_deg = fov_deg
         self.det_thresh = det_thresh
         self.engine = engine  # pytorch | onnx | tensorrt
+        self.overlay: dict = apply_overlay(None, overlay)
         ckpt_rel, graphs_sub = MHMR_VARIANTS.get(
             variant, ("multiHMR.pt", "multihmr"))
         self.variant = variant
@@ -305,8 +308,17 @@ class MultiHMRDetector:
                   detected: bool) -> np.ndarray:
         annotated = frame_bgr.copy()
         if detected and k2d is not None:
-            draw_smplx_skeleton(annotated, k2d)
+            ov = self.overlay
+            draw_smplx_skeleton(annotated, k2d,
+                                hex_bgr(ov["skel_color"], (0, 200, 0)),
+                                int(ov["skel_width"]),
+                                int(ov["skel_width"]) + 1)
         return annotated
+
+    def apply_overlay(self, patch: dict | None) -> None:
+        """Live overlay style (config overlay section): skeleton color/
+        width are read per annotated frame."""
+        self.overlay = apply_overlay(None, patch)
 
     def process(self, frame_bgr: np.ndarray, draw: bool = False
                 ) -> tuple[np.ndarray | None, dict, Observation]:

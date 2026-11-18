@@ -17,7 +17,20 @@ import time
 
 import numpy as np
 
+from mlbodytracking.solve.skeleton import TrackerPose
+
 log = logging.getLogger(__name__)
+
+
+def mirror_tracker(t: TrackerPose) -> TrackerPose:
+    """Mirror the tracker across the camera's YZ plane (x -> -x). A mirror
+    is an improper transform: position x flips, the quaternion becomes the
+    conjugated rotation (qx, -qy, -qz, qw) = (M R M) with M = diag(-1,1,1)."""
+    q = np.asarray(t.quat_xyzw, dtype=float)
+    return TrackerPose(t.name,
+                       np.array([-t.position[0], t.position[1],
+                                 t.position[2]]),
+                       np.array([q[0], -q[1], -q[2], q[3]]))
 
 
 class Pipeline:
@@ -82,6 +95,9 @@ class Pipeline:
         trackers = self.predictor.apply(trackers, now, predict_ms)
         stats["predict_ms"] = predict_ms
         stats["pred_us"] = round((time.perf_counter() - t_p) * 1e6, 1)
+
+        if cfg.solve.mirror_trackers:
+            trackers = [mirror_tracker(t) for t in trackers]
 
         # hard floor only: really garbage frames are not sent; gating on the
         # 133-landmark mean froze the trackers, the body_score floor (14

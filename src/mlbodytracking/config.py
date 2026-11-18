@@ -131,6 +131,10 @@ class SolveConfig:
     user_height_m: float = 1.75     # shoulder prior + standing scale calibration
     invert_z: bool = False          # flip if skeleton moves opposite to you
     flip_x: bool = False            # mirror left/right (self-view orientation)
+    # mirror the tracker OUTPUT (x -> -x, quats conjugated): helps when the
+    # camera faces the same way as you (non-mirrored video) and the avatar
+    # moves opposite to you in VRChat
+    mirror_trackers: bool = False
     depth_slew_mps: float = 1.2     # max hip-depth change rate (anti-throw)
     dz_gain: float = 1.0            # RTMW3D root-relative z multiplier (2-4x low)
     # lower-body z (knees..heels) is systematically biased in RTMW3D (ankles
@@ -213,6 +217,25 @@ class SlimeVRConfig:
 
 
 @dataclass
+class OverlayConfig:
+    """Preview/isoview overlay style. Colors are RGB hex — the server
+    converts to BGR for cv2, the frontend uses them as-is. Persisted so
+    the setup survives reloads (accessibility: the user tunes colors for
+    their color vision)."""
+    skel_color: str = "#00c800"       # camera skeleton + iso skeleton edges
+    skel_width: int = 2               # skeleton line width px
+    anchor_style: str = "circle"      # circle | axes
+    anchor_color: str = "#ffa500"
+    anchor_size_cm: float = 15.0      # circle radius / axes length scale
+    floor_color: str = "#aaaaaa"      # dashed camera->anchor floor line
+    floor_width: int = 1
+    floor_dash_on: int = 4            # 0/0 = solid line
+    floor_dash_off: int = 4
+    iso_camera_color: str = "#4488ff"
+    iso_skel_color: str = "#99aadd"
+
+
+@dataclass
 class AppConfig:
     camera: CameraConfig = field(default_factory=CameraConfig)
     source: SourceConfig = field(default_factory=SourceConfig)
@@ -225,6 +248,7 @@ class AppConfig:
     anthro: AnthroConfig = field(default_factory=AnthroConfig)
     debug: DebugConfig = field(default_factory=DebugConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
+    overlay: OverlayConfig = field(default_factory=OverlayConfig)
 
     # `_path` (non-field instance attribute, set in __post_init__): the file
     # this instance was loaded from. Endpoint saves MUST go there — a
@@ -263,6 +287,7 @@ class AppConfig:
             cfg.anthro = merge("anthro", cfg.anthro)
             cfg.debug = merge("debug", cfg.debug)
             cfg.server = merge("server", cfg.server)
+            cfg.overlay = merge("overlay", cfg.overlay)
             # migrate: height used to live only in solve
             if "user_height_m" not in data.get("anthro", {}):
                 cfg.anthro.user_height_m = cfg.solve.user_height_m

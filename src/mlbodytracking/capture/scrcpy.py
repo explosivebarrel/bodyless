@@ -511,10 +511,14 @@ class ScrcpySource:
     def _pump(self) -> None:
         reader = _StripReader(self._sock, prebuf=self._head)
         store = self._store_frame
-        decode_h264_stream(reader, store, mirror=self.mirror_input)
+        decode_h264_stream(reader, store)
 
     def _store_frame(self, img) -> None:
         now = time.time()
+        # mirror read per frame: the flag toggles live (the decoder thread
+        # captured it once at start and a toggle did nothing until reconnect)
+        if self.mirror_input:
+            img = cv2.flip(img, 1)
         first = False
         with self._lock:
             if self._last_arrival:

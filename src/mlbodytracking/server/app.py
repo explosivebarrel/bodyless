@@ -475,6 +475,69 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             cfg_app.save()
         return {"mirror_input": enable, "saved": True}
 
+    @app.post("/api/config/mirror_trackers")
+    async def config_mirror_trackers(enable: bool = True):
+        """Mirror the tracker OUTPUT (x -> -x, quats conjugated): for setups
+        where the avatar moves opposite to the user in VRChat. Live + saved."""
+        cfg_app = runtime.get("config") if runtime else None
+        if cfg_app is None:
+            return JSONResponse({"error": "no runtime config"},
+                                status_code=503)
+        cfg_app.solve.mirror_trackers = enable
+        cfg_app.save()
+        return {"mirror_trackers": enable, "saved": True}
+
+    _OVERLAY_COLOR_KEYS = ("skel_color", "anchor_color", "floor_color",
+                           "iso_camera_color", "iso_skel_color")
+    _OVERLAY_INT_KEYS = {"skel_width": (1, 8), "floor_width": (1, 6),
+                         "floor_dash_on": (0, 12), "floor_dash_off": (0, 12)}
+    _OVERLAY_FLOAT_KEYS = {"anchor_size_cm": (5.0, 40.0)}
+    _OVERLAY_ENUM_KEYS = {"anchor_style": ("circle", "axes")}
+
+    @app.post("/api/config/overlay")
+    async def config_overlay(body: dict = None):
+        """Overlay style (colors / widths / dash / anchor style): used by the
+        preview drawing and the iso view; persisted in config.overlay."""
+        cfg_app = runtime.get("config") if runtime else None
+        if cfg_app is None or body is None:
+            return JSONResponse({"error": "no runtime config / body"},
+                                status_code=400)
+        ov = cfg_app.overlay
+        applied = {}
+        for k in _OVERLAY_COLOR_KEYS:
+            v = body.get(k)
+            if isinstance(v, str) and re.fullmatch(r"#?[0-9a-fA-F]{6}", v):
+                setattr(ov, k, ("#" + v.lstrip("#")) if not v.startswith("#")
+                        else v)
+                applied[k] = getattr(ov, k)
+        for k, (lo, hi) in _OVERLAY_INT_KEYS.items():
+            if k in body:
+                try:
+                    setattr(ov, k, int(min(hi, max(lo, int(body[k])))))
+                    applied[k] = getattr(ov, k)
+                except (TypeError, ValueError):
+                    pass
+        for k, (lo, hi) in _OVERLAY_FLOAT_KEYS.items():
+            if k in body:
+                try:
+                    v = float(body[k])
+                    if v == v:
+                        setattr(ov, k, float(min(hi, max(lo, v))))
+                        applied[k] = getattr(ov, k)
+                except (TypeError, ValueError):
+                    pass
+        for k, allowed in _OVERLAY_ENUM_KEYS.items():
+            if body.get(k) in allowed:
+                setattr(ov, k, body[k])
+                applied[k] = ov.anchor_style
+        cfg_app.save()
+        # the pose detector draws the skeleton per frame — live update
+        est = getattr(pose_worker, "estimator", None) if pose_worker else None
+        if est is not None and hasattr(est, "apply_overlay"):
+            est.apply_overlay(vars(ov))
+        return {"applied": applied, "saved": True,
+                "overlay": vars(cfg_app.overlay)}
+
     # -- frame source (webcam | phone over scrcpy) ---------------------------
 
     _SOURCE_KEYS = {"type", "transport", "wifi_addr", "device_serial", "mode",
@@ -999,7 +1062,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                        "kin_flip_deg": getattr(sv, "kin_flip_deg", None),
                        "detector": cfg.pose.detector,
                        "detector_engine": cfg.pose.detector_engine,
-                       "mhmr_variant": cfg.pose.mhmr_variant}
+                       "mhmr_variant": cfg.pose.mhmr_variant,
+                       "mirror_trackers": cfg.solve.mirror_trackers}
                       )((runtime or {}).get("solver") or solver)
                       if ((runtime or {}).get("solver") or solver) is not None
                       else None),
@@ -1047,6 +1111,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 "enabled": False,
                 "connected": False,
             }),
+            "overlay": (vars(cfg.overlay) if cfg is not None else None),
         }
 
     @app.get("/api/status")

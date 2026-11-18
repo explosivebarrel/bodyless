@@ -9,12 +9,16 @@ export function CameraPanel({
   status,
   resolution,
   onMirror,
+  onMirrorTrackers,
   onResolution,
+  onGear,
 }: {
   status: Status | null;
   resolution: ResolutionState | null;
   onMirror: (v: boolean) => void;
+  onMirrorTrackers: (v: boolean) => void;
   onResolution: (w: number, h: number) => void;
+  onGear: () => void;
 }) {
   const cam = status?.camera;
   const src = status?.source;
@@ -138,6 +142,17 @@ export function CameraPanel({
           />
           mirror video
         </label>
+        <label className="check"
+               title="mirror the tracker output (x -> -x): for setups where the avatar moves opposite to you">
+          <input
+            type="checkbox"
+            checked={status?.solve?.mirror_trackers ?? false}
+            onChange={(e) => onMirrorTrackers(e.target.checked)}
+          />
+          mirror trackers
+        </label>
+        <button className="chip" title="overlay style"
+                onClick={onGear}>⚙ overlay</button>
       </div>
 
       {showPhone && (

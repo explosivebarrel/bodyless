@@ -31,6 +31,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from mlbodytracking.overlay import apply_overlay, hex_bgr
 from mlbodytracking.solve.contracts import Observation
 
 log = logging.getLogger(__name__)
@@ -55,7 +56,8 @@ _SLOT_JOINTS = sorted({i for e in _SLOT_EDGES for i in e})
 
 
 def draw_slot_skeleton(img: np.ndarray, j3d: np.ndarray,
-                       focal_px: float) -> np.ndarray:
+                       focal_px: float, color=(0, 200, 0), width: int = 2,
+                       joint_r: int = 3) -> np.ndarray:
     """Project the metric slot joints (OpenCV Y-down camera frame) and draw
     them — the package's joints_2d are crop-local, not frame pixels."""
     h, w = img.shape[:2]
@@ -67,9 +69,9 @@ def draw_slot_skeleton(img: np.ndarray, j3d: np.ndarray,
         pts[i] = (int(round(cx + p[0] * focal_px / z)),
                   int(round(cy + p[1] * focal_px / z)))
     for a, b in _SLOT_EDGES:
-        cv2.line(img, pts[a], pts[b], (0, 200, 0), 2, cv2.LINE_AA)
+        cv2.line(img, pts[a], pts[b], color, width, cv2.LINE_AA)
     for i in _SLOT_JOINTS:
-        cv2.circle(img, pts[i], 3, (0, 200, 0), -1, cv2.LINE_AA)
+        cv2.circle(img, pts[i], joint_r, color, -1, cv2.LINE_AA)
     return img
 
 
@@ -97,6 +99,11 @@ class InstantHMRDetector:
         self._hmr = None
         self._det = None
         self.provider = None  # status payload (main.py reads .providers)
+        self.overlay: dict = apply_overlay(None, None)
+
+    def apply_overlay(self, patch: dict | None) -> None:
+        """Live overlay style (config overlay section)."""
+        self.overlay = apply_overlay(None, patch)
 
     @property
     def providers(self) -> dict:
@@ -186,7 +193,11 @@ class InstantHMRDetector:
             return None, stats, obs
         annotated = frame_bgr.copy()
         if detected and j3d is not None:
-            draw_slot_skeleton(annotated, j3d, self._focal_px(w))
+            ov = self.overlay
+            draw_slot_skeleton(annotated, j3d, self._focal_px(w),
+                               hex_bgr(ov["skel_color"], (0, 200, 0)),
+                               int(ov["skel_width"]),
+                               int(ov["skel_width"]) + 1)
         return annotated, stats, obs
 
     def _joint_names(self) -> dict:
