@@ -18,10 +18,17 @@ Wire protocol (verified against SlimeVR-Server v21.1.0 source, big-endian):
                   quaternion x y z w f32, calibrationInfo u8
   position (27):  sensorId u8, x y z f32 (meters)
 
-Coordinates: SlimeVR is x right / y forward / z up; our solver space is
-x right / y up / z forward. The y/z relabel (improper matrix S) maps one
-to the other: R_sv = S @ R_ours @ S, pos_sv = S @ pos_ours. S swaps the
-y and z axes; improper similarity keeps rotation matrices proper.
+Coordinates: the server consumes OpenVR/SteamVR poses verbatim — the
+official SlimeVR-Feeder-App sends HmdVector3/HmdQuaternion components
+unconverted (src/main.cpp: set_x(v[0]); set_y(v[1]); set_z(v[2])). That
+frame is OpenGL-style: x right / y up / z BACKWARD, right-handed. Our
+solver space is x right / y up / z FORWARD, so the map is a mirror in
+the XY plane, S = diag(1, 1, -1): pos_sv = S @ pos_ours and
+R_sv = S @ R_ours @ S. The improper similarity keeps rotation matrices
+proper (det² = 1) and flips the yaw sign — turning right in our frame
+is a negative yaw in OpenVR's, which is geometrically the same turn.
+The previous y/z swap assumed "y forward, z up" and never met a live
+server: an upward leg motion (our +y) arrived as forward (sv y).
 """
 
 import logging
@@ -57,9 +64,9 @@ TRACKER_MAP = {
     "l_ankle": (7, POSITION_LEFT_LOWER_LEG),
 }
 
-# coordinate relabel: our (x right, y up, z forward) -> SlimeVR
-# (x right, y forward, z up)
-RELABEL = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]])
+# coordinate map: our (x right, y up, z forward) -> OpenVR-consumed
+# (x right, y up, z backward): mirror in the XY plane
+FRAME_MAP = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]])
 
 PACKET_HEARTBEAT = 0
 PACKET_HANDSHAKE = 3
@@ -77,13 +84,15 @@ SOURCE_PORT = 21110
 
 
 def quat_to_slimevr(q_xyzw: np.ndarray) -> np.ndarray:
-    """Express a solver-space rotation in SlimeVR coordinates."""
+    """Express a solver-space rotation in the OpenVR frame the server
+    consumes: mirror in the XY plane (axis flips sign for x/y, angle
+    reverses -> quaternion (-qx, -qy, qz, qw))."""
     mat = Rot.from_quat(np.asarray(q_xyzw, dtype=float)).as_matrix()
-    return Rot.from_matrix(RELABEL @ mat @ RELABEL).as_quat()
+    return Rot.from_matrix(FRAME_MAP @ mat @ FRAME_MAP).as_quat()
 
 
 def vec_to_slimevr(v: np.ndarray) -> np.ndarray:
-    return RELABEL @ np.asarray(v, dtype=float)
+    return FRAME_MAP @ np.asarray(v, dtype=float)
 
 
 class SlimeVRFeeder:

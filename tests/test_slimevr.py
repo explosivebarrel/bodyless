@@ -40,12 +40,18 @@ def _rot_close(q1, q2):
 def test_coordinate_relabel():
     # identity stays identity
     assert _rot_close(quat_to_slimevr([0, 0, 0, 1]), [0, 0, 0, 1])
-    # our yaw +90 about +y (forward z rotates toward right x) must become
-    # a rotation about the SlimeVR up axis (+z) mapping forward y -> right x
+    # our yaw +90 (forward z rotates toward right x) becomes yaw -90 in the
+    # OpenVR frame (z backward, right-handed): mirror flips the yaw sign
     q = quat_to_slimevr(Rot.from_euler("y", 90).as_quat())
-    assert _rot_close(q, Rot.from_euler("z", -90).as_quat())
-    # positions: our (x, y up, z forward) -> sv (x, y forward, z up)
-    assert np.allclose(vec_to_slimevr([0.1, 1.0, 2.0]), [0.1, 2.0, 1.0])
+    assert _rot_close(q, Rot.from_euler("y", -90).as_quat())
+    # positions: our (x, y up, z forward) -> OpenVR (x, y up, z backward)
+    assert np.allclose(vec_to_slimevr([0.1, 1.0, 2.0]), [0.1, 1.0, -2.0])
+    # a leg lifted UP stays UP in sv coordinates (the old y/z swap made it
+    # forward — the live bug report)
+    assert np.allclose(vec_to_slimevr([0.0, 0.5, 0.0]), [0.0, 0.5, 0.0])
+    # pitch rotation about x flips sign under the mirror (handedness)
+    q = quat_to_slimevr(Rot.from_euler("x", 30).as_quat())
+    assert _rot_close(q, Rot.from_euler("x", -30).as_quat())
 
 
 def test_packet_framing_is_u32_id_plus_u64_number():
@@ -97,9 +103,9 @@ def test_connect_and_update_stream(monkeypatch):
     assert len(rotations) == 2 and len(positions) == 2
     # sensor id + data type prefix of the first rotation packet
     assert rotations[0][12:14] == bytes([0, 1])
-    # position payload: sensor id + xyz, our y (up 1.0) maps to sv z
+    # position payload: sensor id + xyz, our z (forward 2.0) becomes sv -z
     xyz = struct.unpack(">fff", positions[0][13:25])
-    assert np.allclose(xyz, [0.0, 2.0, 1.0], atol=1e-6)
+    assert np.allclose(xyz, [0.0, 1.0, -2.0], atol=1e-6)
 
 
 def test_ping_gets_ponged():
