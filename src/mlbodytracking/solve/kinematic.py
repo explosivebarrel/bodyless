@@ -218,11 +218,20 @@ class KinematicSolver(SolverStrategy):
         t_s = -(dz_t) / sh_dir[2] if abs(sh_dir[2]) > 1e-6 else 0.0
         shoulders = hip_world + sh_dir * t_s
         shoulders = hip_world + _norm(shoulders - hip_world) * torso
-        # shoulder line orientation from the 2D shoulder width direction
+        # shoulder line orientation from the 2D shoulder width direction:
+        # the line itself IS the lateral axis toward the person's right.
+        # cross(sh_line3, up) here produced FORWARD — hips/shoulders were
+        # placed fore-aft, hip/chest trackers got a -90 deg yaw and the
+        # whole skeleton collapsed into the camera plane (IK-strategy bug)
         sh_line = (k2[R_SHOULDER] - k2[L_SHOULDER]).astype(float)
         sh_line3 = np.array([sh_line[0], -sh_line[1], 0.0])
         sw = float(seg.get("shoulder_w") or pri["shoulder_w"])
-        hl = _norm(np.cross(_norm(sh_line3), np.array([0.0, 1.0, 0.0])))
+        n = float(np.linalg.norm(sh_line3))
+        if n > 1e-6:
+            hl = sh_line3 / n
+            self._hl = hl
+        else:
+            hl = getattr(self, "_hl", np.array([1.0, 0.0, 0.0]))
         pts[R_SHOULDER] = shoulders + hl * (sw / 2)
         pts[L_SHOULDER] = shoulders - hl * (sw / 2)
         pts[R_HIP] = hip_world + hl * (float(seg.get("hip_w") or pri["hip_w"]) / 2)

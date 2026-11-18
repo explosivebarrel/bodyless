@@ -1,82 +1,92 @@
-"""Live probe: does our SlimeVR UDP framing work against the real server?
+"""Mock SlimeVR server: FK-replay of what BodyLess feeds, no GUI needed.
 
-Framing A: >i q  (u32 packet id, u64 packet number) — new protocol.
-Framing B: >BB   (u8 id, u8 number) — legacy.
-Server responds to a handshake with the magic string 'Hey OVR =D 5'.
+Listens on UDP 6969 (pass another port as argv[1] to sit beside the real
+server), answers the handshake magic, parses packets 15/17/27, runs the
+fed quaternions through the ported server FK (output/slimevr_fk.py) and
+prints joint positions next to the positions BodyLess sends. The FK
+joints should land on the fed positions: any drift is a convention bug.
+
+  python scripts/probe_slimevr.py [port]
 """
 import socket
 import struct
-import time
 import sys
+import time
 
-SERVER = ("127.0.0.1", 6969)
-PROTO_VER = 7
+import numpy as np
 
-def hs_payload():
-    # boardType, imuType, mcuType, 12B imu info, protocolVersion,
-    # len+nul-terminated fw string, 6B mac
-    fw = b"MLBT\x00"
-    return (struct.pack(">III", 0, 0, 0) + b"\x00" * 12 +
-            struct.pack(">I", PROTO_VER) + bytes([len(fw)]) + fw +
-            b"\x01\x02\x03\x04\x05\x06")
+sys.path.insert(0, "src")
+from mlbodytracking.output.slimevr import TRACKER_MAP               # noqa: E402
+from mlbodytracking.output.slimevr_fk import fk_skeleton            # noqa: E402
 
-def sensor_info(framer, num, sid, status=1, stype=0, pos=0, dtype=0):
-    payload = bytes([sid, status, stype, 0, 0, 1, pos, dtype])
-    return framer(15, num, payload)
+NAME_BY_SID = {sid: name for name, (sid, _pos) in TRACKER_MAP.items()}
+LENGTHS = {"hip_w": 0.32, "thigh": 0.42, "shin": 0.43, "foot_len": 0.25,
+           "waist": 0.30}
 
-def rotation(framer, num, sid, q_xyzw):
-    return framer(17, num, bytes([sid, 1]) +
-                  struct.pack(">ffff", *q_xyzw) + b"\x00")
-
-def position(framer, num, sid, xyz):
-    return framer(27, num, bytes([sid]) + struct.pack(">fff", *xyz))
 
 def main():
-    s = socket.socket(socket.AF_UDP if hasattr(socket, "AF_UDP") else socket.AF_INET,
-                      socket.SOCK_DGRAM)
-    s.settimeout(2.0)
-    for name, framer in (
-            ("A: >iq", lambda i, n, p: struct.pack(">iq", i, n) + p),
-            ("B: >BB", lambda i, n, p: struct.pack(">BB", i, n) + p)):
-        s.sendto(framer(3, 0, hs_payload()), SERVER)
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 6969
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", port))
+    sock.settimeout(0.5)
+    print(f"mock SlimeVR server on 127.0.0.1:{port} — start BodyLess")
+
+    num = 0
+    quat = {}            # sid -> fed quaternion (xyzw)
+    pos = {}             # sid -> fed position (our frame)
+    last_print = 0.0
+    while True:
         try:
-            data, addr = s.recvfrom(1024)
-            ok = b"Hey OVR =D 5" in data
-            print(f"framing {name}: response={data[:20]!r} magic={ok}")
-            if not ok:
-                continue
-            fr = framer
-            # sensor info: 0=waist(HIP 6), 1=r_foot(12), 2=l_foot(11)
-            for n_i, (sid, pos) in enumerate(((0, 6), (1, 12), (2, 11))):
-                s.sendto(sensor_info(fr, n_i + 1, sid, pos=pos), SERVER)
-                time.sleep(0.05)
-            # stream 3 seconds of poses at ~30 Hz
-            num = 10
-            t0 = time.time()
-            f = 0
-            while time.time() - t0 < 3.0:
-                f += 1
-                ang = 0.3 * f / 90
-                q = (0.0, 0.0, float(np_sin(ang)), float(np_cos(ang)))
-                for sid, (xyz) in ((0, (0.0, 0.0, 1.0)),
-                                   (1, (0.15, 0.0, 0.05)),
-                                   (2, (-0.15, 0.0, 0.05))):
-                    s.sendto(rotation(fr, num, sid, q), SERVER); num += 1
-                    s.sendto(position(fr, num, sid, xyz), SERVER); num += 1
-                time.sleep(1 / 30)
-            print(f"streamed {f} frames with framing {name}")
-            return
+            data, addr = sock.recvfrom(4096)
         except socket.timeout:
-            print(f"framing {name}: no response")
-    print("no framing produced a handshake response")
+            continue
+        if len(data) < 12:
+            continue
+        pid, _pnum = struct.unpack(">iq", data[:12])
+        payload = data[12:]
+        if pid == 3:
+            sock.sendto(b"\x03Hey OVR =D 5" + b"\x00" * 52, addr)
+            quat.clear()
+            pos.clear()
+            print("handshake ok — streaming...")
+        elif pid == 15 and len(payload) >= 2:
+            print(f"  sensor {payload[0]} registered "
+                  f"(position byte {payload[6] if len(payload) > 6 else '?'})")
+        elif pid == 17 and len(payload) >= 18:
+            sid = payload[0]
+            quat[sid] = struct.unpack(">ffff", payload[2:18])
+        elif pid == 27 and len(payload) >= 13:
+            sid = payload[0]
+            pos[sid] = struct.unpack(">fff", payload[1:13])
+        elif pid == 10:
+            num += 1
+            sock.sendto(struct.pack(">iq", 10, num) + payload[:4], addr)
 
-def np_sin(x):
-    import math
-    return math.sin(x)
+        now = time.monotonic()
+        if now - last_print < 0.5 or not quat or not pos:
+            continue
+        last_print = now
+        fed_q = {NAME_BY_SID[s]: q for s, q in quat.items() if s in NAME_BY_SID}
+        fed_p = {NAME_BY_SID[s]: p for s, p in pos.items() if s in NAME_BY_SID}
+        if not {"hip", "r_knee", "l_knee"} <= set(fed_q):
+            continue
+        hip_srv = np.array(fed_p.get("hip", (0, 1, 0)), dtype=float) \
+            * np.array([1.0, 1.0, -1.0])          # our frame -> server frame
+        joints = fk_skeleton(fed_q, hip_srv, LENGTHS)
+        lines = []
+        for side in ("r", "l"):
+            for jname, tname in ((f"{side}_knee", f"{side}_knee"),
+                                 (f"{side}_ankle", f"{side}_ankle")):
+                fk = joints[jname]
+                our = np.array(fed_p.get(tname, (np.nan,) * 3), dtype=float) \
+                    * np.array([1.0, 1.0, -1.0])
+                d = float(np.linalg.norm(fk - our)) if np.isfinite(our).all() \
+                    else float("nan")
+                lines.append(f"{jname}: fk=({fk[0]:+.2f},{fk[1]:+.2f},{fk[2]:+.2f}) "
+                             f"ours=({our[0]:+.2f},{our[1]:+.2f},{our[2]:+.2f}) "
+                             f"d={d * 100:.1f}cm")
+        print(" | ".join(lines))
 
-def np_cos(x):
-    import math
-    return math.cos(x)
 
 if __name__ == "__main__":
     main()

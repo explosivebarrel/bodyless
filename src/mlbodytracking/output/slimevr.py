@@ -18,17 +18,27 @@ Wire protocol (verified against SlimeVR-Server v21.1.0 source, big-endian):
                   quaternion x y z w f32, calibrationInfo u8
   position (27):  sensorId u8, x y z f32 (meters)
 
-Coordinates: the server consumes OpenVR/SteamVR poses verbatim — the
+Coordinates: the server consumes OpenVR/SteamVR-style poses — the
 official SlimeVR-Feeder-App sends HmdVector3/HmdQuaternion components
 unconverted (src/main.cpp: set_x(v[0]); set_y(v[1]); set_z(v[2])). That
 frame is OpenGL-style: x right / y up / z BACKWARD, right-handed. Our
-solver space is x right / y up / z FORWARD, so the map is a mirror in
-the XY plane, S = diag(1, 1, -1): pos_sv = S @ pos_ours and
-R_sv = S @ R_ours @ S. The improper similarity keeps rotation matrices
-proper (det² = 1) and flips the yaw sign — turning right in our frame
-is a negative yaw in OpenVR's, which is geometrically the same turn.
-The previous y/z swap assumed "y forward, z up" and never met a live
-server: an upward leg motion (our +y) arrived as forward (sv y).
+solver space is x right / y up / z FORWARD, so positions map through
+the mirror S = diag(1, 1, -1): pos_sv = S @ pos_ours.
+
+Rotations are subtler: the UDP path assumes raw-IMU data — the server
+pre-multiplies EVERY packet-17 quaternion by AXES_OFFSET = rotX(-90 deg)
+("IMU axes -> OpenGL/SteamVR axes", TrackersUDPServer.kt), i.e. the fed
+frame is X right / Y forward / Z up (SlimeVR-Sender-Example README).
+quat_to_slimevr_bone pre-applies that offset's inverse and expects the
+bone-true triad built by bone_rotation (local +X lateral-right, +Y
+up-chain, -Z anterior; bones extend along fed local -Y, feet along -Z,
+hip joints along +/-X). The skeleton is rotation-only on this path: UDP
+trackers have hasPosition=false, fed leg positions are ignored, and a
+world-frame axis permutation (feeding Y-up quats uncompensated) cannot
+be absorbed by Full/Mounting resets — they only fix yaw — so body roll
+arrives as pitch (the live bug report). The previous y/z swap assumed
+"y forward, z up" and never met a live server: an upward leg motion
+(our +y) arrived as forward (sv y).
 """
 
 import logging
@@ -93,6 +103,85 @@ def quat_to_slimevr(q_xyzw: np.ndarray) -> np.ndarray:
 
 def vec_to_slimevr(v: np.ndarray) -> np.ndarray:
     return FRAME_MAP @ np.asarray(v, dtype=float)
+
+
+# Inverse of the server's AXES_OFFSET (rotX(-90 deg)): without this the
+# server applies an un-absorbable world-axis permutation to our quats.
+AXES_COMP = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])
+
+
+def _unit(v: np.ndarray) -> np.ndarray | None:
+    n = float(np.linalg.norm(v))
+    return v / n if n > 1e-9 else None
+
+
+def bone_rotation(name: str, by_name: dict) -> np.ndarray | None:
+    """Bone-true world rotation for a tracker (our frame, columns = local
+    axes: lateral-right / up-chain / anterior).
+
+    The server's skeleton is rotation-only for UDP trackers (fed leg
+    positions are ignored) and its bones extend along fed local -Y (feet
+    along -Z, hip joints along +/-X), so the wire quats must encode the
+    bone geometry our positions imply — not raw sensor triads. Torso
+    trackers already emit the right triad; legs are rebuilt from
+    positions: the thigh from hip->knee (NOT the shin — the old shin
+    triad twisted the thigh by the knee angle), the shin from
+    knee->ankle, the foot facing from the hip yaw."""
+    tr = by_name.get(name)
+    if tr is None:
+        return None
+    mat = Rot.from_quat(tr.quat_xyzw).as_matrix()
+    if name in ("hip", "chest"):
+        return mat
+    side = name[0]
+    if name.endswith("_foot"):
+        # fed -Z carries ankle->toes: anterior column = horizontal facing
+        y = mat[:, 1]                                   # shin direction
+        hip_tr = by_name.get("hip")
+        if hip_tr is None:
+            z_raw = -mat[:, 0]                          # posterior -> anterior
+        else:
+            z_raw = Rot.from_quat(hip_tr.quat_xyzw).as_matrix()[:, 2].copy()
+            z_raw[1] = 0.0                              # project horizontal
+    elif name.endswith("_ankle"):
+        knee = by_name.get(f"{side}_knee")
+        if knee is None:
+            return mat
+        y = knee.position - tr.position                 # ankle -> knee
+        z_raw = Rot.from_quat(knee.quat_xyzw).as_matrix()[:, 2]
+    else:  # _knee -> UPPER_LEG: the thigh bone, not the shin
+        hip_tr = by_name.get("hip")
+        if hip_tr is None:
+            return mat
+        z_raw = mat[:, 2]                               # leg-plane lateral
+        v = hip_tr.position - tr.position               # knee -> pelvis
+        # the hip JOINT lies in the leg plane: the up-chain thigh dir is
+        # the in-plane component (drops the pelvis-center lateral offset)
+        y = v - (v @ z_raw) * z_raw
+    y = _unit(y)
+    z_raw = _unit(z_raw)
+    if y is None or z_raw is None:
+        return mat
+    if name.endswith("_foot"):
+        z = _unit(z_raw - (z_raw @ y) * y)              # facing, orth to shin
+        if z is None:
+            return mat
+        x = np.cross(y, z)                              # up x anterior = right
+    else:
+        x = _unit(z_raw - (z_raw @ y) * y)              # lateral, orth to bone
+        if x is None:
+            return mat
+        z = np.cross(x, y)                              # right x up = anterior
+    return np.column_stack((x, y, z))
+
+
+def quat_to_slimevr_bone(r_ours: np.ndarray) -> np.ndarray:
+    """Wire quaternion for a bone-true orientation (see bone_rotation):
+    pre-applies the inverse of the server's AXES_OFFSET and mirrors into
+    the OpenVR frame. A standing neutral bone arrives as rotX(+90 deg) —
+    never identity."""
+    return Rot.from_matrix(
+        AXES_COMP @ (FRAME_MAP @ r_ours @ FRAME_MAP)).as_quat()
 
 
 class SlimeVRFeeder:
@@ -208,12 +297,17 @@ class SlimeVRFeeder:
         if t - self._last_heartbeat > 1.0:
             self._last_heartbeat = t
             self._send(PACKET_HEARTBEAT, b"")
+        by_name = {t.name: t for t in trackers}
         for tr in trackers:
             mapping = TRACKER_MAP.get(tr.name)
             if mapping is None:
                 continue
             sid, _pos = mapping
-            q = quat_to_slimevr(tr.quat_xyzw)
+            # wire quats are bone-true: the server FKs its skeleton from
+            # rotations only, raw sensor triads arrive scrambled
+            r_bone = bone_rotation(tr.name, by_name)
+            q = (quat_to_slimevr_bone(r_bone) if r_bone is not None
+                 else quat_to_slimevr(tr.quat_xyzw))
             self._send(PACKET_ROTATION,
                        bytes([sid, 1]) + struct.pack(">ffff", *q) + b"\x00")
             p = vec_to_slimevr(tr.position)

@@ -420,23 +420,20 @@ class SkeletonSolver:
         # knees: position = knee joint, rotation from the leg plane
         knees = ((R_HIP, R_KNEE, R_ANKLE, "r_knee"),
                  (L_HIP, L_KNEE, L_ANKLE, "l_knee"))
+        lateral = _unit(pts[R_HIP] - pts[L_HIP])    # body lateral (right)
         for hip_i, knee_i, ankle_i, name in knees:
             y = _unit(pts[knee_i] - pts[ankle_i])
             w = _unit(pts[hip_i] - pts[ankle_i])
             z = np.cross(w, y)
             if np.linalg.norm(z) < 1e-4:
-                # Leg is straight: knee plane is degenerate.
-                # Use body lateral axis (hip line) to define knee orientation
-                lateral = _unit(pts[R_HIP] - pts[L_HIP])
-                z_straight = _unit(np.cross(lateral, y))
-                if np.linalg.norm(z_straight) < 1e-4:
-                    knee_rot = np.eye(3)
-                else:
-                    x = _unit(np.cross(y, z_straight))
-                    knee_rot = np.vstack((x, y, z_straight)).T
-            else:
-                x = _unit(np.cross(y, _unit(z)))
-                knee_rot = np.vstack((x, y, _unit(z))).T
+                # straight leg: the knee plane degenerates — fall back to
+                # the hip line so the triad stays in the same family as the
+                # bent path (a 90 deg flip here swung the knee sideways
+                # every time the leg straightened)
+                z = lateral
+            z = _unit(z - (z @ y) * y)
+            x = _unit(np.cross(y, z))
+            knee_rot = np.vstack((x, y, z)).T
             out.append(TrackerPose(name, hip_world + off(knee_i),
                                    R.from_matrix(knee_rot).as_quat()))
 
@@ -447,14 +444,13 @@ class SkeletonSolver:
         # crash the pipeline: fall back to identity.
         ankles = ((R_KNEE, R_ANKLE, "r_ankle"),
                   (L_KNEE, L_ANKLE, "l_ankle"))
-        lateral = _unit(pts[R_HIP] - pts[L_HIP])
         for knee_i, ankle_i, name in ankles:
             ankle_rot = np.eye(3)
             try:
                 y = _unit(pts[knee_i] - pts[ankle_i])
-                z = _unit(np.cross(lateral, y))
-                x = _unit(np.cross(y, z))
-                cand = np.vstack((x, y, z)).T
+                z = _unit(lateral - (lateral @ y) * y)
+                x = _unit(np.cross(y, z))    # posterior: same triad family
+                cand = np.vstack((x, y, z)).T  # as the foot/knee emitters
                 if np.isfinite(cand).all() \
                         and np.linalg.det(cand) > 0.9:
                     ankle_rot = cand

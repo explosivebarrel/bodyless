@@ -8,7 +8,8 @@ from scipy.spatial.transform import Rotation as Rot
 
 from mlbodytracking.output.slimevr import (
     PACKET_HANDSHAKE, PACKET_POSITION, PACKET_ROTATION, SlimeVRFeeder,
-    TRACKER_MAP, quat_to_slimevr, vec_to_slimevr)
+    TRACKER_MAP, bone_rotation, quat_to_slimevr, quat_to_slimevr_bone,
+    vec_to_slimevr)
 from mlbodytracking.solve.skeleton import TrackerPose
 
 HOLE = BlockingIOError()
@@ -233,3 +234,56 @@ def test_ping_keeps_liveness(monkeypatch):
     # pong was sent back with the same ping id
     assert any(_s.unpack(">i", s[:4])[0] == 10 and s[12:16] == b"\xde\xad\xbe\xef"
                for s in feeder._sock.sent)
+
+
+def _standing_set():
+    """Standing skeleton facing +z (post-calibration). Leg triads exactly
+    as the solvers emit them: feet/knees (posterior, up-chain, lateral),
+    ankles (lateral, up-chain, forward)."""
+    fwd = np.array([0.0, 0.0, 1.0])
+    up = np.array([0.0, 1.0, 0.0])
+    right = np.array([1.0, 0.0, 0.0])
+    q_leg = Rot.from_matrix(np.column_stack((-fwd, up, right))).as_quat()
+    q_ank = Rot.from_matrix(np.column_stack((right, up, fwd))).as_quat()
+    ident = np.array([0.0, 0.0, 0.0, 1.0])
+
+    def mk(name, pos, q):
+        return TrackerPose(name, np.array(pos, dtype=float), q)
+
+    by = {
+        "hip": mk("hip", (0, 1.0, 0), ident),
+        "chest": mk("chest", (0, 1.35, 0), ident),
+        "r_knee": mk("r_knee", (0.1, 0.55, 0), q_leg),
+        "l_knee": mk("l_knee", (-0.1, 0.55, 0), q_leg),
+        "r_ankle": mk("r_ankle", (0.1, 0.1, 0), q_ank),
+        "l_ankle": mk("l_ankle", (-0.1, 0.1, 0), q_ank),
+        "r_foot": mk("r_foot", (0.1, 0.1, 0), q_leg),
+        "l_foot": mk("l_foot", (-0.1, 0.1, 0), q_leg),
+    }
+    lengths = {"hip_w": 0.2, "thigh": 0.45, "shin": 0.45,
+               "foot_len": 0.15, "waist": 0.35}
+    return by, lengths
+
+
+def test_wire_quat_undoes_server_axes_offset():
+    """quat_to_slimevr_bone pre-applies the server's AXES_OFFSET inverse:
+    R_used (what the FK sees) == frame-mirrored bone rotation."""
+    from mlbodytracking.output.slimevr import FRAME_MAP
+    from mlbodytracking.output.slimevr_fk import AXES_OFFSET
+    m = Rot.from_euler("y", 30, degrees=True).as_matrix()
+    fed = quat_to_slimevr_bone(m)
+    used = AXES_OFFSET @ Rot.from_quat(fed).as_matrix()
+    assert np.allclose(used, FRAME_MAP @ m @ FRAME_MAP, atol=1e-9)
+
+
+def test_bone_neutral_standing_is_rotx90():
+    """Standing neutral: every fed bone quat is rotX(+90) — the server's
+    AXES_OFFSET undoes it to identity (bones straight down, toes forward).
+    Feeding identity instead arrives rotated -90 about X (the reported
+    roll-into-pitch bug)."""
+    by, _ = _standing_set()
+    neutral = Rot.from_euler("x", 90, degrees=True).as_quat()
+    for name in by:
+        r = bone_rotation(name, by)
+        assert r is not None
+        assert _rot_close(quat_to_slimevr_bone(r), neutral), name
