@@ -1,0 +1,41 @@
+"""UI capability contract — the single source of truth for what exists.
+
+The backend serves GET /api/config/capabilities and the frontend renders
+its selects/branches from it instead of hardcoding lists that rot (the
+detector-switch 400 lived exactly in such a drift). The detector-endpoint
+engine validation imports the same vocabularies, so the contract and the
+validation cannot diverge.
+"""
+
+from mlbodytracking.pose.multihmr import MHMR_VARIANTS
+
+DETECTOR_ENGINES = {
+    "rtmw3d": ("cuda", "tensorrt", "pytorch", "onnx"),
+    "multihmr": ("pytorch", "onnx", "tensorrt"),
+    "instanthmr": ("cuda", "tensorrt"),
+}
+DEFAULT_ENGINE = {"rtmw3d": "cuda", "multihmr": "pytorch",
+                  "instanthmr": "cuda"}
+MESH_DETECTORS = ("multihmr", "instanthmr")
+SOLVER_STRATEGIES = ("keypoint_dz", "kinematic", "mesh")
+
+
+def capabilities() -> dict:
+    detectors = {}
+    for name, eng in DETECTOR_ENGINES.items():
+        d = {"engines": list(eng), "default_engine": DEFAULT_ENGINE[name],
+             "strategy": "mesh" if name in MESH_DETECTORS
+             else "keypoint_dz",
+             "has_pose_model_block": name == "rtmw3d"}
+        if name == "multihmr":
+            d["variants"] = sorted(MHMR_VARIANTS)
+        if name == "instanthmr":
+            d["fit_options"] = [1, 2]
+        detectors[name] = d
+    return {
+        "detectors": detectors,
+        "solver_strategies": list(SOLVER_STRATEGIES),
+        "pose_precisions": ["fp32", "fp16"],
+        "pose_engines": ["cuda", "tensorrt"],
+        "depth_modes": ["body_size", "ground", "fixed"],
+    }

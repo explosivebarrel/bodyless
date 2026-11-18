@@ -42,6 +42,27 @@ def main():
     }
     app = create_app(camera, cfg.camera, pose_worker=None, solver=solver,
                      runtime=runtime)
+
+    # synthetic telemetry so the UI mini-charts have data to render
+    import random
+    import threading
+
+    from mlbodytracking.debug import Telemetry
+    tel = Telemetry()
+    runtime["telemetry"] = tel
+
+    def feed():
+        import time as _t
+        while True:
+            tel.record({"body_score": 0.6 + random.random() * 0.3,
+                        "trackers_sent": 8,
+                        "hip_z": 2.4 + random.random() * 0.4,
+                        "infer_ms": 20 + random.random() * 10,
+                        "e2e_ms": 60 + random.random() * 30,
+                        "gate": "sent"})
+            _t.sleep(0.2)
+
+    threading.Thread(target=feed, daemon=True, name="ui-smoke-feed").start()
     uvicorn.run(app, host="127.0.0.1", port=8199, log_level="warning")
 
 

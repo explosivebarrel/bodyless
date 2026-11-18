@@ -212,9 +212,30 @@ export interface AnthroState {
   result: unknown;
 }
 
+/** Backend capability contract (GET /api/config/capabilities): what
+ * exists and which engines/options are valid per detector. The UI renders
+ * its selects/branches from this instead of hardcoded lists. */
+export interface DetectorCapability {
+  engines: string[];
+  default_engine: string;
+  strategy: string;
+  has_pose_model_block: boolean;
+  variants?: string[];
+  fit_options?: number[];
+}
+
+export interface Capabilities {
+  detectors: Record<string, DetectorCapability>;
+  solver_strategies: string[];
+  pose_precisions: string[];
+  pose_engines: string[];
+  depth_modes: string[];
+}
+
 export interface TelemetryRecord {
   t: number;
   seq?: number;
+  ts?: number;
   body_score?: number;
   infer_ms?: number;
   gate?: string;
@@ -224,6 +245,8 @@ export interface TelemetryRecord {
   r_foot_y?: number;
   mode?: string;
   detected?: boolean;
+  solve_ms?: number;
+  e2e_ms?: number;
 }
 
 export interface TelemetryState {
@@ -302,6 +325,8 @@ export const api = {
   strategyApply: (strategy: string) =>
     postJson<{ strategy: string; applied: boolean }>("/api/config/strategy",
                                                    { strategy }),
+  capabilities: () =>
+    get<Capabilities>("/api/config/capabilities"),
   modelsList: () =>
     get<{ models: ModelInfo[]; current: string }>("/api/config/models"),
   modelApply: (patch: { precision?: string; engine?: string; model_path?: string }) =>

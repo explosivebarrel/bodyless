@@ -661,6 +661,15 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
 
     _model_meta_cache: dict = {}
 
+    @app.get("/api/config/capabilities")
+    async def config_capabilities():
+        """The UI capability contract: detectors with their engine
+        vocabularies/defaults/variants, strategies, model options. The
+        frontend renders its selects and branches from this instead of
+        hardcoding lists that drift from backend validation."""
+        from mlbodytracking.capabilities import capabilities
+        return capabilities()
+
     def _scan_models() -> list[dict]:
         """Inventory of models/*.onnx for the ModelPanel selector: file,
         size, quantization variants (fp32 base + optional *.fp16.onnx), and
@@ -715,11 +724,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             return JSONResponse(
                 {"error": "detector must be rtmw3d|multihmr|instanthmr"},
                 status_code=400)
-        engine_vocab = {
-            "rtmw3d": ("cuda", "tensorrt", "pytorch", "onnx"),
-            "multihmr": ("pytorch", "onnx", "tensorrt"),
-            "instanthmr": ("cuda", "tensorrt"),
-        }[detector]
+        from mlbodytracking.capabilities import DETECTOR_ENGINES
+        engine_vocab = DETECTOR_ENGINES[detector]
         if engine not in engine_vocab:
             # normalize instead of rejecting: a UI switch to another detector
             # carries the PREVIOUS detector's engine (e.g. pytorch -> cuda),
@@ -775,7 +781,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         # keep solver strategy compatible with the detector's output: mesh
         # detectors feed world_pts (need the mesh solver), rtmw3d feeds
         # keypoints (a mesh solver would return [] — re-select keypoint_dz)
-        need = "mesh" if detector in ("multihmr", "instanthmr") else None
+        from mlbodytracking.capabilities import MESH_DETECTORS
+        need = "mesh" if detector in MESH_DETECTORS else None
         cur = getattr(runtime["solver"], "strategy", "keypoint_dz")
         target = need if need is not None             else ("keypoint_dz" if cur == "mesh" else None)
         if target and cur != target:

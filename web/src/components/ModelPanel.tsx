@@ -1,38 +1,53 @@
 import { memo, useEffect, useRef, useState } from "react";
 import {
-  api, type ModelState, type ModelInfo, type SolveStatus, type TimingBlock,
+  api, type Capabilities, type ModelState, type ModelInfo, type SolveStatus,
+  type TimingBlock,
 } from "../api";
 import { toast } from "../toast";
 import { Panel } from "./Panel";
 
-const ENGINES = [
-  { id: "cuda", label: "CUDA (default)" },
-  { id: "tensorrt", label: "TensorRT FP16 (slow first build)" },
-];
-
-const STRATEGIES = [
-  { id: "keypoint_dz", label: "keypoint dz (NN depth)" },
-  { id: "kinematic", label: "kinematic IK (2D + lengths)" },
-  { id: "mesh", label: "mesh (metric joints)" },
-];
-
-const DETECTORS = [
-  { id: "rtmw3d", label: "rtmw3d (keypoints)" },
-  { id: "multihmr", label: "Multi-HMR (SMPL-X mesh)" },
-  { id: "instanthmr", label: "InstantHMR (MHR mesh, fast)" },
-];
-
-const DETECTOR_ENGINES = [
-  { id: "pytorch", label: "PyTorch (reference)" },
-  { id: "onnx", label: "ONNX fused FP16" },
-  { id: "tensorrt", label: "TensorRT (slow first build)" },
-];
-
-const MHMR_VARIANTS = [
-  { id: "896_L", label: "896 L (116 ms TRT)" },
-  { id: "672_B", label: "672 B (52 ms TRT)" },
-  { id: "672_S", label: "672 S (47 ms TRT)" },
-];
+// labels for ids served by the backend capability contract; the lists
+// themselves come from /api/config/capabilities so they cannot drift
+const DETECTOR_LABELS: Record<string, string> = {
+  rtmw3d: "rtmw3d (keypoints)",
+  multihmr: "Multi-HMR (SMPL-X mesh)",
+  instanthmr: "InstantHMR (MHR mesh, fast)",
+};
+const MHMR_VARIANT_LABELS: Record<string, string> = {
+  "896_L": "896 L (116 ms TRT)",
+  "672_B": "672 B (52 ms TRT)",
+  "672_S": "672 S (47 ms TRT)",
+};
+const ENGINE_LABELS: Record<string, string> = {
+  pytorch: "PyTorch (reference)",
+  onnx: "ONNX fused FP16",
+  tensorrt: "TensorRT (slow first build)",
+  cuda: "CUDA (default)",
+};
+const STRATEGY_LABELS: Record<string, string> = {
+  keypoint_dz: "keypoint dz (NN depth)",
+  kinematic: "kinematic IK (2D + lengths)",
+  mesh: "mesh (metric joints)",
+};
+// fallback when the capabilities endpoint is unreachable
+const FALLBACK_CAPS: Capabilities = {
+  detectors: {
+    rtmw3d: { engines: ["cuda", "tensorrt", "pytorch", "onnx"],
+              default_engine: "cuda", strategy: "keypoint_dz",
+              has_pose_model_block: true },
+    multihmr: { engines: ["pytorch", "onnx", "tensorrt"],
+                default_engine: "pytorch", strategy: "mesh",
+                has_pose_model_block: false,
+                variants: ["672_B", "672_S", "896_L"] },
+    instanthmr: { engines: ["cuda", "tensorrt"], default_engine: "cuda",
+                  strategy: "mesh", has_pose_model_block: false,
+                  fit_options: [1, 2] },
+  },
+  solver_strategies: ["keypoint_dz", "kinematic", "mesh"],
+  pose_precisions: ["fp32", "fp16"],
+  pose_engines: ["cuda", "tensorrt"],
+  depth_modes: ["body_size", "ground", "fixed"],
+};
 
 const fmtTiming = (t?: TimingBlock | null) =>
   t ? `${t.p1} / ${t.p99} ms (n=${t.n})` : "—";
@@ -51,10 +66,12 @@ export const ModelPanel = memo(function ModelPanel({
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [current, setCurrent] = useState<string>("");
   const [busy, setBusy] = useState(false);
+  const [caps, setCaps] = useState<Capabilities>(FALLBACK_CAPS);
   const busyRef = useRef(false);
   const busyRefLabel = useRef("");
 
   useEffect(() => {
+    api.capabilities().then(setCaps).catch(() => undefined);
     api.modelsList()
       .then((r) => {
         setModels(r.models);
@@ -117,7 +134,7 @@ export const ModelPanel = memo(function ModelPanel({
     ? Math.round((gate.skipped_frames / gate.frames) * 100)
     : null;
 
-  const precisions = selected?.precisions ?? ["fp32", "fp16"];
+  const precisions = selected?.precisions ?? caps.pose_precisions;
   const detector = solve?.detector ?? "rtmw3d";
 
   return (
@@ -132,8 +149,10 @@ export const ModelPanel = memo(function ModelPanel({
           onChange={(e) => applyDetector(`detector ${e.target.value}`,
                                         { detector: e.target.value })}
         >
-          {DETECTORS.map((p) => (
-            <option key={p.id} value={p.id}>{p.label}</option>
+          {Object.entries(caps.detectors).map(([id, c]) => (
+            <option key={id} value={id}>
+              {DETECTOR_LABELS[id] ?? id}
+            </option>
           ))}
         </select>
         {detector === "multihmr" && (
@@ -146,8 +165,10 @@ export const ModelPanel = memo(function ModelPanel({
                                             { detector: "multihmr",
                                               engine: e.target.value })}
             >
-              {DETECTOR_ENGINES.map((p) => (
-                <option key={p.id} value={p.id}>{p.label}</option>
+              {(caps.detectors.multihmr?.engines ?? []).map((id) => (
+                <option key={id} value={id}>
+                  {ENGINE_LABELS[id] ?? id}
+                </option>
               ))}
             </select>
             <span className="hint">model</span>
@@ -158,8 +179,10 @@ export const ModelPanel = memo(function ModelPanel({
                                             { detector: "multihmr",
                                               variant: e.target.value })}
             >
-              {MHMR_VARIANTS.map((p) => (
-                <option key={p.id} value={p.id}>{p.label}</option>
+              {(caps.detectors.multihmr?.variants ?? []).map((id) => (
+                <option key={id} value={id}>
+                  {MHMR_VARIANT_LABELS[id] ?? id}
+                </option>
               ))}
             </select>
           </>
@@ -175,9 +198,13 @@ export const ModelPanel = memo(function ModelPanel({
                                             { detector: "instanthmr",
                                               engine: e.target.value })}
             >
-              <option value="cuda">CUDA ONNX</option>
-              <option value="tensorrt">TensorRT</option>
+              {(caps.detectors.instanthmr?.engines ?? ["cuda"]).map((id) => (
+                <option key={id} value={id}>
+                  {ENGINE_LABELS[id] ?? id}
+                </option>
+              ))}
             </select>
+            <span className="hint">TRT engine builds on first switch</span>
           </>
         )}
       </div>
@@ -189,6 +216,9 @@ export const ModelPanel = memo(function ModelPanel({
         auto-selects the mesh solver.
       </div>
 
+      {(caps.detectors[detector]?.has_pose_model_block ??
+        detector === "rtmw3d") && (
+      <>
       <div className="sep" />
       <div className="section-title">rtmw3d pose model</div>
       <div className="row">
@@ -223,8 +253,10 @@ export const ModelPanel = memo(function ModelPanel({
           value={model?.engine ?? "cuda"}
           onChange={(e) => applyModel({ engine: e.target.value })}
         >
-          {ENGINES.map((p) => (
-            <option key={p.id} value={p.id}>{p.label}</option>
+          {caps.pose_engines.map((id) => (
+            <option key={id} value={id}>
+              {ENGINE_LABELS[id] ?? id}
+            </option>
           ))}
         </select>
       </div>
@@ -234,6 +266,8 @@ export const ModelPanel = memo(function ModelPanel({
         detector only; while a mesh detector is active the choice is saved
         for the next rtmw3d switch.
       </div>
+      </>
+      )}
 
       <div className="sep" />
       <div className="section-title">Solver strategy</div>
@@ -246,8 +280,10 @@ export const ModelPanel = memo(function ModelPanel({
             run(`strategy ${e.target.value}`,
                 () => api.strategyApply(e.target.value))}
         >
-          {STRATEGIES.map((p) => (
-            <option key={p.id} value={p.id}>{p.label}</option>
+          {caps.solver_strategies.map((id) => (
+            <option key={id} value={id}>
+              {STRATEGY_LABELS[id] ?? id}
+            </option>
           ))}
         </select>
         <span className="hint">
