@@ -80,17 +80,25 @@ architecture phases 1–4 (commit 27875fd).
 
 ## NEXT+ — faster mesh models (research 2026-11-18)
 
-- [ ] **InstantHMR** (Naturalpad-studio, Apache-2.0 code, SAM-license
-  weights): MHR-format single-image regressor, ONNX fp16 graphs provided,
-  ~1 ms/person on desktop RTX (TRT), 70 METRIC camera-centric 3D joints
-  (`joints_3d_cam`, metres) — ideal contract match for our solver.
-  Integration: new detector adapter (ONNX sessions like rtmw3d path),
-  MHR→tracker joint mapping in the mesh solver, person boxes from our
-  YOLOX instead of RF-DETR (they feed benchmark-style boxes; demo
-  rescales by 1/0.866), footage gate decides. Candidate for 10x-class
-  speedup over Multi-HMR TRT.
+- [x] **InstantHMR integrated** (2026-11-18, third detector): Naturalpad
+  MHR regressor, ONNX fp16 graphs from HF momolesang/InstantHMR, checkout
+  ../InstantHMR (module via sys.path; rfdetr NOT needed — our YOLOX
+  supplies boxes, cached det_frequency=8). world_pts contract unified:
+  (133,3) COCO-WholeBody slots, camera-space Y-down metres — Multi-HMR
+  now emits slots too (to_slot_layout), MeshSolver is source-agnostic.
+  Measured: 17.7 ms/person CUDA / 17.3 TRT; e2e 23-27 ms with box cache
+  (2x over 672_B). Gate: sitting 0.040 (best of all), jumping 0.056,
+  walking 0.394 fit=1 / 0.238 fit=2 vs 672_B 0.195 — seated strongest,
+  walking depth noisier; pose.ihmr_fit knob (1|2). Focal passed from
+  solve.fov_deg (a wrong focal scales metric distance linearly).
+- 672_B vs 672_S re-bench (runs=100): B 54.4 ms, S 47.5 ms — S ~13%
+  faster (params matter less than tokens; attention dominates), B stays
+  the recommended pick (accuracy-gated).
 - Multi-HMR 2 (NAVER, June 2026): DETR-based mesh+tracking, successor —
   watch for lighter variants. SAT-HMR / Human3R as further alternatives.
+- [ ] Frontend: CalibrationPanel stayed monolithic (functional audit
+  found no bugs there; props are memo-friendly primitives) — optional
+  future split into calibration/ sections if it grows further.
 
 ## NEXT
 
