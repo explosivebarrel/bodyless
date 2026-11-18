@@ -26,9 +26,10 @@ architecture phases 1–4 (commit 27875fd).
 - **Transport**: USB confirmed; arrival cadence is camera-bound
   (33 ms @ 30 fps — S24 streams 30 at every size despite the 60 entry),
   so with TRT on, compute is no longer the latency bottleneck.
-- **Known limits**: Multi-HMR ~230 ms/frame PyTorch (NOW item), seated
-  mesh wobble, RTMW3D-l public ONNX rejected by the footage gate
-  (baked decoder).
+- **Known limits**: Multi-HMR 230 ms PyTorch / 116 ms TRT (engine
+  selectable); RTMW3D-l public ONNX rejected by the footage gate
+  (baked decoder); quantization below fp16 rejected on measurement
+  (see NOW).
 
 ## NOW — optimization & tuning round
 
@@ -46,13 +47,30 @@ architecture phases 1–4 (commit 27875fd).
   pose.detector_engine pytorch|onnx|tensorrt, ModelPanel selector. TRT
   engine cache in models/multihmr/trt_cache (first build minutes; reuses
   the script-built engines).
-- [ ] **Seated mesh tuning**: sitting stays the weak spot (0.242 vs
-  keypoint_dz 0.079) — suspicion: FootGroundConstraint fighting bent-leg
-  SMPL-X ankles. Contact detection or per-strategy ground gate.
-- [ ] TRT warmup at startup (first-frame compile spike; cached engine
-  loads 2.4 s but the first inference still spikes).
-- [ ] Tuning pass: kin_z_prior / kin_flip_deg / foot filter scales
-  exposed in UI and defaults verified on footage.
+- [x] **Seated mesh tuning** (2026-11-18): root cause was NOT the ground
+  constraint (A/B: 0.245 with it off) — the MeshSolver emitted everything
+  hip-RELATIVE with the hip at (0,0,0), gluing the avatar to the VRChat
+  origin and making foot metrics measure real hip motion. Fixed: mesh now
+  emits absolute world positions (keypoint_dz convention, hip = SMPL-X
+  pelvis). Seated foot_std 0.242 → 0.052 — mesh beats keypoint_dz (0.079)
+  on sitting too; walking/jumping stds rise honestly (real locomotion
+  visible instead of the relative-frame artifact). solve.ground_constraint
+  knob added (default on).
+- [x] **Sub-FP16 quantization — investigated, REJECTED** (2026-11-18):
+  static INT8 QDQ (torch-hook absmax calibration + graph surgery on the
+  96 backbone GEMMs, attention fp16) measures 120 ms in TRT vs 111 ms
+  fp16 — Q/DQ breaks TRT's attention fusion and the loss exceeds the
+  GEMM gain. FP8 has no automatic ONNX converter and would hit the same
+  fusion issue; INT4/weight-only don't help a compute-bound attention.
+  111 ms stays the floor at 896² (ViT-L); the real remaining lever is a
+  lower input res or a newer model generation. scripts/export_multihmr.py
+  --int8 kept as the tooling artifact.
+- [x] TRT warmup at startup (rtmw3d + multihmr: one dummy inference after
+  session build — allocator setup off the first real frame).
+- [x] Tuning pass: kin_z_prior / kin_flip_deg exposed in CalibrationPanel
+  (live via camera-geometry). foot filter scales were already exposed.
+- [ ] Tuning defaults verified on footage with the user's live feedback
+  (mesh engine=tensorrt session).
 
 ## NEXT
 
