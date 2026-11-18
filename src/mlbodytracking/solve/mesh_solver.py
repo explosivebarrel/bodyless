@@ -13,6 +13,7 @@ Unity-LH (Y up) — flip Y once here.
 
 import math
 import time
+from collections import deque
 
 import numpy as np
 from scipy.spatial.transform import Rotation as R
@@ -48,6 +49,10 @@ class MeshSolver(SolverStrategy):
         self.hip_height_eff = None
         self._ground = FootGroundConstraint()
         self.last_metric: np.ndarray | None = None
+        # FOV calibration inputs: the regressor's pelvis depth scales
+        # linearly with the focal it was constructed with
+        self._z_hist: deque[float] = deque(maxlen=60)
+        self._last_frame_w: int | None = None
 
     @classmethod
     def from_config(cls, cfg_solve, anthro):
@@ -62,6 +67,41 @@ class MeshSolver(SolverStrategy):
     def reset(self) -> None:
         self._ground.reset()
         self.last_metric = None
+
+    def calibrate_fov(self, distance_m: float) -> dict:
+        """FOV from a known distance: the mesh regressor's pelvis depth is
+        proportional to the focal it was given (Z = f * L_real / px), so
+        the depth error at a known distance pins the true focal. Same
+        assumption as the keypoint path (the model's metric is trusted),
+        but no pixel measuring needed — depth comes from the model itself."""
+        w = self._last_frame_w
+        zs = [z for z in self._z_hist if z > 0.3]
+        if w is None or not zs:
+            return {"error": "no person measured yet — stand facing the "
+                             "camera"}
+        z = float(np.median(zs))
+        f_assumed = (w / 2.0) / math.tan(math.radians(self.fov_deg) / 2.0)
+        fov = self._fov_from_focal(w, f_assumed * distance_m / z)
+        if not 30.0 <= fov <= 160.0:
+            return {"error": f"implausible fov {fov:.0f}° — check the "
+                             f"distance"}
+        # spread: fov implied by the p10/p90 pelvis depths — a wide spread
+        # means the user moved during the window
+        spread = 0.0
+        if len(zs) >= 10:
+            lo = float(np.percentile(zs, 10))
+            hi = float(np.percentile(zs, 90))
+            spread = round(abs(
+                self._fov_from_focal(w, f_assumed * distance_m / hi)
+                - self._fov_from_focal(w, f_assumed * distance_m / lo)), 1)
+        self.fov_deg = round(fov, 1)
+        return {"fov_deg": self.fov_deg, "depth_m": round(z, 2),
+                "distance_m": distance_m, "samples": len(zs),
+                "spread_deg": spread}
+
+    @staticmethod
+    def _fov_from_focal(frame_w: int, f: float) -> float:
+        return 2.0 * math.degrees(math.atan((frame_w / 2.0) / f))
 
     def apply_config(self, cfg) -> None:
         self.yaw_offset_deg = cfg.yaw_offset_deg
@@ -88,6 +128,10 @@ class MeshSolver(SolverStrategy):
         # here; Multi-HMR emits SMPL-X 0 into slot 11/12 midpoints below)
         hip = (pts["l_hip"] + pts["r_hip"]) / 2.0
         self.last_metric = np.asarray(j3d, dtype=float).reshape(133, 3)
+        self._last_frame_w = obs.frame_w
+        z = (float(j3d[L_HIP][2]) + float(j3d[R_HIP][2])) / 2.0
+        if z > 0.2:
+            self._z_hist.append(z)
 
         y_rot = math.radians(self.yaw_offset_deg)
         c, s = math.cos(y_rot), math.sin(y_rot)

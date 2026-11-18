@@ -55,6 +55,25 @@ def to_slot_layout(j3d127: np.ndarray) -> np.ndarray:
         m[slot] = j3d127[si]
     return m
 
+
+# preview skeleton over the SMPL-X body joints (torso, head, arms, legs)
+_SMPLX_EDGES = [(16, 17), (16, 12), (17, 12), (12, 15), (12, 0),
+                (0, 1), (0, 2), (1, 4), (4, 7), (2, 5), (5, 8),
+                (16, 18), (18, 20), (17, 19), (19, 21)]
+_SMPLX_DRAW_JOINTS = sorted({i for e in _SMPLX_EDGES for i in e})
+_SKEL_COLOR = (0, 200, 0)
+
+
+def draw_smplx_skeleton(img: np.ndarray, k2d: np.ndarray) -> np.ndarray:
+    """k2d (127, 2) frame pixels — draws the body skeleton onto img."""
+    pts = np.round(k2d).astype(int)
+    for a, b in _SMPLX_EDGES:
+        cv2.line(img, tuple(pts[a]), tuple(pts[b]), _SKEL_COLOR, 2,
+                 cv2.LINE_AA)
+    for i in _SMPLX_DRAW_JOINTS:
+        cv2.circle(img, tuple(pts[i]), 3, _SKEL_COLOR, -1, cv2.LINE_AA)
+    return img
+
 # released checkpoints: variant -> (ckpt file under the repo's
 # models/multiHMR/, exported-graphs dir under the project's models/)
 MHMR_VARIANTS = {
@@ -260,9 +279,11 @@ class MultiHMRDetector:
             "mean_score": score if detected else None,
             "body_score": score if detected else None,
         }
-        obs = Observation(k2d=j2d, scores=None, world_pts=j3d,
+        k2d = self._remap_k2d(j2d, w, h) if j2d is not None else None
+        obs = Observation(k2d=k2d, scores=None, world_pts=j3d,
                           frame_w=w, frame_h=h)
-        return (frame_bgr.copy() if draw else None), stats, obs
+        return (self._annotate(frame_bgr, k2d, detected) if draw else None), \
+            stats, obs
 
     def _preprocess(self, frame_bgr: np.ndarray) -> np.ndarray:
         from PIL import Image, ImageOps
@@ -270,6 +291,22 @@ class MultiHMRDetector:
         img = ImageOps.contain(img, (self._img_size,) * 2)
         img = ImageOps.pad(img, size=(self._img_size,) * 2)
         return self._normalize_rgb(np.asarray(img))[None]
+
+    def _remap_k2d(self, j2d: np.ndarray, frame_w: int,
+                   frame_h: int) -> np.ndarray:
+        """Model j2d lives in the padded square input (contain + centered
+        pad); map it back to original frame pixels for preview/calibration."""
+        s = min(self._img_size / frame_w, self._img_size / frame_h)
+        ox = (self._img_size - frame_w * s) / 2.0
+        oy = (self._img_size - frame_h * s) / 2.0
+        return (j2d - np.array([ox, oy])) / s
+
+    def _annotate(self, frame_bgr: np.ndarray, k2d: np.ndarray | None,
+                  detected: bool) -> np.ndarray:
+        annotated = frame_bgr.copy()
+        if detected and k2d is not None:
+            draw_smplx_skeleton(annotated, k2d)
+        return annotated
 
     def process(self, frame_bgr: np.ndarray, draw: bool = False
                 ) -> tuple[np.ndarray | None, dict, Observation]:
@@ -328,9 +365,11 @@ class MultiHMRDetector:
             "mean_score": body_score,
             "body_score": body_score,
         }
-        obs = Observation(k2d=j2d, scores=None, world_pts=j3d,
+        k2d = self._remap_k2d(j2d, w, h) if j2d is not None else None
+        obs = Observation(k2d=k2d, scores=None, world_pts=j3d,
                           frame_w=w, frame_h=h)
-        return (frame_bgr.copy() if draw else None), stats, obs
+        return (self._annotate(frame_bgr, k2d, detected) if draw else None), \
+            stats, obs
 
     def close(self) -> None:
         self._model = None

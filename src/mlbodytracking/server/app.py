@@ -80,8 +80,12 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         @app.get("/", include_in_schema=False)
         async def index():
             from fastapi.responses import HTMLResponse
-            return HTMLResponse((WEB_DIST / "index.html").read_text(
-                encoding="utf-8"))
+            # no-cache: index.html references a hashed bundle — a cached
+            # index keeps serving the previous JS after a rebuild (the
+            # user's browser ran a stale bundle for a whole session)
+            return HTMLResponse(
+                (WEB_DIST / "index.html").read_text(encoding="utf-8"),
+                headers={"Cache-Control": "no-cache"})
     else:
         @app.get("/", include_in_schema=False)
         async def index():
@@ -368,6 +372,13 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         cfg = runtime["config"].solve
         cfg.fov_deg = runtime["solver"].fov_deg
         runtime["config"].save()
+        # mesh detectors (multihmr/instanthmr) took fov at construction —
+        # a live recalibration must reach them or the fix applies only
+        # after a restart
+        pw = pose_worker
+        est = getattr(pw, "estimator", None) if pw is not None else None
+        if est is not None and hasattr(est, "fov_deg"):
+            est.fov_deg = cfg.fov_deg
         return res
 
     @app.post("/api/config/reload")

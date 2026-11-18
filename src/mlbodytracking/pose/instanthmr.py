@@ -47,6 +47,31 @@ MHR_TO_SLOTS = {
     "left_ankle": 15, "right_ankle": 16,
 }
 
+# stick figure over the slot joints (COCO-WholeBody indices of the
+# world_pts contract): shoulders, torso, legs
+_SLOT_EDGES = [(5, 6), (5, 11), (6, 12), (11, 12), (11, 13), (13, 15),
+               (12, 14), (14, 16)]
+_SLOT_JOINTS = sorted({i for e in _SLOT_EDGES for i in e})
+
+
+def draw_slot_skeleton(img: np.ndarray, j3d: np.ndarray,
+                       focal_px: float) -> np.ndarray:
+    """Project the metric slot joints (OpenCV Y-down camera frame) and draw
+    them — the package's joints_2d are crop-local, not frame pixels."""
+    h, w = img.shape[:2]
+    cx, cy = w / 2.0, h / 2.0
+    pts = {}
+    for i in _SLOT_JOINTS:
+        p = j3d[i]
+        z = max(float(p[2]), 1e-3)
+        pts[i] = (int(round(cx + p[0] * focal_px / z)),
+                  int(round(cy + p[1] * focal_px / z)))
+    for a, b in _SLOT_EDGES:
+        cv2.line(img, pts[a], pts[b], (0, 200, 0), 2, cv2.LINE_AA)
+    for i in _SLOT_JOINTS:
+        cv2.circle(img, pts[i], 3, (0, 200, 0), -1, cv2.LINE_AA)
+    return img
+
 
 class InstantHMRDetector:
     """Detector strategy wrapping the InstantHMR ONNX graphs."""
@@ -157,7 +182,12 @@ class InstantHMRDetector:
         }
         obs = Observation(k2d=j2d, scores=None, world_pts=j3d,
                           frame_w=w, frame_h=h)
-        return (frame_bgr.copy() if draw else None), stats, obs
+        if not draw:
+            return None, stats, obs
+        annotated = frame_bgr.copy()
+        if detected and j3d is not None:
+            draw_slot_skeleton(annotated, j3d, self._focal_px(w))
+        return annotated, stats, obs
 
     def _joint_names(self) -> dict:
         if not hasattr(self, "_names_cache"):

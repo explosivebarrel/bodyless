@@ -63,3 +63,40 @@ def test_mesh_last_metric_slots():
     # last_metric keeps the RAW OpenCV Y-down coordinates (the flip happens
     # inside the solver only)
     assert np.allclose(m[L_HIP], [-0.10, 1.2 - 0.95, 2.5], atol=1e-6)
+
+
+def test_mesh_calibrate_fov_recovers_true_focal():
+    """The regressor's pelvis depth scales with the focal it was given:
+    at a known distance the depth error pins the true focal. With the
+    depth matching the distance the fov must stay as-is; a model built
+    with a focal 20% too large (overestimating depth) must be pulled
+    down by the same factor."""
+    import math
+    s = MeshSolver(fov_deg=90.0)
+    for _ in range(12):  # fill the z history past the spread threshold
+        s.solve_obs(_standing_obs())          # pelvis z = 2.5
+    res = s.calibrate_fov(2.5)
+    assert "error" not in res
+    assert res["fov_deg"] == 90.0             # consistent: nothing to fix
+    assert res["depth_m"] == 2.5
+    assert res["samples"] == 12
+
+    # simulate a wrong focal: model reports depth 3.0 for a person at 2.5
+    s2 = MeshSolver(fov_deg=90.0)
+    for _ in range(12):
+        s2.solve_obs(_standing_obs())
+    s2._z_hist.clear()
+    s2._z_hist.extend([3.0] * 12)
+    res2 = s2.calibrate_fov(2.5)
+    assert "error" not in res2
+    # f_true = f_assumed * D / Z -> fov widens by the same ratio
+    w, f = 1280, 640.0                        # f_assumed at fov 90 = 640
+    f_true = f * 2.5 / 3.0
+    expect = 2 * math.degrees(math.atan((w / 2) / f_true))
+    assert abs(res2["fov_deg"] - expect) < 0.1
+
+
+def test_mesh_calibrate_fov_without_person():
+    s = MeshSolver()
+    res = s.calibrate_fov(2.5)
+    assert "error" in res
