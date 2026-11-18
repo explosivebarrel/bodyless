@@ -195,10 +195,6 @@ export default function App() {
                 ? status.camera.width / status.camera.height : null}
               onGear={() => setShowOverlayCfg(true)}
             />
-            <div className="hint">
-              yellow = tracker forward, green = tracker up; the anchor pivot
-              follows Camera geometry, the skeleton pivot follows your hip
-            </div>
           </Panel>
         </div>
 

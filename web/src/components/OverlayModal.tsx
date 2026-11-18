@@ -3,10 +3,41 @@ import { api, type OverlayStyle } from "../api";
 import { toast } from "../toast";
 import { Modal } from "./Modal";
 
+type Field = {
+  k: string;
+  label: string;
+  type: "color" | "range" | "select";
+  lo?: number;
+  hi?: number;
+};
+
+const VIEW_FIELDS: Field[] = [
+  { k: "skel_color", label: "skeleton", type: "color" },
+  { k: "skel_width", label: "skeleton width", type: "range", lo: 1, hi: 6 },
+  { k: "anchor_style", label: "anchor style", type: "select" },
+  { k: "anchor_color", label: "anchor", type: "color" },
+  { k: "anchor_size_cm", label: "anchor size, cm", type: "range", lo: 5, hi: 40 },
+  { k: "floor_color", label: "floor line", type: "color" },
+  { k: "floor_width", label: "floor line width", type: "range", lo: 1, hi: 5 },
+  { k: "floor_dash_on", label: "dash on, px (0 = solid)", type: "range",
+    lo: 0, hi: 12 },
+  { k: "floor_dash_off", label: "dash off, px", type: "range", lo: 0, hi: 12 },
+];
+
+const CAM_FIELDS = VIEW_FIELDS.map((f) => ({
+  ...f, k: ("cam_" + f.k) as keyof OverlayStyle,
+}));
+const ISO_FIELDS = [
+  ...VIEW_FIELDS.map((f) => ({
+    ...f, k: ("iso_" + f.k) as keyof OverlayStyle,
+  })),
+  { k: "iso_camera_color", label: "camera body", type: "color" } as Field,
+];
+
 /** Overlay style editor (accessibility): colors, line widths, dash pattern
- * and the anchor mark style — shared by the camera preview overlay and the
- * iso view. Changes POST to /api/config/overlay (persisted in
- * config.overlay) and flow back through the status socket. */
+ * and the anchor mark style — with SEPARATE settings for the camera
+ * preview and the isometric view. Changes POST to /api/config/overlay
+ * (persisted in config.overlay) and flow back through the status socket. */
 export function OverlayModal({
   overlay, onClose, onApplied,
 }: {
@@ -36,49 +67,59 @@ export function OverlayModal({
     }
   };
 
-  const ColorRow = ({ label, k }: { label: string;
-                                    k: keyof OverlayStyle }) => (
-    <label className="row" style={{ justifyContent: "space-between" }}>
-      <span>{label}</span>
-      <input type="color" value={String(draft[k])}
-             onChange={(e) => set(k, e.target.value)} />
-    </label>
-  );
-
-  const NumRow = ({ label, k, lo, hi, step = 1 }: {
-    label: string; k: keyof OverlayStyle; lo: number; hi: number; step?: number;
-  }) => (
-    <label className="row" style={{ justifyContent: "space-between" }}>
-      <span>{label}</span>
-      <input type="range" min={lo} max={hi} step={step}
-             value={Number(draft[k])}
-             onChange={(e) => set(k, Number(e.target.value))} />
-      <span style={{ width: 28, textAlign: "right" }}>{Number(draft[k])}</span>
-    </label>
-  );
-
-  return (
-    <Modal title="Overlay style" onClose={onClose}>
-      <div style={{ display: "grid", gap: 6 }}>
-        <ColorRow label="skeleton" k="skel_color" />
-        <NumRow label="skeleton width" k="skel_width" lo={1} hi={6} />
-        <ColorRow label="anchor" k="anchor_color" />
-        <NumRow label="anchor size, cm" k="anchor_size_cm" lo={5} hi={40} />
-        <label className="row" style={{ justifyContent: "space-between" }}>
-          <span>anchor style</span>
-          <select value={draft.anchor_style}
-                  onChange={(e) => set("anchor_style", e.target.value)}>
+  const FieldRow = ({ f }: { f: Field; scope: "cam" | "iso" }) => {
+    const key = f.k as keyof OverlayStyle;
+    if (f.type === "color") {
+      return (
+        <label className="row" style={{ justifyContent: "space-between",
+                                        marginTop: 2 }}>
+          <span>{f.label}</span>
+          <input type="color" value={String(draft[key])}
+                 onChange={(e) => set(key, e.target.value)} />
+        </label>
+      );
+    }
+    if (f.type === "select") {
+      return (
+        <label className="row" style={{ justifyContent: "space-between",
+                                        marginTop: 2 }}>
+          <span>{f.label}</span>
+          <select value={String(draft[key])}
+                  onChange={(e) => set(key, e.target.value)}>
             <option value="circle">circle on floor</option>
             <option value="axes">axes</option>
           </select>
         </label>
-        <ColorRow label="floor line" k="floor_color" />
-        <NumRow label="floor line width" k="floor_width" lo={1} hi={5} />
-        <NumRow label="dash on, px (0 = solid)" k="floor_dash_on" lo={0}
-                hi={12} />
-        <NumRow label="dash off, px" k="floor_dash_off" lo={0} hi={12} />
-        <ColorRow label="iso camera" k="iso_camera_color" />
-        <ColorRow label="iso skeleton" k="iso_skel_color" />
+      );
+    }
+    return (
+      <label className="row" style={{ justifyContent: "space-between",
+                                      marginTop: 2 }}>
+        <span>{f.label}</span>
+        <input type="range" min={f.lo} max={f.hi} step={1}
+               value={Number(draft[key])}
+               onChange={(e) => set(key, Number(e.target.value))} />
+        <span style={{ width: 26, textAlign: "right" }}>
+          {Number(draft[key])}
+        </span>
+      </label>
+    );
+  };
+
+  const Section = ({ scope, title }: { scope: "cam" | "iso"; title: string }) => (
+    <div>
+      <h4>{title}</h4>
+      {(scope === "cam" ? CAM_FIELDS : ISO_FIELDS).map((f) => (
+        <FieldRow key={f.k as string} f={f} scope={scope} />
+      ))}
+    </div>
+  );
+
+  return (
+    <Modal title="Overlay style" onClose={onClose}>
+      <div className="overlay-grid">
+        <Section scope="cam" title="Camera preview" />
+        <Section scope="iso" title="Isometric view" />
       </div>
       <div className="row" style={{ marginTop: 10 }}>
         <button onClick={apply} disabled={busy}>

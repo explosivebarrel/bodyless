@@ -82,7 +82,7 @@ class InstantHMRDetector:
     def __init__(self, repo_path: str = IHMR_REPO, model: str = "medium",
                  fit: int = 1, device: str = "cuda", fov_deg: float = 113.0,
                  det_model_path: str = "models/yolox_m_640x640.onnx",
-                 det_frequency: int = 8):
+                 det_frequency: int = 8, overlay: dict | None = None):
         self.repo = repo_path
         self.model = model
         self.fit = fit
@@ -99,7 +99,7 @@ class InstantHMRDetector:
         self._hmr = None
         self._det = None
         self.provider = None  # status payload (main.py reads .providers)
-        self.overlay: dict = apply_overlay(None, None)
+        self.overlay: dict = apply_overlay(None, overlay)
 
     def apply_overlay(self, patch: dict | None) -> None:
         """Live overlay style (config overlay section)."""
@@ -195,9 +195,9 @@ class InstantHMRDetector:
         if detected and j3d is not None:
             ov = self.overlay
             draw_slot_skeleton(annotated, j3d, self._focal_px(w),
-                               hex_bgr(ov["skel_color"], (0, 200, 0)),
-                               int(ov["skel_width"]),
-                               int(ov["skel_width"]) + 1)
+                               hex_bgr(ov["cam_skel_color"], (0, 200, 0)),
+                               int(ov["cam_skel_width"]),
+                               int(ov["cam_skel_width"]) + 1)
         return annotated, stats, obs
 
     def _joint_names(self) -> dict:

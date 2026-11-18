@@ -12,12 +12,19 @@ import re
 import cv2
 
 DEFAULT_OVERLAY = {
-    "skel_color": "#00c800", "skel_width": 2,
-    "anchor_style": "circle", "anchor_color": "#ffa500",
-    "anchor_size_cm": 15.0,
-    "floor_color": "#aaaaaa", "floor_width": 1,
-    "floor_dash_on": 4, "floor_dash_off": 4,
-    "iso_camera_color": "#4488ff", "iso_skel_color": "#99aadd",
+    # camera preview overlay
+    "cam_skel_color": "#00c800", "cam_skel_width": 2,
+    "cam_anchor_style": "circle", "cam_anchor_color": "#ffa500",
+    "cam_anchor_size_cm": 15.0,
+    "cam_floor_color": "#aaaaaa", "cam_floor_width": 1,
+    "cam_floor_dash_on": 4, "cam_floor_dash_off": 4,
+    # isometric view overlay
+    "iso_skel_color": "#99aadd", "iso_skel_width": 3,
+    "iso_anchor_style": "circle", "iso_anchor_color": "#ffa500",
+    "iso_anchor_size_cm": 15.0,
+    "iso_floor_color": "#aaaaaa", "iso_floor_width": 1,
+    "iso_floor_dash_on": 4, "iso_floor_dash_off": 4,
+    "iso_camera_color": "#4488ff",
 }
 
 

@@ -310,9 +310,9 @@ class MultiHMRDetector:
         if detected and k2d is not None:
             ov = self.overlay
             draw_smplx_skeleton(annotated, k2d,
-                                hex_bgr(ov["skel_color"], (0, 200, 0)),
-                                int(ov["skel_width"]),
-                                int(ov["skel_width"]) + 1)
+                                hex_bgr(ov["cam_skel_color"], (0, 200, 0)),
+                                int(ov["cam_skel_width"]),
+                                int(ov["cam_skel_width"]) + 1)
         return annotated
 
     def apply_overlay(self, patch: dict | None) -> None:

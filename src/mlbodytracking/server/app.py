@@ -487,17 +487,28 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         cfg_app.save()
         return {"mirror_trackers": enable, "saved": True}
 
-    _OVERLAY_COLOR_KEYS = ("skel_color", "anchor_color", "floor_color",
-                           "iso_camera_color", "iso_skel_color")
-    _OVERLAY_INT_KEYS = {"skel_width": (1, 8), "floor_width": (1, 6),
-                         "floor_dash_on": (0, 12), "floor_dash_off": (0, 12)}
-    _OVERLAY_FLOAT_KEYS = {"anchor_size_cm": (5.0, 40.0)}
-    _OVERLAY_ENUM_KEYS = {"anchor_style": ("circle", "axes")}
+    _OVERLAY_COLOR_KEYS = ("cam_skel_color", "cam_anchor_color",
+                           "cam_floor_color", "iso_skel_color",
+                           "iso_anchor_color", "iso_floor_color",
+                           "iso_camera_color")
+    _OVERLAY_INT_KEYS = {"cam_skel_width": (1, 8),
+                         "cam_floor_width": (1, 6),
+                         "cam_floor_dash_on": (0, 12),
+                         "cam_floor_dash_off": (0, 12),
+                         "iso_skel_width": (1, 8),
+                         "iso_floor_width": (1, 6),
+                         "iso_floor_dash_on": (0, 12),
+                         "iso_floor_dash_off": (0, 12)}
+    _OVERLAY_FLOAT_KEYS = {"cam_anchor_size_cm": (5.0, 40.0),
+                           "iso_anchor_size_cm": (5.0, 40.0)}
+    _OVERLAY_ENUM_KEYS = {"cam_anchor_style": ("circle", "axes"),
+                          "iso_anchor_style": ("circle", "axes")}
 
     @app.post("/api/config/overlay")
     async def config_overlay(body: dict = None):
-        """Overlay style (colors / widths / dash / anchor style): used by the
-        preview drawing and the iso view; persisted in config.overlay."""
+        """Overlay style, separate per view (colors / widths / dash / anchor
+        style): used by the preview drawing and the iso view; persisted in
+        config.overlay."""
         cfg_app = runtime.get("config") if runtime else None
         if cfg_app is None or body is None:
             return JSONResponse({"error": "no runtime config / body"},
@@ -529,7 +540,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         for k, allowed in _OVERLAY_ENUM_KEYS.items():
             if body.get(k) in allowed:
                 setattr(ov, k, body[k])
-                applied[k] = ov.anchor_style
+                applied[k] = getattr(ov, k)
         cfg_app.save()
         # the pose detector draws the skeleton per frame — live update
         est = getattr(pose_worker, "estimator", None) if pose_worker else None

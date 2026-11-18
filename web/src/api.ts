@@ -181,19 +181,27 @@ export interface SlimeVRStatus {
   connected: boolean;
 }
 
-/** Overlay style (config.overlay): preview + iso view rendering. */
+/** Overlay style (config.overlay): SEPARATE settings per view. */
 export interface OverlayStyle {
-  skel_color: string;
-  skel_width: number;
-  anchor_style: "circle" | "axes";
-  anchor_color: string;
-  anchor_size_cm: number;
-  floor_color: string;
-  floor_width: number;
-  floor_dash_on: number;
-  floor_dash_off: number;
-  iso_camera_color: string;
+  cam_skel_color: string;
+  cam_skel_width: number;
+  cam_anchor_style: "circle" | "axes";
+  cam_anchor_color: string;
+  cam_anchor_size_cm: number;
+  cam_floor_color: string;
+  cam_floor_width: number;
+  cam_floor_dash_on: number;
+  cam_floor_dash_off: number;
   iso_skel_color: string;
+  iso_skel_width: number;
+  iso_anchor_style: "circle" | "axes";
+  iso_anchor_color: string;
+  iso_anchor_size_cm: number;
+  iso_floor_color: string;
+  iso_floor_width: number;
+  iso_floor_dash_on: number;
+  iso_floor_dash_off: number;
+  iso_camera_color: string;
 }
 
 export interface Status {

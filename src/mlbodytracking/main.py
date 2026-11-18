@@ -22,10 +22,11 @@ log = logging.getLogger("mlbodytracking")
 
 def draw_floor_geometry(img, solver, overlay: dict | None = None):
     """Preview overlay: the configured anchor (circle or axes) + the dashed
-    floor line from the camera's ground projection to it. Floor points
-    projected through the pinhole K (fov, height, pitch — the inverse of
-    SkeletonSolver._ray_dir's rotation). Visualization only: a missing or
-    implausible camera setup just draws nothing."""
+    floor line from the camera's ground projection to it. World points are
+    projected through the pinhole K with the inverse of BOTH ray rotations
+    (pitch and roll — SkeletonSolver._ray_dir): the floor mark tilts with
+    the real camera tilt. Visualization only: a missing/implausible camera
+    setup just draws nothing."""
     ov = apply_overlay(None, overlay)
     h_cam = getattr(solver, "camera_height_m", None)
     anchor = getattr(solver, "hip_depth_m", None)
@@ -37,48 +38,63 @@ def draw_floor_geometry(img, solver, overlay: dict | None = None):
     cx, cy = fw / 2.0, fh / 2.0
     p = math.radians(getattr(solver, "camera_pitch_deg", 0.0) or 0.0)
     sp, cp = math.sin(p), math.cos(p)
+    r = math.radians(getattr(solver, "camera_roll_deg", 0.0) or 0.0)
+    sr, cr = math.sin(r), math.cos(r)
 
-    def floor_pt(d, x=0.0):
-        """Floor point at ground distance d, lateral offset x -> pixel."""
-        z = d * cp + h_cam * sp
+    def world_pt(x, y_up, z_fwd):
+        """Camera-relative world point (x right, y up, z horizontal-forward)
+        -> pixel. Inverse pitch, then inverse roll (undo _ray_dir)."""
+        z = -y_up * sp + z_fwd * cp          # pre-roll ray z (unpitched last)
         if z < 0.05:
             return None
-        y = h_cam * cp - d * sp   # Y-down camera frame
-        return (int(round(cx + fx * x / z)), int(round(cy + fx * y / z)))
+        c2y = y_up * cp + z_fwd * sp         # pre-roll ray y (Y-up)
+        c1x = x * cr + c2y * sr
+        c1y = -x * sr + c2y * cr
+        return (int(round(cx + fx * c1x / z)),
+                int(round(cy - fx * c1y / z)))
+
+    def floor_pt(d, x=0.0):
+        return world_pt(x, -h_cam, d)
 
     va = floor_pt(anchor)
     if va is None or not 0 <= va[1] < fh:
         return img
-    a_color = hex_bgr(ov["anchor_color"], (0, 165, 255))
-    size_m = float(ov["anchor_size_cm"]) / 100.0
-    z_a = anchor * cp + h_cam * sp
-    r = max(5, int(fx * size_m / z_a)) if z_a > 0.05 else 10
-    if ov["anchor_style"] == "axes":
+    a_color = hex_bgr(ov["cam_anchor_color"], (0, 165, 255))
+    f_color = hex_bgr(ov["cam_floor_color"])
+    f_w = max(1, int(ov["cam_floor_width"]))
+    size_m = float(ov["cam_anchor_size_cm"]) / 100.0
+    if ov["cam_anchor_style"] == "axes":
         # floor axes at the anchor: forward (long, arrowed), right, up
         vf = floor_pt(anchor + size_m * 2)
         vr = floor_pt(anchor, x=size_m)
-        up_v = int(round(cy + fx * (h_cam * cp - anchor * sp - size_m) / z_a))
-        w = max(1, int(ov["floor_width"]) + 1)
+        up = world_pt(0, -h_cam + size_m, anchor)
+        w = f_w + 1
         if vf:
             cv2.arrowedLine(img, va, vf, a_color, w, cv2.LINE_AA, tipLength=0.12)
         if vr:
             cv2.line(img, va, vr, a_color, w, cv2.LINE_AA)
-        if 0 <= up_v < fh:
-            cv2.line(img, va, (va[0], up_v), a_color, w, cv2.LINE_AA)
+        if up and 0 <= up[1] < fh:
+            cv2.line(img, va, up, a_color, w, cv2.LINE_AA)
     else:
-        # circle on the floor plane (squashed ellipse in perspective)
-        ry = max(3, int(r * abs(sp) * 0.8 + 2))  # flatter when level camera
-        cv2.ellipse(img, va, (r, ry), 0, 0, 360, a_color,
-                    max(2, int(ov["floor_width"]) + 1), cv2.LINE_AA)
-    cv2.putText(img, "anchor", (va[0] + r + 4, va[1] + 4),
+        # circle ON the floor plane: sample the world circle and project —
+        # perspective + roll tilt come out of the projection for free
+        n = 28
+        pts = [floor_pt(anchor + size_m * math.sin(t),
+                        x=size_m * math.cos(t))
+               for t in (2 * math.pi * i / n for i in range(n))]
+        if all(pts):
+            cv2.polylines(img, [np.array(pts, dtype=np.int32)], True,
+                          a_color, f_w + 1, cv2.LINE_AA)
+    pr = floor_pt(anchor, x=size_m)          # circle right edge -> label off
+    rad = max(8, int(math.hypot(pr[0] - va[0], pr[1] - va[1]))) if pr else 12
+    cv2.putText(img, "anchor", (va[0] + rad + 4, va[1] + 4),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.45, a_color, 1, cv2.LINE_AA)
     # dashed floor line: camera ground point -> anchor; the near end is
     # usually below the frame — clip to the bottom edge
     v0 = floor_pt(0.15)
     y0 = fh - 1 if v0 is None else min(v0[1], fh - 1)
-    dashed_line(img, (cx, y0), va, hex_bgr(ov["floor_color"]),
-                max(1, int(ov["floor_width"])),
-                int(ov["floor_dash_on"]), int(ov["floor_dash_off"]))
+    dashed_line(img, (cx, y0), va, f_color, f_w,
+                int(ov["cam_floor_dash_on"]), int(ov["cam_floor_dash_off"]))
     return img
 
 

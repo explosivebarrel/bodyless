@@ -179,18 +179,42 @@ export function IsoView({
     // camera box + tilted view direction + FOV frustum (like a Unity
     // editor camera gizmo: rectangle at the anchor plane + 4 rays)
     const camColor = overlay?.iso_camera_color || "#4488ff";
-    const anchorColor = overlay?.anchor_color || "#ffa500";
-    const floorColor = overlay?.floor_color || "#888";
-    const dashOn = overlay?.floor_dash_on ?? 4;
-    const dashOff = overlay?.floor_dash_off ?? 4;
+    const anchorColor = overlay?.iso_anchor_color || "#ffa500";
+    const floorColor = overlay?.iso_floor_color || "#888";
+    const dashOn = overlay?.iso_floor_dash_on ?? 4;
+    const dashOff = overlay?.iso_floor_dash_off ?? 4;
     const skelColor = overlay?.iso_skel_color || "#9ad";
-    const skelW = overlay?.skel_width || 3;
-    const anchorStyle = overlay?.anchor_style || "circle";
+    const skelW = overlay?.iso_skel_width || 3;
+    const anchorStyle = overlay?.iso_anchor_style || "circle";
+    const floorW = overlay?.iso_floor_width || 1;
     const cp2 = proj(CAM.x, CAM.y, CAM.z);
+
+    // camera body: an oriented parallelepiped (phone shape), basis tilted
+    // by the camera pitch — not a billboard rectangle
+    const bw = 0.07, bh = 0.025, bd = 0.035;   // half-extents, m
+    const spC = Math.sin(PITCH), cpC = Math.cos(PITCH);
+    const right = [1, 0, 0], up = [0, cpC, spC], fwd = [0, -spC, cpC];
+    const corner3d = (sx: number, sy: number, sz: number) => [
+      CAM.x + sx * bw * right[0] + sy * bh * up[0] + sz * bd * fwd[0],
+      CAM.y + sx * bw * right[1] + sy * bh * up[1] + sz * bd * fwd[1],
+      CAM.z + sx * bw * right[2] + sy * bh * up[2] + sz * bd * fwd[2],
+    ];
+    const c3d: [number, number][] = [];
+    for (const [sx, sy, sz] of [[-1, -1, -1], [1, -1, -1], [1, 1, -1],
+                                [-1, 1, -1], [-1, -1, 1], [1, -1, 1],
+                                [1, 1, 1], [-1, 1, 1]]) {
+      const [x, y, z] = corner3d(sx, sy, sz);
+      c3d.push(proj(x, y, z));
+    }
+    const boxEdges: [number, number][] = [
+      [0, 1], [1, 2], [2, 3], [3, 0],          // back face
+      [4, 5], [5, 6], [6, 7], [7, 4],          // front face
+      [0, 4], [1, 5], [2, 6], [3, 7],          // depth edges
+    ];
 
     // floor geometry: dashed camera-ground->anchor line, anchor mark,
     // solid vertical drop from the camera to its ground projection
-    ctx.lineWidth = overlay?.floor_width || 1;
+    ctx.lineWidth = floorW;
     ctx.strokeStyle = floorColor;
     const fa = proj(0, 0, ANCHOR_M);
     const fg = proj(0, 0, 0);
@@ -199,22 +223,32 @@ export function IsoView({
     ctx.setLineDash([]);
     if (anchorStyle === "axes") {
       // right / forward / up axes at the anchor (forward is longest)
-      const aLen = ((overlay?.anchor_size_cm ?? 15) / 100) * 2.2;
+      const aLen = ((overlay?.iso_anchor_size_cm ?? 15) / 100) * 2.2;
       const dir = proj(0, 0, ANCHOR_M + aLen);
       const rgt = proj(aLen / 2.2, 0, ANCHOR_M);
       const up = proj(0, aLen / 2.2, ANCHOR_M);
       ctx.strokeStyle = anchorColor;
-      ctx.lineWidth = (overlay?.floor_width || 1) + 1;
+      ctx.lineWidth = floorW + 1;
       ctx.beginPath(); ctx.moveTo(fa[0], fa[1]); ctx.lineTo(dir[0], dir[1]); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(fa[0], fa[1]); ctx.lineTo(rgt[0], rgt[1]); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(fa[0], fa[1]); ctx.lineTo(up[0], up[1]); ctx.stroke();
     } else {
+      // circle ON the floor plane: project the world circle (a true
+      // perspective ellipse, not a screen-space billboard)
+      const rad = (overlay?.iso_anchor_size_cm ?? 15) / 100;
+      const n = 28;
       ctx.strokeStyle = anchorColor;
-      ctx.lineWidth = (overlay?.floor_width || 1) + 1;
-      ctx.beginPath(); ctx.ellipse(fa[0], fa[1], 9, 4.5, 0, 0, 7); ctx.stroke();
+      ctx.lineWidth = floorW + 1;
+      ctx.beginPath();
+      for (let i = 0; i <= n; i++) {
+        const t = (2 * Math.PI * i) / n;
+        const [x, y] = proj(rad * Math.cos(t), 0, ANCHOR_M + rad * Math.sin(t));
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
     }
     ctx.fillStyle = anchorColor;
-    ctx.fillText("anchor", fa[0] + 12, fa[1] + 3);
+    ctx.fillText("anchor", fa[0] + 14, fa[1] + 3);
     ctx.strokeStyle = "#777";
     ctx.beginPath(); ctx.moveTo(fg[0], fg[1]); ctx.lineTo(cp2[0], cp2[1]); ctx.stroke();
 
@@ -246,13 +280,17 @@ export function IsoView({
       ctx.globalAlpha = 1;
     }
 
-    ctx.fillStyle = camColor;
-    ctx.fillRect(cp2[0] - 10, cp2[1] - 4, 20, 8);
+    // camera body: oriented wireframe box (fills the frustum origin)
+    ctx.strokeStyle = camColor;
+    ctx.lineWidth = 2;
+    for (const [a, b] of boxEdges) {
+      ctx.beginPath(); ctx.moveTo(c3d[a][0], c3d[a][1]);
+      ctx.lineTo(c3d[b][0], c3d[b][1]); ctx.stroke();
+    }
     ctx.fillStyle = "#77aaff";
-    ctx.fillText("camera", cp2[0] - 16, cp2[1] - 8);
+    ctx.fillText("camera", cp2[0] - 16, cp2[1] - 10);
     const cd = proj(CAM.x, CAM.y - Math.sin(PITCH) * 0.6,
                     CAM.z + Math.cos(PITCH) * 0.6);
-    ctx.strokeStyle = camColor;
     ctx.beginPath(); ctx.moveTo(cp2[0], cp2[1]); ctx.lineTo(cd[0], cd[1]); ctx.stroke();
 
     const byName: Record<string, Tracker> = {};
@@ -332,24 +370,32 @@ export function IsoView({
           setZoom(1);
         }}
       />
-      <div className="row" style={{ marginTop: 6 }}>
+      <div className="hint" style={{ marginTop: 6 }}>
+        drag: orbit · wheel: zoom · dbl-click: reset
+      </div>
+      <div className="hint">
+        yellow = tracker forward, green = tracker up; the anchor pivot
+        follows Camera geometry, the skeleton pivot follows your hip
+      </div>
+      <div className="iso-controls">
         <label className="check">
           <input type="checkbox" checked={axes}
                  onChange={(e) => setAxes(e.target.checked)} />
           tracker axes
         </label>
-        <span className="hint">view pivot</span>
-        <select value={pivotMode}
-                onChange={(e) => setPivotMode(e.target.value as "anchor" | "skeleton")}>
-          <option value="anchor">anchor (stable)</option>
-          <option value="skeleton">skeleton (follow)</option>
-        </select>
+        <label className="iso-field">
+          <span className="hint">view pivot</span>
+          <select value={pivotMode}
+                  onChange={(e) => setPivotMode(e.target.value as "anchor" | "skeleton")}>
+            <option value="anchor">anchor (stable)</option>
+            <option value="skeleton">skeleton (follow)</option>
+          </select>
+        </label>
         {onGear && (
           <button className="chip" title="overlay style" onClick={onGear}>
             ⚙
           </button>
         )}
-        <span className="hint">drag: orbit · wheel: zoom · dbl-click: reset</span>
       </div>
     </div>
   );

@@ -218,21 +218,31 @@ class SlimeVRConfig:
 
 @dataclass
 class OverlayConfig:
-    """Preview/isoview overlay style. Colors are RGB hex — the server
-    converts to BGR for cv2, the frontend uses them as-is. Persisted so
-    the setup survives reloads (accessibility: the user tunes colors for
-    their color vision)."""
-    skel_color: str = "#00c800"       # camera skeleton + iso skeleton edges
-    skel_width: int = 2               # skeleton line width px
-    anchor_style: str = "circle"      # circle | axes
-    anchor_color: str = "#ffa500"
-    anchor_size_cm: float = 15.0      # circle radius / axes length scale
-    floor_color: str = "#aaaaaa"      # dashed camera->anchor floor line
-    floor_width: int = 1
-    floor_dash_on: int = 4            # 0/0 = solid line
-    floor_dash_off: int = 4
-    iso_camera_color: str = "#4488ff"
+    """Preview/isoview overlay style — SEPARATE per view (the user tunes
+    each independently). Colors are RGB hex — the server converts to BGR
+    for cv2, the frontend uses them as-is. Persisted so the setup survives
+    reloads (accessibility: tuned for the user's color vision)."""
+    # camera preview overlay
+    cam_skel_color: str = "#00c800"
+    cam_skel_width: int = 2
+    cam_anchor_style: str = "circle"   # circle | axes
+    cam_anchor_color: str = "#ffa500"
+    cam_anchor_size_cm: float = 15.0
+    cam_floor_color: str = "#aaaaaa"
+    cam_floor_width: int = 1
+    cam_floor_dash_on: int = 4         # 0/0 = solid line
+    cam_floor_dash_off: int = 4
+    # isometric view overlay
     iso_skel_color: str = "#99aadd"
+    iso_skel_width: int = 3
+    iso_anchor_style: str = "circle"
+    iso_anchor_color: str = "#ffa500"
+    iso_anchor_size_cm: float = 15.0
+    iso_floor_color: str = "#aaaaaa"
+    iso_floor_width: int = 1
+    iso_floor_dash_on: int = 4
+    iso_floor_dash_off: int = 4
+    iso_camera_color: str = "#4488ff"
 
 
 @dataclass
