@@ -252,7 +252,9 @@ export const ModelPanel = memo(function ModelPanel({
       <div className="sep" />
       <div className="hint">
         {model
-          ? `loaded: ${model.pose_file} · input ${model.input_size[2]}×${model.input_size[1]} · switching reloads the session live`
+          ? `loaded: ${model.pose_file}` + (model.input_size
+            ? ` · input ${model.input_size[2]}×${model.input_size[1]}`
+            : "") + " · switching reloads the session live"
           : "pose disabled"}
       </div>
       <div className="kv">

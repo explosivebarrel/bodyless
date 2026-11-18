@@ -115,8 +115,9 @@ export interface ModelState {
   precision: string;
   engine: string;
   pose_file: string;
-  det_file: string;
-  input_size: number[];
+  det_file?: string;
+  // mesh detectors (multihmr/instanthmr) don't report the rtmw3d graph shape
+  input_size?: number[];
   gate: ModelGate;
   requested_precision: string;
 }
