@@ -1063,7 +1063,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                        "detector": cfg.pose.detector,
                        "detector_engine": cfg.pose.detector_engine,
                        "mhmr_variant": cfg.pose.mhmr_variant,
-                       "mirror_trackers": cfg.solve.mirror_trackers}
+                       "mirror_trackers": cfg.solve.mirror_trackers,
+                       "yaw_rotates_output": getattr(sv, "yaw_rotates_position", True)}
                       )((runtime or {}).get("solver") or solver)
                       if ((runtime or {}).get("solver") or solver) is not None
                       else None),

@@ -188,6 +188,7 @@ export default function App() {
               hipHeight={solve?.hip_height_m}
               camPitch={solve?.camera_pitch_deg}
               yawDeg={solve?.yaw_offset_deg}
+              yawRotates={solve?.yaw_rotates_output}
               overlay={status?.overlay ?? null}
               fovDeg={solve?.fov_deg ?? null}
               aspect={status?.camera.width && status?.camera.height

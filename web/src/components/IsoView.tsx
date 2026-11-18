@@ -36,7 +36,7 @@ function quatToMat(qx: number, qy: number, qz: number, qw: number) {
  * defaults instead of poisoning the math with NaN. */
 export function IsoView({
   trackers, anchorM, camHeight, hipHeight, camPitch, yawDeg,
-  overlay, fovDeg, aspect, onGear,
+  yawRotates, overlay, fovDeg, aspect, onGear,
 }: {
   trackers: Tracker[];
   anchorM?: number | null;
@@ -44,6 +44,7 @@ export function IsoView({
   hipHeight?: number | null;
   camPitch?: number | null;
   yawDeg?: number | null;
+  yawRotates?: boolean | null;
   overlay?: OverlayStyle | null;
   fovDeg?: number | null;
   aspect?: number | null;
@@ -92,20 +93,25 @@ export function IsoView({
     ctx.clearRect(0, 0, W, H);
 
     // display trackers in the camera frame: counter-rotate the yaw offset
-    // (positions + the axes quats); every strategy rotates its output the
-    // same way, so one inverse serves all
+    // — only for solvers that rotate their OUTPUT positions (mesh/
+    // kinematic rotate the hip too). keypoint_dz pivots the limb offsets
+    // around an unrotated hip and leaves the quats raw, so applying the
+    // inverse there threw the skeleton to the side of the camera
     const c = Math.cos(YAW), s = Math.sin(YAW);
     const hy = Math.sin(-YAW / 2), hw = Math.cos(-YAW / 2);
-    const disp = trackers.map((t) => {
-      const q = (t.qx == null || t.qw == null) ? null
+    const unyawQ = (t: Tracker) => (t.qx == null || t.qw == null)
+      ? null
+      : yawRotates === false
+        ? [t.qx, t.qy ?? 0, t.qz ?? 0, t.qw]
         : [
-          hw * t.qx + hy * (t.qz ?? 0),
-          hw * (t.qy ?? 0) + (t.qw ?? 0) * hy,
-          hw * (t.qz ?? 0) - hy * t.qx,
-          (t.qw ?? 0) * hw - hy * (t.qy ?? 0),
-        ];
-      return { ...t, x: c * t.x - s * t.z, z: s * t.x + c * t.z, _q: q };
-    });
+            hw * t.qx + hy * (t.qz ?? 0),
+            hw * (t.qy ?? 0) + (t.qw ?? 0) * hy,
+            hw * (t.qz ?? 0) - hy * t.qx,
+            (t.qw ?? 0) * hw - hy * (t.qy ?? 0),
+          ];
+    const disp = (yawRotates === false ? trackers : trackers.map((t) => ({
+      ...t, x: c * t.x - s * t.z, z: s * t.x + c * t.z,
+    }))).map((t) => ({ ...t, _q: unyawQ(t) }));
 
     // pivot source: the configured anchor (stable frame) or the live hip
     // (view follows the body)
@@ -280,7 +286,7 @@ export function IsoView({
       ctx.fillText(t.name, x + 8, y + 3);
     }
   }, [trackers, yaw, pitch, zoom, axes, pivotMode, ANCHOR_M, camHeight,
-      hipHeight, PITCH, YAW, overlay, fovDeg, aspect]);
+      hipHeight, PITCH, YAW, yawRotates, overlay, fovDeg, aspect]);
 
   return (
     <div>

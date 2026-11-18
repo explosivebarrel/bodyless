@@ -48,6 +48,8 @@ def _norm(v: np.ndarray) -> np.ndarray:
 
 
 class KinematicSolver(SolverStrategy):
+    # place() yaw-rotates every emitted position (hip included)
+    yaw_rotates_position = True
     strategy = "kinematic"
 
     def __init__(self, segments_m: dict, user_height_m: float = 1.75,

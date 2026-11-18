@@ -69,7 +69,8 @@ SOLVE_KEYS = ["scale_m", "yaw_offset_deg", "user_height_m", "depth_mode",
               "camera_roll_deg", "hip_height_auto", "hip_height_m",
               "hip_depth_m", "dz_gain", "leg_dz_gain", "leg_dz_max_m",
               "strategy", "kin_z_prior", "kin_flip_deg", "detector",
-              "detector_engine", "mhmr_variant"]
+              "detector_engine", "mhmr_variant", "mirror_trackers",
+              "yaw_rotates_output"]
 MODEL_KEYS = ["precision", "engine", "pose_file", "gate",
               "requested_precision"]
 

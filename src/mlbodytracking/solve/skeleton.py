@@ -74,6 +74,9 @@ def _rot_from_triad(x: np.ndarray, w: np.ndarray) -> np.ndarray:
 
 
 class SkeletonSolver:
+    # yaw calibration rotates only the limb OFFSETS around the hip; the hip
+    # position itself stays in the camera frame (the rig pivots in place)
+    yaw_rotates_position = False
     def __init__(self, fov_deg: float = 113.0,
                  camera_height_m: float = 1.2, camera_pitch_deg: float = 0.0,
                  camera_roll_deg: float = 0.0,

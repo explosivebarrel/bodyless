@@ -134,6 +134,7 @@ export interface SolveStatus {
   scale_m: number;
   yaw_offset_deg: number;
   mirror_trackers?: boolean;
+  yaw_rotates_output?: boolean;
   user_height_m: number;
   depth_mode: string;
   fov_deg?: number;

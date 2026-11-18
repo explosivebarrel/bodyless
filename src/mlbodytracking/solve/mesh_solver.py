@@ -27,6 +27,8 @@ from mlbodytracking.solve.skeleton import (
 
 
 class MeshSolver(SolverStrategy):
+    # place() yaw-rotates every emitted position (hip included)
+    yaw_rotates_position = True
     strategy = "mesh"
 
     def __init__(self, yaw_offset_deg: float = 0.0, scale_m: float = 1.0,
