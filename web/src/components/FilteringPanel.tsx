@@ -1,4 +1,4 @@
-import { memo, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { toast } from "../toast";
 import { Panel } from "./Panel";
@@ -35,6 +35,26 @@ export const FilteringPanel = memo(function FilteringPanel({
   const [on, setOn] = useState<boolean | null>(null);
   const timer = useRef<number | undefined>(undefined);
 
+  // server echo: when the applied (clamped) value comes back different from
+  // a pending local override, drop the override so the UI shows the truth
+  const serverVals: Record<string, number | undefined> = {
+    min_cutoff: minCutoff, beta, rot_alpha: rotAlpha, predict_ms: predictMs,
+  };
+  useEffect(() => {
+    setVals((v) => {
+      const next = { ...v };
+      let changed = false;
+      for (const [key, sv] of Object.entries(serverVals)) {
+        if (sv != null && key in next && parseFloat(next[key]) !== sv) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : v;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [minCutoff, beta, rotAlpha, predictMs]);
+
   const effective = (key: string, input: string, fb?: number) => {
     const v = parseFloat(input);
     return input !== "" && !isNaN(v) ? v : fb;
@@ -58,7 +78,9 @@ export const FilteringPanel = memo(function FilteringPanel({
         predict_ms: predictMs }[key];
     const v = effective(key, input, fb);
     if (v != null && !isNaN(v)) {
-      debounced({ [key]: v, enabled: on ?? enabled ?? true });
+      // enabled is only sent by the explicit toggle — re-sending it here
+      // would override a concurrent toggle with a stale local value
+      debounced({ [key]: v });
     }
   };
 

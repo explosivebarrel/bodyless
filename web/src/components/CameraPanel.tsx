@@ -43,7 +43,11 @@ export function CameraPanel({
 
   const applyRes = () => {
     const width = parseInt(w), height = parseInt(h);
-    if (width > 0 && height > 0) onResolution(width, height);
+    if (width > 0 && height > 0) {
+      onResolution(width, height);
+    } else {
+      toast("resolution: enter two positive integers", "error");
+    }
   };
 
   const camLabel = cam?.kind === "scrcpy"
@@ -96,6 +100,12 @@ export function CameraPanel({
           {src?.error ? ` · ${src.error}` : ""}
         </div>
       )}
+      {cam?.kind === "scrcpy" && src?.fps_clamped && (
+        <div className="bad">
+          camera clamps to {cam.fps?.toFixed(1)} fps — the device rejects the
+          requested rate at this size (details in Configure phone)
+        </div>
+      )}
 
       <div className="sep" />
       <CameraPreview />
@@ -111,34 +121,24 @@ export function CameraPanel({
         <span>actual</span>
         <span>{res?.actual ? `${res.actual[0]}×${res.actual[1]}` : "…"}</span>
       </div>
-      {cam?.kind !== "scrcpy" && (
-        <div className="row">
-          <input className="num" value={w} onChange={(e) => setW(e.target.value)} placeholder="1280" />
-          <span>×</span>
-          <input className="num" value={h} onChange={(e) => setH(e.target.value)} placeholder="720" />
-          <button onClick={applyRes}>Apply</button>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={mirror}
-              onChange={(e) => onMirror(e.target.checked)}
-            />
-            mirror video
-          </label>
-        </div>
-      )}
-      {cam?.kind === "scrcpy" && (
-        <div className="row">
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={mirror}
-              onChange={(e) => onMirror(e.target.checked)}
-            />
-            mirror video
-          </label>
-        </div>
-      )}
+      <div className="row">
+        {cam?.kind !== "scrcpy" && (
+          <>
+            <input className="num" value={w} onChange={(e) => setW(e.target.value)} placeholder="1280" />
+            <span>×</span>
+            <input className="num" value={h} onChange={(e) => setH(e.target.value)} placeholder="720" />
+            <button onClick={applyRes}>Apply</button>
+          </>
+        )}
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={mirror}
+            onChange={(e) => onMirror(e.target.checked)}
+          />
+          mirror video
+        </label>
+      </div>
 
       {showPhone && (
         <PhoneSettingsModal status={status} onClose={() => setShowPhone(false)} />

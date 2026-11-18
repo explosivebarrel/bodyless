@@ -537,6 +537,8 @@ def main():
     ap.add_argument("--quant", default="", choices=["", ".int8"],
                     help="graph suffix for --check/--bench (e.g. "
                          "--quant .int8 --engine tensorrt)")
+    ap.add_argument("--runs", type=int, default=20,
+                    help="benchmark repetitions")
     ap.add_argument("--check", action="store_true",
                     help="j3d parity ONNX vs PyTorch on a footage frame")
     ap.add_argument("--bench", action="store_true",
@@ -655,7 +657,8 @@ def main():
         if args.check:
             sys.exit(do_check(model, kwargs, sess_a, sess_b))
         if args.bench:
-            sys.exit(do_bench(model, kwargs, sess_a, sess_b, args.engine))
+            sys.exit(do_bench(model, kwargs, sess_a, sess_b, args.engine,
+                              runs=args.runs))
 
 
 if __name__ == "__main__":

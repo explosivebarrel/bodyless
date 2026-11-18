@@ -278,6 +278,10 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   return r.json();
 }
 
+// live endpoints used outside the JSON api (WebSocket / MJPEG img src)
+export const WS_STATUS_URL = "/ws/status";
+export const MJPEG_URL = "/video.mjpeg";
+
 export const api = {
   setResolution: (width: number, height: number) =>
     post<ResolutionState>(`/api/camera/resolution?width=${width}&height=${height}`),
@@ -285,9 +289,9 @@ export const api = {
     post<{ mirror_input: boolean }>(`/api/config/mirror?enable=${enable}`),
   setHeight: (height: number) =>
     post<{ user_height_m: number }>(`/api/config/anthro?height=${height}`),
-  calibScale: () => post<Record<string, unknown>>("/api/calib/scale"),
-  calibYaw: () => post<Record<string, unknown>>("/api/calib/yaw"),
-  calibReset: () => post<Record<string, unknown>>("/api/calib/reset"),
+  calibScale: () => post<{ error?: string; scale?: number }>("/api/calib/scale"),
+  calibYaw: () => post<{ error?: string; yaw_deg?: number }>("/api/calib/yaw"),
+  calibReset: () => post<{ error?: string }>("/api/calib/reset"),
   filterApply: (patch: Record<string, unknown>) =>
     postJson<{ applied: Record<string, unknown> }>("/api/config/filter", patch),
   detectorApply: (detector: string, engine?: string, variant?: string) =>
@@ -300,12 +304,14 @@ export const api = {
   modelsList: () =>
     get<{ models: ModelInfo[]; current: string }>("/api/config/models"),
   modelApply: (patch: { precision?: string; engine?: string; model_path?: string }) =>
-    postJson<{ precision: string; engine: string; pose_file: string; applied: boolean }>(
+    postJson<{ precision: string; engine: string; pose_file: string;
+               applied: boolean; note?: string }>(
       "/api/config/model", patch),
   cameraGeometry: (patch: Record<string, unknown>) =>
     postJson<{ applied: Record<string, unknown> }>("/api/config/camera-geometry", patch),
   calibFov: (distance: number) =>
-    post<{ fov_deg?: number; error?: string }>(`/api/calib/fov?distance_m=${distance}`),
+    post<{ fov_deg?: number; spread_deg?: number; error?: string }>(
+      `/api/calib/fov?distance_m=${distance}`),
   phoneTilt: () =>
     get<{ serial: string; gravity: [number, number, number]; pitch_deg_est: number; roll_deg_est: number | null; note?: string }>("/api/source/phone-tilt"),
   steamvrCalibrate: () =>

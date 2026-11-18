@@ -30,7 +30,6 @@ export function PhoneSettingsModal({
   const [fps, setFps] = useState("");
   const [sizeCap, setSizeCap] = useState("");
   const [orient, setOrient] = useState("");
-  const [tiltMsg, setTiltMsg] = useState<string | null>(null);
 
   const activeCam = selCam;
   const camMeta = cameras?.find((c) => c.id === activeCam);
@@ -135,7 +134,7 @@ export function PhoneSettingsModal({
   };
 
   const readTilt = async () => {
-    setTiltMsg(null);
+    setBusy(true);
     try {
       const r = await api.phoneTilt();
       const patch: Record<string, unknown> = {
@@ -152,6 +151,8 @@ export function PhoneSettingsModal({
       toast(`tilt applied: ${note} (saved to config)`, "ok");
     } catch (e) {
       toast(String(e), "error");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -288,7 +289,6 @@ export function PhoneSettingsModal({
       )}
       <div className="row">
         <button onClick={readTilt} disabled={busy}>Read phone tilt</button>
-        {tiltMsg && <span className="hint">{tiltMsg}</span>}
       </div>
       <div className="hint">
         tilt = pitch (camera down/up from gravity) + roll (lean around the

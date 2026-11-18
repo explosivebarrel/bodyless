@@ -1,5 +1,6 @@
 import { api } from "../api";
-import type { Status, TelemetryState, TimingBlock } from "../api";
+import type { TelemetryState, TimingBlock } from "../api";
+import { toast } from "../toast";
 import { Fragment } from "react";
 import { Panel } from "./Panel";
 import { TelemetryCharts } from "./TelemetryCharts";
@@ -21,11 +22,19 @@ export function DebugPanel({
     <Panel title="Debug" collapsible={collapsible} defaultOpen={defaultOpen}>
       <div className="row">
         <button
-          onClick={() => api.debugPattern().then(() => undefined).catch(() => undefined)}
+          onClick={() => api.debugPattern()
+            .then(() => toast("test pattern started (10 s)", "ok"))
+            .catch((e) => toast(String(e), "error"))}
         >
           OSC test pattern (10 s)
         </button>
-        <button onClick={() => api.debugRecord(!(telemetry?.recording ?? false))}>
+        <button
+          onClick={() => api.debugRecord(!(telemetry?.recording ?? false))
+            .then(() => toast(
+              telemetry?.recording ? "recording stopped" : "recording started",
+              "ok"))
+            .catch((e) => toast(String(e), "error"))}
+        >
           Record: {telemetry?.recording ? "on" : "off"}
         </button>
       </div>
@@ -83,7 +92,3 @@ export function TelemetryPanel({
     </Panel>
   );
 }
-
-// re-export api so panels that mutate can do so without extra imports
-export { api };
-export type { Status };

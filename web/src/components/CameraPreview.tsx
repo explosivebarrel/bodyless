@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { MJPEG_URL } from "../api";
 
 const FPS_CAPS = ["0", "5", "10", "15", "30"];
 
@@ -46,7 +47,7 @@ export function CameraPreview() {
         <img
           className="cam"
           alt="camera"
-          src={`/video.mjpeg?scale=${scale}&fps=${fps}&ts=${nonce}`}
+          src={`${MJPEG_URL}?scale=${scale}&fps=${fps}&ts=${nonce}`}
           onError={() => setFailed(true)}
           onLoad={() => setFailed(false)}
         />

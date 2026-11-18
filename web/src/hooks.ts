@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { WS_STATUS_URL } from "./api";
 
-export function useStatusSocket<T>(url: string): { data: T | null; up: boolean } {
+export function useStatusSocket<T>(): { data: T | null; up: boolean } {
   const [data, setData] = useState<T | null>(null);
   const [up, setUp] = useState(false);
   const alive = useRef(true);
@@ -14,7 +15,7 @@ export function useStatusSocket<T>(url: string): { data: T | null; up: boolean }
     const connect = () => {
       if (!alive.current) return;
       const protocol = window.location.protocol === "https:" ? "wss" : "ws";
-      const ws = new WebSocket(`${protocol}://${window.location.host}${url}`);
+      const ws = new WebSocket(`${protocol}://${window.location.host}${WS_STATUS_URL}`);
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -46,7 +47,7 @@ export function useStatusSocket<T>(url: string): { data: T | null; up: boolean }
       if (retryTimer.current) clearTimeout(retryTimer.current);
       wsRef.current?.close();
     };
-  }, [url]);
+  }, []);
 
   return { data, up };
 }

@@ -6,7 +6,9 @@
   --muted: #7c8792;
   --accent: #4cc38a;
   --blue: #58a6ff;
-  --bad: #f85149;
+  --ok: #4caf50;
+  --ok-text: #a5d6a7;
+  --bad: #e57373;
 }
 
 * { box-sizing: border-box; }
@@ -22,6 +24,7 @@ body {
 
 header {
   display: flex; align-items: center; gap: 10px;
+  flex-wrap: wrap;
   padding: 10px 4px 14px;
 }
 .brand { font-weight: 700; font-size: 16px; letter-spacing: 0.3px; }
@@ -51,8 +54,6 @@ main {
   flex: 1 1 380px;
   min-width: 0;
 }
-.col { display: flex; flex-direction: column; gap: 14px; }
-.col.wide { min-width: 0; }
 .panel.collapsible .panel-title {
   cursor: pointer;
   user-select: none;
@@ -95,7 +96,6 @@ main {
 .hint { color: var(--muted); font-size: 12px; margin: 4px 0; }
 .ok { color: var(--accent); }
 .bad { color: var(--bad); }
-.msg { color: #fa0; margin-top: 8px; font-size: 12px; word-break: break-all; }
 .legend { display: flex; gap: 14px; font-size: 12px; margin-top: 4px; }
 
 button {
@@ -122,18 +122,10 @@ table.segments input.num { width: 70px; }
 
 canvas { max-width: 100%; }
 
-/* rework additions */
-:root {
-  --ok: #4caf50;
-  --ok-text: #a5d6a7;
-  --bad: #e57373;
-}
-
 .chip.on {
   border-color: var(--ok);
   color: var(--ok-text);
 }
-.chip.click { cursor: pointer; }
 
 .section-title {
   font-size: 13px;

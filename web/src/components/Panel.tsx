@@ -20,7 +20,11 @@ export function Panel({
         {collapsible && <span className="chev">{open ? "▾" : "▸"}</span>}
         {title}
       </div>
-      {open && children}
+      {/* hidden, not unmounted: collapsing keeps input state alive and the
+          MJPEG preview connected */}
+      {collapsible
+        ? <div style={{ display: open ? undefined : "none" }}>{children}</div>
+        : children}
     </div>
   );
 }

@@ -35,14 +35,26 @@ export function AnthroPanel({
   onManual, onReset, collapsible = true, defaultOpen = false,
 }: AnthroProps) {
   const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  // "measured ✓" hides once dismissed or a new measurement starts — the
+  // server keeps the last result in status forever otherwise
+  const [dismissed, setDismissed] = useState(false);
+  const banner = measuringDone && !measuring && !dismissed;
+
+  const startEdit = () => {
+    const d: Record<string, string> = {};
+    for (const [key] of SEGMENTS) {
+      d[key] = segments[key] != null ? String(segments[key]) : "";
+    }
+    setDraft(d);
+    setEditing(true);
+  };
 
   const save = () => {
     const body: Record<string, number> = {};
     for (const [key] of SEGMENTS) {
-      const el = document.querySelector<HTMLInputElement>(
-        `input[data-seg="${key}"]`);
-      const v = el ? parseFloat(el.value) : NaN;
-      if (el && !isNaN(v) && v > 0) body[key] = v;
+      const v = parseFloat(draft[key] ?? "");
+      if (!isNaN(v) && v > 0) body[key] = v;
     }
     if (Object.keys(body).length === 0) {
       toast("no values entered", "error");
@@ -72,11 +84,12 @@ export function AnthroPanel({
       </div>
       <div className="row">
         <button
-          onClick={() =>
+          onClick={() => {
+            setDismissed(false);
             api.anthroMeasure()
               .then(() => toast("measuring — hold the T-pose", "ok"))
-              .catch((e) => toast(String(e), "error"))
-          }
+              .catch((e) => toast(String(e), "error"));
+          }}
           disabled={measuring}
         >
           {measuring ? `measuring… ${frames ?? 0}/45` : "Measure T-pose"}
@@ -88,11 +101,14 @@ export function AnthroPanel({
             <button onClick={() => setEditing(false)}>Cancel</button>
           </>
         ) : (
-          <button onClick={() => setEditing(true)}>Edit values</button>
+          <button onClick={startEdit}>Edit values</button>
         )}
       </div>
-      {measuringDone && (
-        <div className="ok">measured ✓ — values updated below</div>
+      {banner && (
+        <div className="ok">
+          measured ✓ — values updated below{" "}
+          <button className="chip" onClick={() => setDismissed(true)}>×</button>
+        </div>
       )}
 
       <table className="segments">
@@ -103,10 +119,10 @@ export function AnthroPanel({
               {editing ? (
                 <td>
                   <input
-                    data-seg={key}
                     className="num"
-                    defaultValue={segments[key] ?? ""}
-                    key={`${key}-${segments[key] ?? ""}`}
+                    value={draft[key] ?? ""}
+                    onChange={(e) =>
+                      setDraft((d) => ({ ...d, [key]: e.target.value }))}
                   />
                 </td>
               ) : (

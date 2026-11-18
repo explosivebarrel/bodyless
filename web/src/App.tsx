@@ -12,6 +12,7 @@ import { Panel } from "./components/Panel";
 import { api } from "./api";
 import { toast } from "./toast";
 import { useStatusSocket } from "./hooks";
+import { WS_STATUS_URL } from "./api";
 import type {
   Status, TelemetryRecord, TelemetryState, ResolutionState,
 } from "./api";
@@ -26,12 +27,23 @@ const MemoAnthro = memo(AnthroPanel);
 export default function App() {
   // `up` must come from the socket state, not `status !== null`: data keeps
   // the last payload after a disconnect, which froze the "server online" chip
-  const { data: status, up } = useStatusSocket<Status>("/ws/status");
+  const { data: status, up } = useStatusSocket<Status>();
 
   // telemetry arrives incrementally over the same socket (only unseen seqs);
   // the client keeps the rolling buffer the charts render
   const [telRecords, setTelRecords] = useState<TelemetryRecord[]>([]);
   const lastSeq = useRef(0);
+  // a server restart restarts seq at 1 — on a fresh connection, drop the
+  // buffer and the seq watermark or every new record is filtered out and
+  // the charts freeze until a page reload
+  const wasUp = useRef(false);
+  useEffect(() => {
+    if (up && !wasUp.current) {
+      lastSeq.current = 0;
+      setTelRecords([]);
+    }
+    wasUp.current = up;
+  }, [up]);
   useEffect(() => {
     const inc = status?.telemetry;
     if (!inc || inc.records.length === 0) return;

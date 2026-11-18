@@ -123,7 +123,8 @@ export function CalibrationPanel({
       return;
     }
     act(() => api.calibFov(d), (raw) => {
-      const r = raw as { fov_deg?: number; spread_deg?: number };
+      const r = raw as { fov_deg?: number; spread_deg?: number; error?: string };
+      if (r.error) return r.error;
       const spread = r.spread_deg ?? 0;
       return `FOV calibrated: ${r.fov_deg}°`
         + (spread > 5 ? ` — spread ${spread}° is wide: stand still, try again`

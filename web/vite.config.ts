@@ -15,6 +15,8 @@ export default defineConfig({
     proxy: {
       "/api": "http://127.0.0.1:8100",
       "/video.mjpeg": "http://127.0.0.1:8100",
+      // ws:true or npm run dev gets no live status (WebSocket hits Vite)
+      "/ws/status": { target: "http://127.0.0.1:8100", ws: true },
     },
   },
 });
