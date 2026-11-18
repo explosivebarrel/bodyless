@@ -35,13 +35,14 @@ function quatToMat(qx: number, qy: number, qz: number, qw: number) {
  * distance. All geometry comes from the solve block — nulls fall back to
  * defaults instead of poisoning the math with NaN. */
 export function IsoView({
-  trackers, anchorM, camHeight, hipHeight, camPitch,
+  trackers, anchorM, camHeight, hipHeight, camPitch, yawDeg,
 }: {
   trackers: Tracker[];
   anchorM?: number | null;
   camHeight?: number | null;
   hipHeight?: number | null;
   camPitch?: number | null;
+  yawDeg?: number | null;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [yaw, setYaw] = useState(Math.PI * 0.25);
@@ -55,6 +56,9 @@ export function IsoView({
   const CAM = { x: 0, y: camHeight ?? 1.2, z: 0 };
   const ANCHOR_M = anchorM && anchorM > 0.2 ? anchorM : 2.5;
   const PITCH = ((camPitch ?? 0) * Math.PI) / 180;
+  // the yaw calibration rotates the OUTPUT positions/orientations (VRChat
+  // facing); this view shows the camera frame, so undo it for display
+  const YAW = ((yawDeg ?? 0) * Math.PI) / 180;
 
   // non-passive wheel handler: the page must not scroll while zooming
   useEffect(() => {
@@ -82,11 +86,27 @@ export function IsoView({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
 
+    // display trackers in the camera frame: counter-rotate the yaw offset
+    // (positions + the axes quats); every strategy rotates its output the
+    // same way, so one inverse serves all
+    const c = Math.cos(YAW), s = Math.sin(YAW);
+    const hy = Math.sin(-YAW / 2), hw = Math.cos(-YAW / 2);
+    const disp = trackers.map((t) => {
+      const q = (t.qx == null || t.qw == null) ? null
+        : [
+          hw * t.qx + hy * (t.qz ?? 0),
+          hw * (t.qy ?? 0) + (t.qw ?? 0) * hy,
+          hw * (t.qz ?? 0) - hy * t.qx,
+          (t.qw ?? 0) * hw - hy * (t.qy ?? 0),
+        ];
+      return { ...t, x: c * t.x - s * t.z, z: s * t.x + c * t.z, _q: q };
+    });
+
     // pivot source: the configured anchor (stable frame) or the live hip
     // (view follows the body)
     let person = { x: 0, y: Math.max(hipHeight ?? 1.0, 0.4), z: ANCHOR_M };
     if (pivotMode === "skeleton") {
-      const hip = trackers.find((t) => t.name === "hip");
+      const hip = disp.find((t) => t.name === "hip");
       if (hip) person = { x: hip.x, y: Math.max(hip.y, 0.4), z: hip.z };
     }
     const pivot = {
@@ -158,7 +178,7 @@ export function IsoView({
     ctx.beginPath(); ctx.moveTo(cp2[0], cp2[1]); ctx.lineTo(cd[0], cd[1]); ctx.stroke();
 
     const byName: Record<string, Tracker> = {};
-    for (const t of trackers) byName[t.name] = t;
+    for (const t of disp) byName[t.name] = t;
 
     // skeleton edges
     ctx.lineWidth = 3;
@@ -175,13 +195,13 @@ export function IsoView({
       ctx.beginPath(); ctx.moveTo(pa[0], pa[1]); ctx.lineTo(pb[0], pb[1]); ctx.stroke();
     }
 
-    // tracker axes: forward = rotation +X, up = rotation +Y
+    // tracker axes: forward = rotation +X, up = rotation +Y (unyawed quat)
     if (axes) {
       ctx.lineWidth = 2;
-      for (const t of trackers) {
-        if (t.qw == null || t.qx == null || t.qy == null || t.qz == null)
-          continue;
-        const m = quatToMat(t.qx, t.qy, t.qz, t.qw);
+      for (const t of disp) {
+        const q = t._q;
+        if (!q) continue;
+        const m = quatToMat(q[0], q[1], q[2], q[3]);
         for (const [col, color] of [[0, "#ffd24d"], [1, "#7dff7d"]] as const) {
           const tip = proj(t.x + m[0][col] * AXES_LEN,
                            t.y + m[1][col] * AXES_LEN,
@@ -195,7 +215,7 @@ export function IsoView({
     }
     ctx.lineWidth = 1;
 
-    for (const t of trackers) {
+    for (const t of disp) {
       const isAnkle = t.name.endsWith("_ankle");
       const [x, y] = proj(t.x, t.y, t.z);
       ctx.fillStyle = COLORS[t.name] || "#fff";
@@ -204,7 +224,7 @@ export function IsoView({
       ctx.fillText(t.name, x + 8, y + 3);
     }
   }, [trackers, yaw, pitch, zoom, axes, pivotMode, ANCHOR_M, camHeight,
-      hipHeight, PITCH]);
+      hipHeight, PITCH, YAW]);
 
   return (
     <div>

@@ -31,11 +31,14 @@ class MeshSolver(SolverStrategy):
 
     def __init__(self, yaw_offset_deg: float = 0.0, scale_m: float = 1.0,
                  max_offset_m: float = 1.5, ground_constraint: bool = True,
-                 user_height_m: float = 1.75, fov_deg: float = 113.0):
+                 user_height_m: float = 1.75, fov_deg: float = 113.0,
+                 hip_y_offset_m: float = 0.0):
         self.yaw_offset_deg = yaw_offset_deg
         self.scale_m = scale_m
         self.max_offset_m = max_offset_m
         self.ground_constraint = ground_constraint
+        self.hip_y_offset = hip_y_offset_m   # calibrated floor alignment
+        self.segments_m: dict = {}
         # status-payload compatible fields (the web UI reads the same solve
         # block for every strategy — missing fields crash /api/status).
         # Camera geometry comes from the config: mesh doesn't ray-cast for
@@ -48,7 +51,6 @@ class MeshSolver(SolverStrategy):
         self.camera_roll_deg: float | None = None
         self.hip_height_m = None
         self.hip_depth_m: float | None = None
-        self.hip_height_eff = None
         self._ground = FootGroundConstraint()
         self.last_metric: np.ndarray | None = None
         # FOV calibration inputs: the regressor's pelvis depth scales
@@ -64,13 +66,27 @@ class MeshSolver(SolverStrategy):
                 ground_constraint=getattr(cfg_solve,
                                           "ground_constraint", True),
                 user_height_m=cfg_solve.user_height_m,
-                fov_deg=cfg_solve.fov_deg)
+                fov_deg=cfg_solve.fov_deg,
+                hip_y_offset_m=getattr(cfg_solve, "hip_y_offset_m", 0.0))
+        s.segments_m = dict(getattr(anthro, "segments_m", {}) or {})
         s.apply_camera_geometry(cfg_solve)
         return s
+
+    @property
+    def hip_height_eff(self) -> float:
+        """Standing hip height above the floor — same derivation as
+        SkeletonSolver (calibrate_scale reads it for the floor offset)."""
+        if self.hip_height_m is not None:
+            return self.hip_height_m
+        leg = self.segments_m.get("leg") or 0.485 * self.user_height_m
+        return leg + 0.039 * self.user_height_m
 
     def reset(self) -> None:
         self._ground.reset()
         self.last_metric = None
+        self.scale_m = 1.0
+        self.yaw_offset_deg = 0.0
+        self.hip_y_offset = 0.0
 
     def apply_camera_geometry(self, cfg) -> None:
         """Camera setup (visualization-only for mesh: no ray casting) —
@@ -107,6 +123,10 @@ class MeshSolver(SolverStrategy):
                 self._fov_from_focal(w, f_assumed * distance_m / hi)
                 - self._fov_from_focal(w, f_assumed * distance_m / lo)), 1)
         self.fov_deg = round(fov, 1)
+        # the live-synced fov changes the model's depth predictions — the
+        # history measured under the old focal is garbage now (mixing epochs
+        # made consecutive calibrations spiral)
+        self._z_hist.clear()
         return {"fov_deg": self.fov_deg, "depth_m": round(z, 2),
                 "distance_m": distance_m, "samples": len(zs),
                 "spread_deg": spread}
@@ -121,26 +141,31 @@ class MeshSolver(SolverStrategy):
         self.max_offset_m = cfg.max_offset_m
         self.user_height_m = cfg.user_height_m
         self.fov_deg = cfg.fov_deg
+        self.hip_y_offset = getattr(cfg, "hip_y_offset_m", 0.0)
         self.apply_camera_geometry(cfg)
 
     def solve_obs(self, obs: Observation) -> list:
         j3d = obs.world_pts
         if j3d is None or np.size(j3d) == 0:
             return []
-        # OpenCV (Y down) -> Unity-LH (Y up); world_pts is already in the
-        # COCO slot layout
+        # OpenCV (Y down) -> Unity-LH (Y up), then anchor the frame to the
+        # FLOOR like SkeletonSolver's world (camera at camera_height_m above
+        # y=0): the mesh regression is camera-centric, every other solver is
+        # floor-anchored, and the calibrations/anthro/SteamVR read
+        # last_metric expecting heights above the floor
+        world = np.asarray(j3d, dtype=float).reshape(133, 3).copy()
+        world[:, 1] *= -1.0
+        world[:, 1] += (self.camera_height_m or 0.0) + self.hip_y_offset
+        self.last_metric = world
         pts = {
-            "l_shoulder": j3d[L_SHOULDER], "r_shoulder": j3d[R_SHOULDER],
-            "l_hip": j3d[L_HIP], "r_hip": j3d[R_HIP],
-            "l_knee": j3d[L_KNEE], "r_knee": j3d[R_KNEE],
-            "l_ankle": j3d[L_ANKLE], "r_ankle": j3d[R_ANKLE],
+            "l_shoulder": world[L_SHOULDER], "r_shoulder": world[R_SHOULDER],
+            "l_hip": world[L_HIP], "r_hip": world[R_HIP],
+            "l_knee": world[L_KNEE], "r_knee": world[R_KNEE],
+            "l_ankle": world[L_ANKLE], "r_ankle": world[R_ANKLE],
         }
-        pts = {name: np.array([p[0], -p[1], p[2]], dtype=float)
-               for name, p in pts.items()}
         # pelvis from the hips (both SMPL-X 0 and the MHR hip midpoint land
         # here; Multi-HMR emits SMPL-X 0 into slot 11/12 midpoints below)
         hip = (pts["l_hip"] + pts["r_hip"]) / 2.0
-        self.last_metric = np.asarray(j3d, dtype=float).reshape(133, 3)
         self._last_frame_w = obs.frame_w
         z = (float(j3d[L_HIP][2]) + float(j3d[R_HIP][2])) / 2.0
         if z > 0.2:

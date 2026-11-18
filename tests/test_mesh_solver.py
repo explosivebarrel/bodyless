@@ -56,13 +56,48 @@ def test_mesh_empty_and_none():
 
 
 def test_mesh_last_metric_slots():
+    """last_metric is floor-anchored Unity-LH (Y up) like SkeletonSolver's:
+    the camera-centric mesh frame is lifted by camera_height_m so hip/ankle
+    heights read above the floor (calib/anthro/SteamVR expect that)."""
     s = MeshSolver()
+    s.camera_height_m = 0.8
     s.solve_obs(_standing_obs())
     m = s.last_metric
     assert m is not None and m.shape == (133, 3)
-    # last_metric keeps the RAW OpenCV Y-down coordinates (the flip happens
-    # inside the solver only)
-    assert np.allclose(m[L_HIP], [-0.10, 1.2 - 0.95, 2.5], atol=1e-6)
+    # hip is 0.25 below the camera -> 0.55 above the configured floor
+    assert np.allclose(m[L_HIP], [-0.10, 0.55, 2.5], atol=1e-6)
+
+
+def test_mesh_calibrations_work():
+    """The snapshot calibrations (calib.py) were SkeletonSolver-only:
+    MeshSolver lacked hip_y_offset/hip_height_eff -> 500s on reset/scale/
+    yaw. The full flow must run: scale aligns the standing hip to the
+    anthropometric height, yaw zeroes the shoulder axis, reset wipes all."""
+    from mlbodytracking.solve.calib import (calibrate_scale, calibrate_yaw,
+                                            reset_calibration)
+    s = MeshSolver(user_height_m=1.75)
+    s.camera_height_m = 0.8               # data hip height: 0.8 - 0.25 = 0.55
+    s.solve_obs(_standing_obs())
+    res = calibrate_scale(s)
+    assert "error" not in res
+    assert res["hip_y_offset"] > 0.0      # 0.55 -> expected ~0.917: shifted up
+    s.solve_obs(_standing_obs())          # next frame carries the offset
+    assert abs(s.last_metric[L_HIP][1] - 0.917) < 0.02
+    assert "error" not in calibrate_yaw(s)
+    reset_calibration(s)
+    assert s.scale_m == 1.0 and s.yaw_offset_deg == 0.0
+    assert s.hip_y_offset == 0.0
+
+
+def test_mesh_calibrate_scale_rejects_bad_leg():
+    from mlbodytracking.solve.calib import calibrate_scale
+    s = MeshSolver(user_height_m=1.75)
+    obs = _standing_obs()
+    obs.world_pts = np.zeros((133, 3))    # legs collapsed: leg < 0.15
+    obs.world_pts[L_HIP] = (0, 0, 2.5)
+    obs.world_pts[R_HIP] = (0, 0, 2.5)
+    s.solve_obs(obs)
+    assert "error" in calibrate_scale(s)
 
 
 def test_mesh_calibrate_fov_recovers_true_focal():

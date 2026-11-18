@@ -30,24 +30,30 @@ const METRICS: Metric[] = [
 ];
 
 const W = 240, H = 56;
+// fixed window: right edge = newest record, left = WINDOW_S ago — the
+// chart holds still and data slides left; normalizing to the buffered
+// range made everything rescale on every flush ("плывут")
+const WINDOW_S = 240;
 
 function MiniChart({ m, records }: { m: Metric; records: TelemetryRecord[] }) {
   const pts: { x: number; v: number }[] = [];
   // decimate: the chart is 240px wide — >180 points are invisible anyway,
   // and every extra point is a path-string segment rebuilt per render
   const step = Math.max(1, Math.ceil(records.length / 180));
-  // Telemetry.record stamps wall-clock t on every record — time-based x
-  const t0 = records[0]?.t;
+  // Telemetry.record stamps wall-clock t on every record
   const t1 = records[records.length - 1]?.t;
-  const timed = t0 != null && t1 != null && t1 > t0;
+  const timed = t1 != null;
   records.forEach((r, i) => {
     if (i % step !== 0 && i !== records.length - 1) return;
     const v = (r as unknown as Record<string, number | undefined>)[m.key];
     if (v == null) return;
-    const x = timed
-      ? ((r.t - Number(t0)) / (Number(t1) - Number(t0))) * W
-      : (i / Math.max(records.length - 1, 1)) * W;
-    pts.push({ x, v });
+    if (timed) {
+      const age = Number(t1) - r.t;
+      if (age > WINDOW_S) return; // older than the window — clip
+      pts.push({ x: W - (age / WINDOW_S) * W, v });
+    } else {
+      pts.push({ x: (i / Math.max(records.length - 1, 1)) * W, v });
+    }
   });
   if (pts.length === 0) return null; // metric not flowing — no empty card
   const last = pts[pts.length - 1].v;
@@ -77,11 +83,15 @@ function MiniChart({ m, records }: { m: Metric; records: TelemetryRecord[] }) {
 
 export function TelemetryCharts({ records }: { records: TelemetryRecord[] }) {
   return (
-    <div className="charts-grid">
-      {METRICS.map((m) => (
-        <MiniChart key={m.key} m={m} records={records} />
-      ))}
-      <span className="hint">last ~4 min · one card per metric</span>
-    </div>
+    <>
+      <div className="charts-grid">
+        {METRICS.map((m) => (
+          <MiniChart key={m.key} m={m} records={records} />
+        ))}
+      </div>
+      <div className="hint" style={{ marginTop: 4 }}>
+        last ~4 min · one card per metric
+      </div>
+    </>
   );
 }
