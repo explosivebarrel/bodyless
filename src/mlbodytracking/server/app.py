@@ -711,9 +711,10 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                                   runtime["config"].pose.detector_engine)
         variant = (body or {}).get("variant",
                                    runtime["config"].pose.mhmr_variant)
-        if detector not in ("rtmw3d", "multihmr"):
-            return JSONResponse({"error": "detector must be rtmw3d|multihmr"},
-                                status_code=400)
+        if detector not in ("rtmw3d", "multihmr", "instanthmr"):
+            return JSONResponse(
+                {"error": "detector must be rtmw3d|multihmr|instanthmr"},
+                status_code=400)
         if engine not in ("pytorch", "onnx", "tensorrt"):
             return JSONResponse(
                 {"error": "engine must be pytorch|onnx|tensorrt"},
@@ -735,6 +736,16 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             if detector == "multihmr":
                 est = await asyncio.to_thread(MultiHMRDetector, engine=engine,
                                               variant=variant)
+            elif detector == "instanthmr":
+                from mlbodytracking.pose.instanthmr import InstantHMRDetector
+
+                def build_ihmr():
+                    return InstantHMRDetector(
+                        device=engine if engine in ("cuda", "tensorrt")
+                        else "cuda",
+                        fov_deg=runtime["config"].solve.fov_deg,
+                        fit=cfg.pose.ihmr_fit)
+                est = await asyncio.to_thread(build_ihmr)
             else:
                 from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
                 pose_path, used = resolve_precision(
@@ -756,7 +767,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             return JSONResponse({"error": str(e)[:300]}, status_code=502)
         pose_worker.estimator = est
         # keep solver strategy compatible with the detector's output
-        need = "mesh" if detector == "multihmr" else None
+        need = "mesh" if detector in ("multihmr", "instanthmr") else None
         cur = getattr(runtime["solver"], "strategy", "keypoint_dz")
         if need and cur != "mesh":
             solver_new = await asyncio.to_thread(
@@ -847,6 +858,16 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             return {"saved": True, "precision": used, "engine": cfg.pose.engine,
                     "pose_file": os.path.basename(pose_path), "applied": False,
                     "note": "pose disabled — applies on restart"}
+        if cfg.pose.detector != "rtmw3d":
+            # the pose-model file/precision/engine belong to the rtmw3d
+            # detector — silently rebuilding it here would yank the active
+            # mesh detector back to keypoints
+            cfg.save()
+            return {"saved": True, "precision": used,
+                    "engine": cfg.pose.engine, "applied": False,
+                    "note": (f"detector is {cfg.pose.detector} — the pose "
+                             "model applies when you switch back to "
+                             "rtmw3d")}
 
         def build():
             return RTMW3D(
@@ -902,7 +923,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             "pose": {
                 "enabled": pose_worker is not None,
                 **(pose_worker.stats() if pose_worker is not None else {}),
-                "providers": (pose_worker.estimator.providers
+                "providers": (getattr(pose_worker.estimator, "providers", None)
                               if pose_worker is not None else None),
             },
             "model": ({
@@ -912,6 +933,20 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 "det_file": os.path.basename(est.det_model_path or ""),
                 "input_size": est.tracker.pose_model.model_input_size,
                 "gate": est.gate_stats(),
+                "requested_precision": cfg.pose.model_precision,
+            } if (pose_worker is not None and cfg is not None
+                  and (est := getattr(pose_worker, "estimator", None))
+                  and hasattr(est, "tracker")) else {
+                # non-RTMW3D detectors (multihmr/instanthmr): generic block
+                "precision": cfg.pose.model_precision,
+                "engine": cfg.pose.detector_engine,
+                "pose_file": getattr(est, "ckpt_path",
+                                     None) and os.path.basename(est.ckpt_path)
+                or getattr(est, "model", cfg.pose.detector),
+                "gate": est.gate_stats() if hasattr(est, "gate_stats") else {
+                    "enabled": cfg.pose.motion_gate_enabled,
+                    "skipped_frames": 0, "frames": 0, "frac": 0.0,
+                    "last_changed_frac": 0.0},
                 "requested_precision": cfg.pose.model_precision,
             } if (pose_worker is not None and cfg is not None
                   and (est := getattr(pose_worker, "estimator", None))) else None),

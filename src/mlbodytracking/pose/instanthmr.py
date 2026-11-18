@@ -1,0 +1,172 @@
+"""InstantHMR detector (Naturalpad, MHR-format real-time mesh regressor).
+
+Single-image regressor: ONNX fp16 graphs shipped by the repo (~1 ms/person
+on desktop RTX per paper; measured ~17 ms end-to-end per person on CUDA/
+TRT including crop + MHR body graph — still ~3x faster than Multi-HMR
+672_B). Outputs 70 metric camera-centric 3D keypoints (metres, OpenCV
+Y-down camera frame — same convention as Multi-HMR); we map them into the
+(133, 3) COCO-WholeBody slot layout of the world_pts contract (see
+solve/contracts.py).
+
+Person boxes come from our own YOLOX (pose/rtmlib_ext.py) — the repo's
+demo uses RF-DETR, but any tight person box works. The pixel focal is
+passed per frame from the project camera-fov convention (solve.fov_deg);
+a wrong focal scales the estimated metric distance linearly, so this must
+match the calibrated camera.
+
+The instanthmr package is not on PyPI: it is a plain module inside the
+repo checkout — point IHMR_REPO (env) at it, alongside ../InstantHMR.
+Its PosePipeline path also imports rfdetr lazily; we use InstantHMR
+directly and never construct the detector wrapper, so rfdetr is not
+needed.
+"""
+
+import logging
+import math
+import os
+import sys
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from mlbodytracking.solve.contracts import Observation
+
+log = logging.getLogger(__name__)
+
+IHMR_REPO = os.environ.get(
+    "IHMR_REPO", str(Path(__file__).resolve().parents[3] / ".." / "InstantHMR"))
+
+# MHR joint names (instanthmr.skeleton.JOINT_NAMES, COCO-17 rooted) ->
+# COCO-WholeBody slots of the world_pts contract
+MHR_TO_SLOTS = {
+    "left_shoulder": 5, "right_shoulder": 6,
+    "left_hip": 11, "right_hip": 12,
+    "left_knee": 13, "right_knee": 14,
+    "left_ankle": 15, "right_ankle": 16,
+}
+
+
+class InstantHMRDetector:
+    """Detector strategy wrapping the InstantHMR ONNX graphs."""
+    name = "instanthmr"
+
+    def __init__(self, repo_path: str = IHMR_REPO, model: str = "medium",
+                 fit: int = 1, device: str = "cuda", fov_deg: float = 113.0,
+                 det_model_path: str = "models/yolox_m_640x640.onnx",
+                 det_frequency: int = 8):
+        self.repo = repo_path
+        self.model = model
+        self.fit = fit
+        self.device = device  # cuda | tensorrt | cpu
+        self.fov_deg = fov_deg
+        self.det_model_path = det_model_path
+        # person re-detection cadence: the HMR graph itself localizes fine
+        # within a slightly stale crop, and YOLOX per frame would eat the
+        # speed advantage over Multi-HMR (whose detection is free inside
+        # its score map)
+        self.det_frequency = max(1, det_frequency)
+        self._box_cache: np.ndarray | None = None
+        self._since_det = 0
+        self._hmr = None
+        self._det = None
+        self.provider = None  # status payload (main.py reads .providers)
+
+    @property
+    def providers(self) -> dict:
+        """Status-payload compat with RTMW3D (main.py reads .providers)."""
+        return {"pose_model": self.provider or f"loading ({self.device})",
+                "det_model": "CUDAExecutionProvider"}
+
+    def _ensure_loaded(self):
+        if self._hmr is not None:
+            return
+        from mlbodytracking.ort_setup import setup_cuda_dlls
+        setup_cuda_dlls()
+        sys.path.insert(0, self.repo)
+        from instanthmr import InstantHMR, resolve_model
+        from instanthmr.models import resolve_body
+        model_path = resolve_model(self.model, fit=self.fit)
+        body_path = resolve_body(model_path)
+        t0 = time.perf_counter()
+        self._hmr = InstantHMR(model_path, body_path, device=self.device,
+                               max_batch=1)
+        self._hmr.warmup(1)
+        self.provider = self._hmr.provider
+        from mlbodytracking.pose.rtmlib_ext import CachedYOLOX
+        self._det = CachedYOLOX(self.det_model_path,
+                                model_input_size=(640, 640),
+                                backend="onnxruntime", device="cuda",
+                                score_thr=0.3)
+        log.info("InstantHMR loaded: %s (fit=%d) provider=%s in %.1fs",
+                 model_path.name, self.fit, self.provider,
+                 time.perf_counter() - t0)
+
+    def _focal_px(self, w: float) -> float:
+        return (w / 2.0) / math.tan(math.radians(self.fov_deg) / 2.0)
+
+    def _person_box(self, frame_bgr: np.ndarray) -> np.ndarray | None:
+        # reuse the cached box between re-detections (det_frequency)
+        if self._box_cache is not None \
+                and self._since_det < self.det_frequency:
+            self._since_det += 1
+            return self._box_cache
+        boxes = np.atleast_2d(self._det(frame_bgr))
+        if boxes.size == 0:
+            return self._box_cache  # keep the stale box over a missed det
+        areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
+        self._box_cache = boxes[int(np.argmax(areas))]
+        self._since_det = 1
+        return self._box_cache
+
+    def process(self, frame_bgr: np.ndarray, draw: bool = False
+                ) -> tuple[np.ndarray | None, dict, Observation]:
+        self._ensure_loaded()
+        h, w = frame_bgr.shape[:2]
+
+        t0 = time.perf_counter()
+        box = self._person_box(frame_bgr)
+        detected = box is not None
+        j3d = None
+        j2d = None
+        body_score = None
+        if detected:
+            preds = self._hmr.predict(frame_bgr[:, :, ::-1], [box],
+                                      focal=self._focal_px(w))
+            if preds:
+                p = preds[0]
+                # camera-centric metric joints (joints_3d_local + cam_trans)
+                j3d_mhr = p.joints_3d_local + p.cam_trans      # (70, 3)
+                j2d = np.asarray(p.joints_2d, dtype=np.float32)
+                # names -> COCO slots; pelvis slot stays zero (MeshSolver
+                # derives the hip from the hips midpoint)
+                j3d = np.zeros((133, 3), dtype=np.float32)
+                names = self._joint_names()
+                for name, slot in MHR_TO_SLOTS.items():
+                    j3d[slot] = j3d_mhr[names[name]]
+                body_score = float(p.confidence)
+        infer_ms = (time.perf_counter() - t0) * 1000
+
+        stats = {
+            "infer_ms": round(infer_ms, 1),
+            "detected": detected,
+            "persons": 1 if detected else 0,
+            "mean_score": body_score,
+            "body_score": body_score,
+        }
+        obs = Observation(k2d=j2d, scores=None, world_pts=j3d,
+                          frame_w=w, frame_h=h)
+        return (frame_bgr.copy() if draw else None), stats, obs
+
+    def _joint_names(self) -> dict:
+        if not hasattr(self, "_names_cache"):
+            sys.path.insert(0, self.repo)
+            from instanthmr.skeleton import JOINT_NAMES
+            self._names_cache = {str(n): i for i, n in
+                                 enumerate(JOINT_NAMES)}
+        return self._names_cache
+
+    def close(self) -> None:
+        self._hmr = None
+        self._det = None

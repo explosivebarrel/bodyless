@@ -25,13 +25,15 @@ class Observation:
     z_rel: (N,) root-relative depth in meters — detector-specific; None for
         detectors that output metric world points directly.
     scores: (N,) per-keypoint confidence 0-1.
-    world_pts: (N,3) metric world-space points — mesh/depth detectors set
-        this instead of z_rel; solvers that need camera-space use z_rel.
+    world_pts: (133,3) metric camera-space points in the COCO-WholeBody
+        slot layout (5/6 shoulders, 11/12 hips, 13/14 knees, 15/16
+        ankles), OpenCV Y-down, metres — mesh/depth detectors set this
+        instead of z_rel; MeshSolver consumes it source-agnostically.
     """
     keypoints: np.ndarray | None = None      # (N,3) crop px xy + z-rel m
     k2d: np.ndarray | None = None            # (N,2) image px
     scores: np.ndarray | None = None         # (N,)
-    world_pts: np.ndarray | None = None      # (N,3) metric points
+    world_pts: np.ndarray | None = None      # (133,3) metric COCO slots
     frame_w: int = 0
     frame_h: int = 0
     frame_ts: float | None = None            # wall clock from the source

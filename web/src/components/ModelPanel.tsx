@@ -13,11 +13,13 @@ const ENGINES = [
 const STRATEGIES = [
   { id: "keypoint_dz", label: "keypoint dz (NN depth)" },
   { id: "kinematic", label: "kinematic IK (2D + lengths)" },
+  { id: "mesh", label: "mesh (metric joints)" },
 ];
 
 const DETECTORS = [
   { id: "rtmw3d", label: "rtmw3d (keypoints)" },
   { id: "multihmr", label: "Multi-HMR (SMPL-X mesh)" },
+  { id: "instanthmr", label: "InstantHMR (MHR mesh, fast)" },
 ];
 
 const DETECTOR_ENGINES = [
@@ -152,6 +154,26 @@ export const ModelPanel = memo(function ModelPanel({
                 <option key={p.id} value={p.id}>{p.label}</option>
               ))}
             </select>
+          </>
+        )}
+        {solve?.detector === "instanthmr" && (
+          <>
+            <span className="hint">ihmr engine</span>
+            <select
+              value={["cuda", "tensorrt"].includes(
+                  solve?.detector_engine ?? "") ? solve!.detector_engine!
+                : "cuda"}
+              onChange={(e) =>
+                api.detectorApply("instanthmr", e.target.value)
+                  .then((r) => toast(
+                    `engine: ${r.engine ?? e.target.value}${r.applied ? " applied" : " saved"}`,
+                    "ok"))
+                  .catch((err) => toast(String(err), "error"))}
+            >
+              <option value="cuda">CUDA ONNX</option>
+              <option value="tensorrt">TensorRT</option>
+            </select>
+            <span className="hint">TRT engine builds on first switch</span>
           </>
         )}
         <span className="hint">solver</span>

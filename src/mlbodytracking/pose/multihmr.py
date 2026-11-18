@@ -44,6 +44,17 @@ SMPLX_JOINTS = {
     "l_shoulder": 16, "r_shoulder": 17,
 }
 
+# COCO-WholeBody slot -> SMPL-X index. world_pts contract (solve/contracts):
+# metric camera-space (133, 3) in these slots, so MeshSolver is source-agnostic
+_SLOT_FROM_SMPLX = {5: 16, 6: 17, 11: 1, 12: 2, 13: 4, 14: 5, 15: 7, 16: 8}
+
+
+def to_slot_layout(j3d127: np.ndarray) -> np.ndarray:
+    m = np.zeros((133, 3), dtype=np.float32)
+    for slot, si in _SLOT_FROM_SMPLX.items():
+        m[slot] = j3d127[si]
+    return m
+
 # released checkpoints: variant -> (ckpt file under the repo's
 # models/multiHMR/, exported-graphs dir under the project's models/)
 MHMR_VARIANTS = {
@@ -82,6 +93,14 @@ class MultiHMRDetector:
         self._sess_a = None   # backbone graph
         self._sess_b = None   # single-person head graph
         self._weights_released = False
+
+    @property
+    def providers(self) -> dict:
+        """Status-payload compat with RTMW3D (main.py reads .providers)."""
+        pose = "PyTorch CUDA"
+        if self._sess_a is not None:
+            pose = self._sess_a.get_providers()[0]
+        return {"pose_model": pose, "det_model": "CUDAExecutionProvider"}
 
     def _ensure_loaded(self):
         if self._model is not None:
@@ -232,6 +251,7 @@ class MultiHMRDetector:
                                             "det_row": row, "det_col": col})
             j3d, j2d = self._smpl_forward(rotvec, betas, expression, dist,
                                           loc)
+            j3d = to_slot_layout(j3d)
         infer_ms = (time.perf_counter() - t0) * 1000
         stats = {
             "infer_ms": round(infer_ms, 1),
@@ -297,7 +317,7 @@ class MultiHMRDetector:
             # best-scoring human; j3d is camera-centric meters (X right,
             # Y down, Z forward) — flip Y into Unity-LH at the solver side
             best = max(humans, key=lambda d: float(d["scores"]))
-            j3d = best["j3d"].float().cpu().numpy()      # (127,3)
+            j3d = to_slot_layout(best["j3d"].float().cpu().numpy())
             j2d = best["j2d"].float().cpu().numpy()      # (127,2)
             body_score = float(best["scores"])
 

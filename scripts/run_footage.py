@@ -134,9 +134,16 @@ def main() -> None:
 
     if config.pose.detector == "multihmr":
         from mlbodytracking.pose.multihmr import MultiHMRDetector
-        estimator = MultiHMRDetector(engine=config.pose.detector_engine)
+        estimator = MultiHMRDetector(engine=config.pose.detector_engine,
+                                     variant=config.pose.mhmr_variant)
         pose_path = config.pose.model_path
         precision = config.pose.model_precision
+    elif config.pose.detector == "instanthmr":
+        from mlbodytracking.pose.instanthmr import InstantHMRDetector
+        estimator = InstantHMRDetector(
+            device=config.pose.detector_engine
+            if config.pose.detector_engine in ("cuda", "tensorrt") else "cuda",
+            fov_deg=config.solve.fov_deg, fit=config.pose.ihmr_fit)
     else:
         pose_path, precision = resolve_precision(config.pose.model_path,
                                                  config.pose.model_precision)

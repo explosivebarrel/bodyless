@@ -71,7 +71,9 @@ class PoseConfig:
     # e.g. RabbitDaisuke's RTMW3D-l export; requires pose/baked_rtmpose3d.py
     baked_decoder: bool = False
     # frame detector: rtmw3d (keypoints) | multihmr (SMPL-X mesh, metric 3D;
-    # needs the multi-hmr checkout + torch, see pose/multihmr.py)
+    # needs the multi-hmr checkout + torch, see pose/multihmr.py) |
+    # instanthmr (MHR mesh regressor, ONNX ~17 ms, needs the InstantHMR
+    # checkout + models on HF, see pose/instanthmr.py)
     detector: str = "rtmw3d"
     # multihmr inference engine: pytorch (reference ~230 ms) | onnx (fused
     # fp16 graphs from scripts/export_multihmr.py, models/multihmr/) |
@@ -82,6 +84,10 @@ class PoseConfig:
     # accurate). Each variant needs its graphs exported once
     # (MHMR_CKPT/MHMR_GRAPHS env on scripts/export_multihmr.py).
     mhmr_variant: str = "896_L"
+    # instanthmr kinematic-fit mode: 1 = default (~24 ms e2e, best seated
+    # stability, noisy depth while walking), 2 = two crops per person
+    # (~40 ms, walking noise halves). Model size fixed to medium.
+    ihmr_fit: int = 1
     device: str = "cuda"          # onnxruntime execution device; CUDA EP via ort_setup
     det_frequency: int = 4        # run person detector every N frames
     kpt_thr: float = 0.5          # draw threshold for preview skeleton

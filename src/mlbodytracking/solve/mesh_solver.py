@@ -1,11 +1,14 @@
-"""Mesh-based solver strategy: trackers from Multi-HMR's metric SMPL-X
-joints.
+"""Mesh-based solver strategy: trackers from metric camera-space joints.
 
-The detector (pose/multihmr.py) supplies camera-centric metric joints —
-depth comes from the model itself, no voting, no dz heuristics. Feet/knees
-are anatomically consistent because they are SMPL-X regression outputs, not
-per-joint heatmap argmaxes. Coordinate fix: Multi-HMR uses the OpenCV
-convention (Y down); our world is Unity-LH (Y up) — flip Y once here.
+The detector supplies `Observation.world_pts` as a (133, 3) array in the
+COCO-WholeBody slot layout (5/6 shoulders, 11/12 hips, 13/14 knees,
+15/16 ankles), metres, camera frame, OpenCV Y-down — the same convention
+`last_metric`/SteamVR already consume. Mesh detectors (Multi-HMR SMPL-X,
+InstantHMR MHR) map their native indices into these slots at emit time, so
+this solver is source-agnostic: depth comes from the model itself, no
+voting, no dz heuristics; feet/knees are anatomically consistent regression
+outputs, not per-joint heatmap argmaxes. Coordinate fix: OpenCV (Y down) →
+Unity-LH (Y up) — flip Y once here.
 """
 
 import math
@@ -17,14 +20,9 @@ from scipy.spatial.transform import Rotation as R
 from mlbodytracking.solve.contracts import Observation, SolverStrategy
 from mlbodytracking.solve.ground import FootGroundConstraint
 from mlbodytracking.solve.kinematic import _norm
-from mlbodytracking.solve.skeleton import TrackerPose, _rot_from_triad
-
-# SMPL-X (127) joint indices -> our COCO-WholeBody slots for last_metric
-_SMPLX = {
-    "pelvis": 0, "l_hip": 1, "r_hip": 2, "l_knee": 4, "r_knee": 5,
-    "l_ankle": 7, "r_ankle": 8, "spine3": 9,
-    "l_shoulder": 16, "r_shoulder": 17,
-}
+from mlbodytracking.solve.skeleton import (
+    L_ANKLE, L_HIP, L_KNEE, L_SHOULDER, R_ANKLE, R_HIP, R_KNEE, R_SHOULDER,
+    TrackerPose, _rot_from_triad)
 
 
 class MeshSolver(SolverStrategy):
@@ -58,20 +56,22 @@ class MeshSolver(SolverStrategy):
 
     def solve_obs(self, obs: Observation) -> list:
         j3d = obs.world_pts
-        if j3d is None:
+        if j3d is None or np.size(j3d) == 0:
             return []
-        # OpenCV (Y down) -> Unity-LH (Y up)
-        pts = {name: np.array([j3d[i][0], -j3d[i][1], j3d[i][2]])
-               for name, i in _SMPLX.items()}
-        hip = pts["pelvis"]
-
-        # metric skeleton (COCO-WholeBody slots SteamVR/calib read)
-        metric = np.zeros((133, 3))
-        metric[11], metric[12] = pts["l_hip"], pts["r_hip"]
-        metric[13], metric[14] = pts["l_knee"], pts["r_knee"]
-        metric[15], metric[16] = pts["l_ankle"], pts["r_ankle"]
-        metric[5], metric[6] = pts["l_shoulder"], pts["r_shoulder"]
-        self.last_metric = metric
+        # OpenCV (Y down) -> Unity-LH (Y up); world_pts is already in the
+        # COCO slot layout
+        pts = {
+            "l_shoulder": j3d[L_SHOULDER], "r_shoulder": j3d[R_SHOULDER],
+            "l_hip": j3d[L_HIP], "r_hip": j3d[R_HIP],
+            "l_knee": j3d[L_KNEE], "r_knee": j3d[R_KNEE],
+            "l_ankle": j3d[L_ANKLE], "r_ankle": j3d[R_ANKLE],
+        }
+        pts = {name: np.array([p[0], -p[1], p[2]], dtype=float)
+               for name, p in pts.items()}
+        # pelvis from the hips (both SMPL-X 0 and the MHR hip midpoint land
+        # here; Multi-HMR emits SMPL-X 0 into slot 11/12 midpoints below)
+        hip = (pts["l_hip"] + pts["r_hip"]) / 2.0
+        self.last_metric = np.asarray(j3d, dtype=float).reshape(133, 3)
 
         y_rot = math.radians(self.yaw_offset_deg)
         c, s = math.cos(y_rot), math.sin(y_rot)

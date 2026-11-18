@@ -44,6 +44,15 @@ def main() -> None:
                     estimator = MultiHMRDetector(
                         engine=config.pose.detector_engine,
                         variant=config.pose.mhmr_variant)
+                elif config.pose.detector == "instanthmr":
+                    from mlbodytracking.pose.instanthmr import \
+                        InstantHMRDetector
+                    estimator = InstantHMRDetector(
+                        device=config.pose.detector_engine
+                        if config.pose.detector_engine in ("cuda", "tensorrt")
+                        else "cuda",
+                        fov_deg=config.solve.fov_deg,
+                        fit=config.pose.ihmr_fit)
                 else:
                     pose_path, _precision = resolve_precision(
                         config.pose.model_path, config.pose.model_precision)
@@ -175,7 +184,8 @@ def main() -> None:
                 pose_worker = PoseWorker(
                     source, estimator, frame_hook=frame_hook,
                     want_draw=lambda: runtime.get("preview_clients", 0) > 0)
-                log.info("pose: enabled, providers=%s", estimator.providers)
+                log.info("pose: enabled, providers=%s",
+                         getattr(estimator, "providers", None))
             except Exception:
                 log.exception("pose init failed — continuing with raw preview")
         else:
