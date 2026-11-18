@@ -29,11 +29,23 @@ class MeshSolver(SolverStrategy):
     strategy = "mesh"
 
     def __init__(self, yaw_offset_deg: float = 0.0, scale_m: float = 1.0,
-                 max_offset_m: float = 1.5, ground_constraint: bool = True):
+                 max_offset_m: float = 1.5, ground_constraint: bool = True,
+                 user_height_m: float = 1.75, fov_deg: float = 113.0):
         self.yaw_offset_deg = yaw_offset_deg
         self.scale_m = scale_m
         self.max_offset_m = max_offset_m
         self.ground_constraint = ground_constraint
+        # status-payload compatible fields (the web UI reads the same solve
+        # block for every strategy — missing fields crash /api/status)
+        self.user_height_m = user_height_m
+        self.fov_deg = fov_deg
+        self.depth_mode = "mesh"
+        self.camera_height_m = None
+        self.camera_pitch_deg = None
+        self.camera_roll_deg = None
+        self.hip_height_m = None
+        self.hip_depth_m = None
+        self.hip_height_eff = None
         self._ground = FootGroundConstraint()
         self.last_metric: np.ndarray | None = None
 
@@ -43,7 +55,9 @@ class MeshSolver(SolverStrategy):
                    scale_m=cfg_solve.scale_m,
                    max_offset_m=cfg_solve.max_offset_m,
                    ground_constraint=getattr(cfg_solve,
-                                             "ground_constraint", True))
+                                             "ground_constraint", True),
+                   user_height_m=cfg_solve.user_height_m,
+                   fov_deg=cfg_solve.fov_deg)
 
     def reset(self) -> None:
         self._ground.reset()
@@ -53,6 +67,8 @@ class MeshSolver(SolverStrategy):
         self.yaw_offset_deg = cfg.yaw_offset_deg
         self.scale_m = cfg.scale_m
         self.max_offset_m = cfg.max_offset_m
+        self.user_height_m = cfg.user_height_m
+        self.fov_deg = cfg.fov_deg
 
     def solve_obs(self, obs: Observation) -> list:
         j3d = obs.world_pts

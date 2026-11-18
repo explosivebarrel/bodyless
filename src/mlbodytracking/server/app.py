@@ -715,9 +715,14 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             return JSONResponse(
                 {"error": "detector must be rtmw3d|multihmr|instanthmr"},
                 status_code=400)
-        if engine not in ("pytorch", "onnx", "tensorrt"):
+        engine_vocab = {
+            "rtmw3d": ("cuda", "tensorrt", "pytorch", "onnx"),
+            "multihmr": ("pytorch", "onnx", "tensorrt"),
+            "instanthmr": ("cuda", "tensorrt"),
+        }[detector]
+        if engine not in engine_vocab:
             return JSONResponse(
-                {"error": "engine must be pytorch|onnx|tensorrt"},
+                {"error": f"engine must be one of {engine_vocab}"},
                 status_code=400)
         if variant not in MHMR_VARIANTS:
             return JSONResponse(
@@ -766,13 +771,16 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         except Exception as e:
             return JSONResponse({"error": str(e)[:300]}, status_code=502)
         pose_worker.estimator = est
-        # keep solver strategy compatible with the detector's output
+        # keep solver strategy compatible with the detector's output: mesh
+        # detectors feed world_pts (need the mesh solver), rtmw3d feeds
+        # keypoints (a mesh solver would return [] — re-select keypoint_dz)
         need = "mesh" if detector in ("multihmr", "instanthmr") else None
         cur = getattr(runtime["solver"], "strategy", "keypoint_dz")
-        if need and cur != "mesh":
+        target = need if need is not None             else ("keypoint_dz" if cur == "mesh" else None)
+        if target and cur != target:
             solver_new = await asyncio.to_thread(
-                build_solver, cfg.solve, cfg.anthro, "mesh")
-            cfg.solve.strategy = "mesh"
+                build_solver, cfg.solve, cfg.anthro, target)
+            cfg.solve.strategy = target
             runtime["solver"] = solver_new
             if runtime.get("pipeline") is not None:
                 runtime["pipeline"].solver = solver_new
@@ -936,7 +944,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 "requested_precision": cfg.pose.model_precision,
             } if (pose_worker is not None and cfg is not None
                   and (est := getattr(pose_worker, "estimator", None))
-                  and hasattr(est, "tracker")) else {
+                  and getattr(est, "tracker", None) is not None) else {
                 # non-RTMW3D detectors (multihmr/instanthmr): generic block
                 "precision": cfg.pose.model_precision,
                 "engine": cfg.pose.detector_engine,
@@ -961,7 +969,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                        "camera_roll_deg": sv.camera_roll_deg,
                        "hip_height_auto": sv.hip_height_m is None,
                        "hip_height_m": (round(sv.hip_height_eff, 3)
-                                        if hasattr(sv, "hip_height_eff") else None),
+                                        if getattr(sv, "hip_height_eff", None)
+                                        is not None else None),
                        "hip_depth_m": sv.hip_depth_m,
                        "dz_gain": getattr(sv, "dz_gain", 1.0),
                        "leg_dz_gain": getattr(sv, "leg_dz_gain", 1.0),
