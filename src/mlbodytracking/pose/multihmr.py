@@ -36,14 +36,20 @@ log = logging.getLogger(__name__)
 MHMR_REPO = os.environ.get(
     "MHMR_REPO",
     str(Path(__file__).resolve().parents[3] / ".." / "multi-hmr"))
-MHMR_CKPT = os.path.join(MHMR_REPO, "models", "multiHMR", "multiHMR.pt")
-MHMR_MODELS_DIR = Path(__file__).resolve().parents[3] / "models" / "multihmr"
 
 # SMPL-X joint indices (127-joint layout used by Multi-HMR output)
 SMPLX_JOINTS = {
     "pelvis": 0, "l_hip": 1, "r_hip": 2, "l_knee": 4, "r_knee": 5,
     "l_ankle": 7, "r_ankle": 8, "spine3": 9,
     "l_shoulder": 16, "r_shoulder": 17,
+}
+
+# released checkpoints: variant -> (ckpt file under the repo's
+# models/multiHMR/, exported-graphs dir under the project's models/)
+MHMR_VARIANTS = {
+    "896_L": ("multiHMR.pt", "multihmr"),
+    "672_B": ("multiHMR_672_B.pt", "multihmr_672b"),
+    "672_S": ("multiHMR_672_S.pt", "multihmr_672s"),
 }
 
 
@@ -53,12 +59,23 @@ class MultiHMRDetector:
 
     def __init__(self, repo_path: str = MHMR_REPO, img_size: int = 800,
                  fov_deg: float = 97.8, det_thresh: float = 0.3,
-                 engine: str = "pytorch"):
+                 engine: str = "pytorch", variant: str = "896_L"):
         self.repo = repo_path
         self.img_size = img_size
         self.fov_deg = fov_deg
         self.det_thresh = det_thresh
         self.engine = engine  # pytorch | onnx | tensorrt
+        ckpt_rel, graphs_sub = MHMR_VARIANTS.get(
+            variant, ("multiHMR.pt", "multihmr"))
+        self.variant = variant
+        # env overrides stay for scripts/footage runs; live config passes
+        # the variant explicitly
+        self.ckpt_path = os.environ.get("MHMR_CKPT",
+                                        os.path.join(repo_path, "models",
+                                                     "multiHMR", ckpt_rel))
+        self.graphs_dir = Path(os.environ.get(
+            "MHMR_GRAPHS",
+            str(Path(__file__).resolve().parents[3] / "models" / graphs_sub)))
         self._model = None
         self._device = None
         self._num_betas = 10
@@ -78,7 +95,7 @@ class MultiHMRDetector:
             from utils import normalize_rgb, get_focalLength_from_fieldOfView
             from model import Model
             import torch as _torch
-            ckpt = _torch.load(MHMR_CKPT, map_location="cuda",
+            ckpt = _torch.load(self.ckpt_path, map_location="cuda",
                                weights_only=False)
             kwargs = {}
             for k, v in vars(ckpt["args"]).items():
@@ -97,7 +114,8 @@ class MultiHMRDetector:
         finally:
             os.chdir(cwd)
         self._num_betas = model.num_betas
-        log.info("Multi-HMR loaded from %s", MHMR_CKPT)
+        log.info("Multi-HMR loaded from %s (variant %s)",
+                 self.ckpt_path, self.variant)
 
     # -- ONNX engine ----------------------------------------------------------
 
@@ -110,7 +128,7 @@ class MultiHMRDetector:
         sess_opts = []
         providers = ["CUDAExecutionProvider"]
         if self.engine == "tensorrt":
-            cache = MHMR_MODELS_DIR / "trt_cache"
+            cache = self.graphs_dir / "trt_cache"
             cache.mkdir(parents=True, exist_ok=True)
             sess_opts.append(ort.SessionOptions())
             providers = [("TensorrtExecutionProvider", {
@@ -125,19 +143,20 @@ class MultiHMRDetector:
         names = ("backbone.onnx", "head.onnx") \
             if self.engine == "tensorrt" \
             else ("backbone.opt.onnx", "head.opt.onnx")
-        missing = [n for n in names if not (MHMR_MODELS_DIR / n).exists()]
+        missing = [n for n in names
+                   if not (self.graphs_dir / n).exists()]
         if missing:
             raise FileNotFoundError(
-                f"missing {missing} in {MHMR_MODELS_DIR} — run "
+                f"missing {missing} in {self.graphs_dir} — run "
                 f"scripts/export_multihmr.py (--optimize for the fused "
                 f"fp16 variant)")
         if not sess_opts:
             sess_opts = [ort.SessionOptions()]
         self._sess_a = ort.InferenceSession(
-            str(MHMR_MODELS_DIR / names[0]), sess_opts[0],
+            str(self.graphs_dir / names[0]), sess_opts[0],
             providers=providers)
         self._sess_b = ort.InferenceSession(
-            str(MHMR_MODELS_DIR / names[1]),
+            str(self.graphs_dir / names[1]),
             ort.SessionOptions() if self.engine != "tensorrt" else sess_opts[0],
             providers=providers)
         log.info("Multi-HMR ORT engine=%s provider=%s", self.engine,

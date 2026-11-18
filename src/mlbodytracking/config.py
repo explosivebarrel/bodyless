@@ -77,6 +77,11 @@ class PoseConfig:
     # fp16 graphs from scripts/export_multihmr.py, models/multihmr/) |
     # tensorrt (TRT EP on the plain export, engine cache, slow first build)
     detector_engine: str = "pytorch"
+    # multiHMR checkpoint variant: 896_L (default, ~116 ms TRT) | 672_B
+    # (~52 ms TRT, footage accuracy parity) | 672_S (fastest, least
+    # accurate). Each variant needs its graphs exported once
+    # (MHMR_CKPT/MHMR_GRAPHS env on scripts/export_multihmr.py).
+    mhmr_variant: str = "896_L"
     device: str = "cuda"          # onnxruntime execution device; CUDA EP via ort_setup
     det_frequency: int = 4        # run person detector every N frames
     kpt_thr: float = 0.5          # draw threshold for preview skeleton

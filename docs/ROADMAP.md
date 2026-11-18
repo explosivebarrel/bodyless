@@ -33,20 +33,27 @@ architecture phases 1–4 (commit 27875fd).
 
 ## NOW — optimization & tuning round
 
+- [x] **Checkpoint variants (2026-11-18, the real speed win)**: official
+  multiHMR_672_B / 672_S checkpoints exist alongside 896_L. On the same
+  export+TRT pipeline (footage accuracy, foot_pos_std, mesh absolute):
+  896_L 116 ms | **672_B 52 ms** (sitting 0.083 vs 0.052, walking 0.195
+  vs 0.239, jumping 0.044 vs 0.070 — parity/better, body_score higher) |
+  672_S 52.5 ms — same latency as B on this GPU (attention transients
+  dominate at 2304 tokens), so B is the pick. Variant switchable live
+  (pose.mhmr_variant → ModelPanel "mhmr model"; per-variant graphs +
+  TRT cache in models/multihmr_672b etc.).
 - [x] **Multi-HMR ONNX/TRT export** (2026-11-18): the dynamic multi-person
   graph split into two static ONNX graphs — backbone+score-map and
   single-person head with det row/col as inputs (scripts/
   export_multihmr.py, models/multihmr/). Detection pick + SMPL-X LBS stay
   outside the graph. Results (mesh strategy, gate PASS): parity max
-  2.8 mm on-frame; foot_pos_std identical to PyTorch (walking 0.109 /
-  sitting 0.242 / jumping 0.029 m); end-to-end infer 226 → 116 ms (TRT
-  fp16, 2x). CUDA EP facts: plain fp32 graph 766 ms, attention-fused fp16
-  (opt) 294 ms — both slower than torch 222 ms, so TRT is the only fast
-  engine; TRT must take the PLAIN export (the optimizer's NCHWc layout
-  ops crash the TRT builder). Engine switchable live:
-  pose.detector_engine pytorch|onnx|tensorrt, ModelPanel selector. TRT
-  engine cache in models/multihmr/trt_cache (first build minutes; reuses
-  the script-built engines).
+  2.8 mm on-frame; foot_pos_std identical to PyTorch; end-to-end infer
+  226 → 116 ms (TRT fp16, 2x). CUDA EP facts: plain fp32 graph 766 ms,
+  attention-fused fp16 (opt) 294 ms — both slower than torch 222 ms, so
+  TRT is the only fast engine; TRT must take the PLAIN export (the
+  optimizer's NCHWc layout ops crash the TRT builder). Engine switchable
+  live: pose.detector_engine pytorch|onnx|tensorrt. TRT engine cache per
+  variant (first build minutes; reuses the script-built engines).
 - [x] **Seated mesh tuning** (2026-11-18): root cause was NOT the ground
   constraint (A/B: 0.245 with it off) — the MeshSolver emitted everything
   hip-RELATIVE with the hip at (0,0,0), gluing the avatar to the VRChat
@@ -62,15 +69,28 @@ architecture phases 1–4 (commit 27875fd).
   fp16 — Q/DQ breaks TRT's attention fusion and the loss exceeds the
   GEMM gain. FP8 has no automatic ONNX converter and would hit the same
   fusion issue; INT4/weight-only don't help a compute-bound attention.
-  111 ms stays the floor at 896² (ViT-L); the real remaining lever is a
-  lower input res or a newer model generation. scripts/export_multihmr.py
-  --int8 kept as the tooling artifact.
+  The real lever turned out to be the 672 checkpoints (see top).
+  scripts/export_multihmr.py --int8 kept as the tooling artifact.
 - [x] TRT warmup at startup (rtmw3d + multihmr: one dummy inference after
   session build — allocator setup off the first real frame).
 - [x] Tuning pass: kin_z_prior / kin_flip_deg exposed in CalibrationPanel
   (live via camera-geometry). foot filter scales were already exposed.
 - [ ] Tuning defaults verified on footage with the user's live feedback
   (mesh engine=tensorrt session).
+
+## NEXT+ — faster mesh models (research 2026-11-18)
+
+- [ ] **InstantHMR** (Naturalpad-studio, Apache-2.0 code, SAM-license
+  weights): MHR-format single-image regressor, ONNX fp16 graphs provided,
+  ~1 ms/person on desktop RTX (TRT), 70 METRIC camera-centric 3D joints
+  (`joints_3d_cam`, metres) — ideal contract match for our solver.
+  Integration: new detector adapter (ONNX sessions like rtmw3d path),
+  MHR→tracker joint mapping in the mesh solver, person boxes from our
+  YOLOX instead of RF-DETR (they feed benchmark-style boxes; demo
+  rescales by 1/0.866), footage gate decides. Candidate for 10x-class
+  speedup over Multi-HMR TRT.
+- Multi-HMR 2 (NAVER, June 2026): DETR-based mesh+tracking, successor —
+  watch for lighter variants. SAT-HMR / Human3R as further alternatives.
 
 ## NEXT
 

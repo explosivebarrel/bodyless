@@ -53,7 +53,10 @@ import roma  # noqa: E402
 from utils import inverse_perspective_projection, normalize_rgb  # noqa: E402
 from utils.humans import rot6d_to_rotmat  # noqa: E402
 
-OUT_DIR = ROOT / "models" / "multihmr"
+OUT_DIR = Path(os.environ.get(
+    "MHMR_GRAPHS", str(ROOT / "models" / "multihmr")))
+MHMR_CKPT = os.environ.get(
+    "MHMR_CKPT", os.path.join(MHMR_REPO, "models", "multiHMR", "multiHMR.pt"))
 FOV_DEG = 97.8  # detector default; graph B bakes it
 DET_THRESH = 0.3
 
@@ -66,8 +69,7 @@ def load_torch_model():
     try:
         from model import Model
 
-        ckpt = torch.load(os.path.join(MHMR_REPO, "models", "multiHMR",
-                                       "multiHMR.pt"), map_location="cpu",
+        ckpt = torch.load(MHMR_CKPT, map_location="cpu",
                           weights_only=False)
         kwargs = dict(vars(ckpt["args"]))
         kwargs["type"] = ckpt["args"].train_return_type

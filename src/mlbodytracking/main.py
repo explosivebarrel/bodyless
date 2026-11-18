@@ -42,7 +42,8 @@ def main() -> None:
                 if config.pose.detector == "multihmr":
                     from mlbodytracking.pose.multihmr import MultiHMRDetector
                     estimator = MultiHMRDetector(
-                        engine=config.pose.detector_engine)
+                        engine=config.pose.detector_engine,
+                        variant=config.pose.mhmr_variant)
                 else:
                     pose_path, _precision = resolve_precision(
                         config.pose.model_path, config.pose.model_precision)

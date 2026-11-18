@@ -703,12 +703,14 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         outputs metric SMPL-X joints — auto-selects the mesh solver
         strategy (and rtmw3d re-selects keypoint_dz when the current
         strategy is incompatible)."""
-        from mlbodytracking.pose.multihmr import MultiHMRDetector
+        from mlbodytracking.pose.multihmr import MHMR_VARIANTS, MultiHMRDetector
         from mlbodytracking.solve.strategies import build_solver
         body = await request.json()
         detector = (body or {}).get("detector")
         engine = (body or {}).get("engine",
                                   runtime["config"].pose.detector_engine)
+        variant = (body or {}).get("variant",
+                                   runtime["config"].pose.mhmr_variant)
         if detector not in ("rtmw3d", "multihmr"):
             return JSONResponse({"error": "detector must be rtmw3d|multihmr"},
                                 status_code=400)
@@ -716,17 +718,23 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             return JSONResponse(
                 {"error": "engine must be pytorch|onnx|tensorrt"},
                 status_code=400)
+        if variant not in MHMR_VARIANTS:
+            return JSONResponse(
+                {"error": f"variant must be one of {sorted(MHMR_VARIANTS)}"},
+                status_code=400)
         cfg = runtime["config"]
         cfg.pose.detector = detector
         cfg.pose.detector_engine = engine
+        cfg.pose.mhmr_variant = variant
         if pose_worker is None:
             cfg.save()
             return {"saved": True, "detector": detector,
-                    "engine": engine, "applied": False,
+                    "engine": engine, "variant": variant, "applied": False,
                     "note": "pose disabled — applies on restart"}
         try:
             if detector == "multihmr":
-                est = await asyncio.to_thread(MultiHMRDetector, engine=engine)
+                est = await asyncio.to_thread(MultiHMRDetector, engine=engine,
+                                              variant=variant)
             else:
                 from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
                 pose_path, used = resolve_precision(
@@ -759,7 +767,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 runtime["pipeline"].solver = solver_new
         cfg.save()
         return {"saved": True, "detector": detector, "engine": engine,
-                "applied": True, "solver_strategy": cfg.solve.strategy}
+                "variant": variant, "applied": True,
+                "solver_strategy": cfg.solve.strategy}
 
     @app.post("/api/config/strategy")
     async def config_strategy(request: Request):
@@ -926,7 +935,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                        "kin_z_prior": getattr(sv, "kin_z_prior", None),
                        "kin_flip_deg": getattr(sv, "kin_flip_deg", None),
                        "detector": cfg.pose.detector,
-                       "detector_engine": cfg.pose.detector_engine}
+                       "detector_engine": cfg.pose.detector_engine,
+                       "mhmr_variant": cfg.pose.mhmr_variant}
                       )((runtime or {}).get("solver") or solver)
                       if ((runtime or {}).get("solver") or solver) is not None
                       else None),

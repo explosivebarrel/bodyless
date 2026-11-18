@@ -149,6 +149,7 @@ export interface SolveStatus {
   kin_flip_deg?: number | null;
   detector?: string;
   detector_engine?: string;
+  mhmr_variant?: string;
 }
 
 export interface FilterStatus {
@@ -289,10 +290,10 @@ export const api = {
   calibReset: () => post<Record<string, unknown>>("/api/calib/reset"),
   filterApply: (patch: Record<string, unknown>) =>
     postJson<{ applied: Record<string, unknown> }>("/api/config/filter", patch),
-  detectorApply: (detector: string, engine?: string) =>
-    postJson<{ detector: string; engine?: string; applied: boolean;
-               solver_strategy: string }>(
-      "/api/config/detector", { detector, engine }),
+  detectorApply: (detector: string, engine?: string, variant?: string) =>
+    postJson<{ detector: string; engine?: string; variant?: string;
+               applied: boolean; solver_strategy: string }>(
+      "/api/config/detector", { detector, engine, variant }),
   strategyApply: (strategy: string) =>
     postJson<{ strategy: string; applied: boolean }>("/api/config/strategy",
                                                    { strategy }),

@@ -26,6 +26,12 @@ const DETECTOR_ENGINES = [
   { id: "tensorrt", label: "TensorRT (slow first build)" },
 ];
 
+const MHMR_VARIANTS = [
+  { id: "896_L", label: "896 L (116 ms TRT)" },
+  { id: "672_B", label: "672 B (52 ms TRT)" },
+  { id: "672_S", label: "672 S (fastest)" },
+];
+
 const fmtTiming = (t?: TimingBlock | null) =>
   t ? `${t.p1} / ${t.p99} ms (n=${t.n})` : "—";
 
@@ -129,6 +135,20 @@ export const ModelPanel = memo(function ModelPanel({
                   .catch((err) => toast(String(err), "error"))}
             >
               {DETECTOR_ENGINES.map((p) => (
+                <option key={p.id} value={p.id}>{p.label}</option>
+              ))}
+            </select>
+            <span className="hint">mhmr model</span>
+            <select
+              value={solve?.mhmr_variant ?? "896_L"}
+              onChange={(e) =>
+                api.detectorApply("multihmr", undefined, e.target.value)
+                  .then((r) => toast(
+                    `mhmr model: ${r.variant ?? e.target.value}${r.applied ? " applied" : " saved"}`,
+                    "ok"))
+                  .catch((err) => toast(String(err), "error"))}
+            >
+              {MHMR_VARIANTS.map((p) => (
                 <option key={p.id} value={p.id}>{p.label}</option>
               ))}
             </select>
