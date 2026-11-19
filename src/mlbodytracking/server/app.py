@@ -70,7 +70,7 @@ def _parse_gravity(text: str) -> list | None:
 
 def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                runtime=None) -> FastAPI:
-    app = FastAPI(title="BodyLess", version="0.1.0")
+    app = FastAPI(title="BodyLess", version="0.2.0")
     started = time.time()
 
     if WEB_DIST.is_dir():
@@ -486,6 +486,56 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         cfg_app.solve.mirror_trackers = enable
         cfg_app.save()
         return {"mirror_trackers": enable, "saved": True}
+
+    @app.post("/api/config/outputs")
+    async def config_outputs(osc: bool | None = None,
+                             slimevr: bool | None = None):
+        """Live enable/disable of the tracker output channels. OSC goes
+        straight to VRChat (positions + rotations, lowest latency);
+        SlimeVR feeds the server, which FKs its own skeleton and relays
+        SteamVR trackers (rotation-only legs)."""
+        cfg_app = runtime.get("config") if runtime else None
+        pipe = runtime.get("pipeline")
+        if cfg_app is None or pipe is None:
+            return JSONResponse({"error": "pipeline not ready"},
+                                status_code=503)
+        changed = {}
+        if osc is not None and osc != cfg_app.osc.enabled:
+            cfg_app.osc.enabled = osc
+            changed["osc"] = osc
+        if slimevr is not None and slimevr != cfg_app.slimevr.enabled:
+            cfg_app.slimevr.enabled = slimevr
+            changed["slimevr"] = slimevr
+        if not changed:
+            return {"osc": cfg_app.osc.enabled,
+                    "slimevr": cfg_app.slimevr.enabled, "saved": False}
+        if "osc" in changed:
+            if osc:
+                from mlbodytracking.output.osc import OSCTrackerSender
+                sender = OSCTrackerSender(cfg_app.osc.ip, cfg_app.osc.port,
+                                          send_head=cfg_app.osc.send_head)
+                runtime["sender"] = sender
+                pipe.sender = sender
+            else:
+                pipe.sender = None
+                runtime["sender"] = None
+        if "slimevr" in changed:
+            if slimevr:
+                from mlbodytracking.output.slimevr import SlimeVRFeeder
+                feeder = SlimeVRFeeder(host=cfg_app.slimevr.host,
+                                       port=cfg_app.slimevr.port,
+                                       mac=cfg_app.slimevr.mac)
+                runtime["slimevr"] = feeder
+                pipe.slimevr = feeder
+            else:
+                old = runtime.get("slimevr")
+                if old is not None and hasattr(old, "close"):
+                    old.close()
+                pipe.slimevr = None
+                runtime["slimevr"] = None
+        cfg_app.save()
+        return {"osc": cfg_app.osc.enabled,
+                "slimevr": cfg_app.slimevr.enabled, "saved": True}
 
     _OVERLAY_COLOR_KEYS = ("cam_skel_color", "cam_anchor_color",
                            "cam_floor_color", "iso_skel_color",
@@ -1006,7 +1056,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         collect = (runtime or {}).get("anthro_collect")
         opencv = camera.kind == "opencv"
         return {
-            "version": "0.1.0",
+            "version": "0.2.0",
             "uptime_s": round(time.time() - started, 1),
             "camera": {
                 "kind": camera.kind,
@@ -1086,6 +1136,10 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 "rot_alpha": cfg.filt.rot_alpha,
                 "predict_ms": cfg.filt.predict_ms,
             } if cfg is not None else None),
+            "outputs": {
+                "osc": cfg.osc.enabled if cfg is not None else False,
+                "slimevr": cfg.slimevr.enabled if cfg is not None else False,
+            },
             "debug": {
                 "pattern_active": ((runtime or {}).get("pattern") is not None
                                    and runtime["pattern"].active()),

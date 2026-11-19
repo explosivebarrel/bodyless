@@ -215,6 +215,7 @@ export interface Status {
   steamvr?: SteamVRStatus;
   slimevr?: SlimeVRStatus;
   filter?: FilterStatus;
+  outputs?: { osc: boolean; slimevr: boolean };
   debug: DebugStatus;
   telemetry: TelemetryState;
   timing?: Record<string, TimingBlock> | null;
@@ -340,6 +341,13 @@ export const api = {
   setMirrorTrackers: (enable: boolean) =>
     post<{ mirror_trackers: boolean }>(
       `/api/config/mirror_trackers?enable=${enable}`),
+  setOutputs: (osc?: boolean, slimevr?: boolean) => {
+    const q = new URLSearchParams();
+    if (osc !== undefined) q.set("osc", String(osc));
+    if (slimevr !== undefined) q.set("slimevr", String(slimevr));
+    return post<{ osc: boolean; slimevr: boolean }>(
+      `/api/config/outputs?${q.toString()}`);
+  },
   setOverlay: (patch: Partial<OverlayStyle>) =>
     postJson<{ applied: Record<string, unknown>; overlay: OverlayStyle }>(
       "/api/config/overlay", patch),

@@ -177,6 +177,7 @@ export default function App() {
             resolution={resolution}
             onMirror={(v) => api.setMirror(v).catch((e) => toast(String(e), "error"))}
             onMirrorTrackers={(v) => api.setMirrorTrackers(v).catch((e) => toast(String(e), "error"))}
+            onOutputs={(osc, slimevr) => api.setOutputs(osc, slimevr).catch((e) => toast(String(e), "error"))}
             onResolution={(w, h) => api.setResolution(w, h).catch((e) => toast(String(e), "error"))}
             onGear={() => setShowOverlayCfg(true)}
           />

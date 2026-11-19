@@ -13,9 +13,11 @@ the frozen config passed at construction (offline).
 """
 
 import logging
+import math
 import time
 
 import numpy as np
+from scipy.spatial.transform import Rotation as Rot
 
 from mlbodytracking.solve.skeleton import TrackerPose
 
@@ -31,6 +33,33 @@ def mirror_tracker(t: TrackerPose) -> TrackerPose:
                        np.array([-t.position[0], t.position[1],
                                  t.position[2]]),
                        np.array([q[0], -q[1], -q[2], q[3]]))
+
+
+def undo_yaw(trackers: list, yaw_deg: float,
+             rotates_position: bool) -> list:
+    """Undo the solver's yaw calibration: SlimeVR aligns the world to the
+    HMD with its own Full Reset, so this path wants RAW camera-frame data.
+    With yaw_rotates_position=False (skeleton solver) positions are rotated
+    around the hip but quats stay raw — feeding that MIX to bone_rotation()
+    (which reads positions and quats together) scrambled the legs whenever
+    the yaw calibration was non-zero (the 'calibrated yaw = pizdets'
+    report). The OSC path keeps the calibrated yaw (avatar faces away from
+    the camera there — that calibration exists FOR OSC)."""
+    if not trackers or yaw_deg == 0.0:
+        return trackers
+    inv = Rot.from_euler("y", -yaw_deg)
+    if rotates_position:
+        return [TrackerPose(
+                    t.name, inv.apply(t.position),
+                    (inv * Rot.from_quat(t.quat_xyzw)).as_quat())
+                for t in trackers]
+    hip = next((t for t in trackers if t.name == "hip"), None)
+    if hip is None:
+        return trackers
+    return [TrackerPose(
+                t.name, hip.position + inv.apply(t.position - hip.position),
+                t.quat_xyzw)
+            for t in trackers]
 
 
 class Pipeline:
@@ -124,7 +153,16 @@ class Pipeline:
             # connection liveness is independent of the gate: heartbeats keep
             # the SteamVR trackers alive, but data only flows for gated frames
             t_sl = time.perf_counter()
-            self.slimevr.update(trackers if gate == "sent" else [], time.time())
+            feed = trackers if gate == "sent" else []
+            yaw = float(getattr(self.solver, "yaw_offset_deg", 0.0)
+                        if self.solver is not None else 0.0)
+            if yaw and feed:
+                # raw camera-frame data: SlimeVR does its own world
+                # alignment (Full Reset vs HMD)
+                feed = undo_yaw(feed, yaw,
+                                getattr(self.solver, "yaw_rotates_position",
+                                        True))
+            self.slimevr.update(feed, time.time())
             slimevr_ms = (time.perf_counter() - t_sl) * 1000
 
         stats["gate"] = gate

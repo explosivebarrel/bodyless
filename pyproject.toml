@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mlbodytracking"
-version = "0.0.1"
+version = "0.2.0"
 description = "GPU-accelerated markerless full-body tracking for VRChat from a single webcam"
 readme = "README.md"
 requires-python = ">=3.10"

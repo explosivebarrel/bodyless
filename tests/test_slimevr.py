@@ -287,3 +287,37 @@ def test_bone_neutral_standing_is_rotx90():
         r = bone_rotation(name, by)
         assert r is not None
         assert _rot_close(quat_to_slimevr_bone(r), neutral), name
+
+
+def test_undo_yaw_roundtrip():
+    """The SlimeVR feed gets RAW data: unyaw inverts the solver yaw on
+    positions AND quats (mesh/kinematic style) or pivots the position
+    offsets back around the hip with quats untouched (skeleton style —
+    its quats were never rotated)."""
+    from mlbodytracking.solve.pipeline import undo_yaw
+    yaw = 178.0
+    hip = TrackerPose("hip", np.array([0.0, 1.0, 2.0]),
+                      Rot.from_euler("y", 5, degrees=True).as_quat())
+    foot = TrackerPose("r_foot", np.array([0.3, 0.1, 1.7]),
+                       Rot.from_euler("xyz", [10, 20, 30],
+                                      degrees=True).as_quat())
+    fwd = Rot.from_euler("y", yaw)
+    mesh = [TrackerPose(hip.name, fwd.apply(hip.position),
+                        (fwd * Rot.from_quat(hip.quat_xyzw)).as_quat()),
+            TrackerPose(foot.name, fwd.apply(foot.position),
+                        (fwd * Rot.from_quat(foot.quat_xyzw)).as_quat())]
+    back = undo_yaw(mesh, yaw, True)
+    assert np.allclose(back[0].position, hip.position, atol=1e-9)
+    assert _rot_close(back[0].quat_xyzw, hip.quat_xyzw)
+    assert np.allclose(back[1].position, foot.position, atol=1e-9)
+    assert _rot_close(back[1].quat_xyzw, foot.quat_xyzw)
+
+    skel = [TrackerPose(hip.name, hip.position.copy(), hip.quat_xyzw),
+            TrackerPose(foot.name,
+                        hip.position
+                        + fwd.apply(foot.position - hip.position),
+                        foot.quat_xyzw)]
+    back2 = undo_yaw(skel, yaw, False)
+    assert np.allclose(back2[1].position, foot.position, atol=1e-9)
+    assert np.allclose(back2[1].quat_xyzw, foot.quat_xyzw)
+    assert undo_yaw(skel, 0.0, False) is skel

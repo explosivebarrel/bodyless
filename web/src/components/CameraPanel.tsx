@@ -10,6 +10,7 @@ export function CameraPanel({
   resolution,
   onMirror,
   onMirrorTrackers,
+  onOutputs,
   onResolution,
   onGear,
 }: {
@@ -17,6 +18,7 @@ export function CameraPanel({
   resolution: ResolutionState | null;
   onMirror: (v: boolean) => void;
   onMirrorTrackers: (v: boolean) => void;
+  onOutputs: (osc?: boolean, slimevr?: boolean) => void;
   onResolution: (w: number, h: number) => void;
   onGear: () => void;
 }) {
@@ -150,6 +152,24 @@ export function CameraPanel({
             onChange={(e) => onMirrorTrackers(e.target.checked)}
           />
           mirror trackers
+        </label>
+        <label className="check"
+               title="VRChat OSC trackers directly (positions + rotations, lowest latency)">
+          <input
+            type="checkbox"
+            checked={status?.outputs?.osc ?? false}
+            onChange={(e) => onOutputs(e.target.checked, undefined)}
+          />
+          OSC
+        </label>
+        <label className="check"
+               title="SlimeVR feeder (server FKs its own skeleton, SteamVR trackers)">
+          <input
+            type="checkbox"
+            checked={status?.outputs?.slimevr ?? false}
+            onChange={(e) => onOutputs(undefined, e.target.checked)}
+          />
+          SlimeVR
         </label>
         <button className="chip" title="overlay style"
                 onClick={onGear}>⚙ overlay</button>
