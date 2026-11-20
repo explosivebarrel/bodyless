@@ -6,7 +6,12 @@ import { toast } from "../toast";
 import { Modal } from "./Modal";
 
 const SIZE_CAPS = [960, 1280, 1600, 1920, 2560];
-const ORIENTATIONS = [0, 90, 180, 270];
+const ORIENTATIONS: { value: number; label: string }[] = [
+  { value: 0, label: "0° (raw sensor / landscape)" },
+  { value: 90, label: "90° (portrait)" },
+  { value: 180, label: "180° (landscape flipped)" },
+  { value: 270, label: "270° (portrait flipped)" },
+];
 
 /** Phone (scrcpy) stream configuration: transport, adb, camera selection,
  * zoom/fps/size/orientation, tilt read. Lives in a modal — the Camera panel
@@ -272,7 +277,7 @@ export function PhoneSettingsModal({
         <select value={String(orientVal)}
                 onChange={(e) => setOrient(e.target.value)}>
           {ORIENTATIONS.map((o) => (
-            <option key={o} value={String(o)}>{o}°</option>
+            <option key={o.value} value={String(o.value)}>{o.label}</option>
           ))}
         </select>
         <button onClick={applyPhone} disabled={busy}>

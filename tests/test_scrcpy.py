@@ -69,7 +69,13 @@ def test_server_cmd_explicit_camera_id_and_orientation():
     cmd = src._server_cmd(scid=1)
     assert "camera_id=2" in cmd
     assert "camera_facing" not in cmd
-    assert "orientation=90" in cmd
+    assert "capture_orientation=90" in cmd
+
+
+def test_server_cmd_orientation_zero():
+    src = _source(orientation=0)
+    cmd = src._server_cmd(scid=1)
+    assert "capture_orientation=0" in cmd
 
 
 # -- device resolution --------------------------------------------------------

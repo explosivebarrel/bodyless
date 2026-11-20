@@ -448,8 +448,8 @@ class ScrcpySource:
                 args.append(f"camera_facing={self._camera_facing}")
             if self.camera_zoom and self.camera_zoom != 1.0:
                 args.append(f"camera_zoom={self.camera_zoom}")
-        if self._orientation:
-            args.append(f"orientation={self._orientation}")
+        if self._orientation is not None:
+            args.append(f"capture_orientation={self._orientation}")
         return " ".join(args)
 
     @staticmethod

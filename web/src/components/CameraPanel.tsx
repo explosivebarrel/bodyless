@@ -31,11 +31,33 @@ export function CameraPanel({
 
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tiltBusy, setTiltBusy] = useState(false);
   const [showPhone, setShowPhone] = useState(false);
   const [w, setW] = useState<string>("");
   const [h, setH] = useState<string>("");
 
   const active = picked ?? cam?.kind ?? "opencv";
+
+  const readTilt = async () => {
+    setTiltBusy(true);
+    try {
+      const r = await api.phoneTilt();
+      const patch: Record<string, unknown> = {
+        camera_pitch_deg: r.pitch_deg_est,
+      };
+      let note = `pitch ${r.pitch_deg_est}°`;
+      if (r.roll_deg_est != null) {
+        patch.camera_roll_deg = r.roll_deg_est;
+        note += `, roll ${r.roll_deg_est}°`;
+      }
+      await api.cameraGeometry(patch);
+      toast(`tilt applied: ${note} (saved)`, "ok");
+    } catch (e) {
+      toast(String(e), "error");
+    } finally {
+      setTiltBusy(false);
+    }
+  };
 
   const switchSource = async () => {
     setBusy(true);
@@ -81,7 +103,13 @@ export function CameraPanel({
           {busy ? "…" : "Switch"}
         </button>
         {active === "scrcpy" && (
-          <button onClick={() => setShowPhone(true)}>Configure phone…</button>
+          <>
+            <button onClick={() => setShowPhone(true)}>Configure phone…</button>
+            <button onClick={readTilt} disabled={tiltBusy}
+                    title="Запросить углы pitch и roll с акселерометра телефона через adb и обновить наклон камеры">
+              {tiltBusy ? "…" : "📐 Read tilt"}
+            </button>
+          </>
         )}
       </div>
 
@@ -92,7 +120,10 @@ export function CameraPanel({
         <span>
           {cam?.width ?? "?"}×{cam?.height ?? "?"} · {cam?.fps?.toFixed(1)} fps
         </span>
-        <span className="hint">last frame {cam?.last_frame_age_s ?? "?"} s ago</span>
+        <span className="hint">
+          tilt: {status?.solve?.camera_pitch_deg != null ? `${status.solve.camera_pitch_deg.toFixed(1)}°` : "—"}
+          {status?.solve?.camera_roll_deg ? ` · roll ${status.solve.camera_roll_deg.toFixed(1)}°` : ""}
+        </span>
       </div>
       {cam?.kind === "scrcpy" && (
         <div className="hint">
