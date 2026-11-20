@@ -35,7 +35,7 @@ function quatToMat(qx: number, qy: number, qz: number, qw: number) {
  * distance. All geometry comes from the solve block — nulls fall back to
  * defaults instead of poisoning the math with NaN. */
 export function IsoView({
-  trackers, skeleton, anchorM, camHeight, hipHeight, camPitch, yawDeg,
+  trackers, skeleton, anchorM, camHeight, hipHeight, camPitch, camRoll, yawDeg,
   yawRotates, overlay, fovDeg, aspect, onGear,
 }: {
   trackers: Tracker[];
@@ -44,6 +44,7 @@ export function IsoView({
   camHeight?: number | null;
   hipHeight?: number | null;
   camPitch?: number | null;
+  camRoll?: number | null;
   yawDeg?: number | null;
   yawRotates?: boolean | null;
   overlay?: OverlayStyle | null;
@@ -79,6 +80,7 @@ export function IsoView({
   const CAM = { x: 0, y: camHeight ?? 1.2, z: 0 };
   const ANCHOR_M = anchorM && anchorM > 0.2 ? anchorM : 2.5;
   const PITCH = ((camPitch ?? 0) * Math.PI) / 180;
+  const ROLL = ((camRoll ?? 0) * Math.PI) / 180;
   // the yaw calibration rotates the OUTPUT positions/orientations (VRChat
   // facing); this view shows the camera frame, so undo it for display
   const YAW = ((yawDeg ?? 0) * Math.PI) / 180;
@@ -191,10 +193,13 @@ export function IsoView({
     const cp2 = proj(CAM.x, CAM.y, CAM.z);
 
     // camera body: an oriented parallelepiped (phone shape), basis tilted
-    // by the camera pitch — not a billboard rectangle
+    // by the camera pitch and roll — not a billboard rectangle
     const bw = 0.07, bh = 0.025, bd = 0.035;   // half-extents, m
-    const spC = Math.sin(PITCH), cpC = Math.cos(PITCH);
-    const right = [1, 0, 0], up = [0, cpC, spC], fwd = [0, -spC, cpC];
+    const cr = Math.cos(ROLL), sr = Math.sin(ROLL);
+    const cpC = Math.cos(PITCH), spC = Math.sin(PITCH);
+    const right = [cr, sr * cpC, sr * spC];
+    const up = [-sr, cr * cpC, cr * spC];
+    const fwd = [0, -spC, cpC];
     const corner3d = (sx: number, sy: number, sz: number) => [
       CAM.x + sx * bw * right[0] + sy * bh * up[0] + sz * bd * fwd[0],
       CAM.y + sx * bw * right[1] + sy * bh * up[1] + sz * bd * fwd[1],
@@ -258,14 +263,16 @@ export function IsoView({
       const d = ANCHOR_M;
       const tanH = Math.tan((fovDeg * Math.PI) / 360);
       const tanV = tanH / (aspect && aspect > 0 ? aspect : 16 / 9);
-      const sp2 = Math.sin(PITCH), cp2v = Math.cos(PITCH);
-      // camera basis: forward tilted down by PITCH
-      const dirV = [0, -sp2, cp2v];
-      const upV = [0, cp2v, sp2];
-      const corner = (sx: number, sy: number) => proj(
-        CAM.x + d * dirV[0] + sx * d * tanH,
-        CAM.y + d * dirV[1] + sy * d * tanV * cp2v,
-        CAM.z + d * dirV[2] + sy * d * tanV * sp2);
+      const corner = (sx: number, sy: number) => {
+        const xl = sx * d * tanH;
+        const yl = sy * d * tanV;
+        const zl = d;
+        return proj(
+          CAM.x + xl * right[0] + yl * up[0] + zl * fwd[0],
+          CAM.y + xl * right[1] + yl * up[1] + zl * fwd[1],
+          CAM.z + xl * right[2] + yl * up[2] + zl * fwd[2],
+        );
+      };
       const c1 = corner(-1, -1), c2 = corner(1, -1);
       const c3 = corner(1, 1), c4 = corner(-1, 1);
       ctx.strokeStyle = camColor;
@@ -290,8 +297,8 @@ export function IsoView({
     }
     ctx.fillStyle = "#77aaff";
     ctx.fillText("camera", cp2[0] - 16, cp2[1] - 10);
-    const cd = proj(CAM.x, CAM.y - Math.sin(PITCH) * 0.6,
-                    CAM.z + Math.cos(PITCH) * 0.6);
+    const cd = proj(CAM.x + fwd[0] * 0.6, CAM.y + fwd[1] * 0.6,
+                    CAM.z + fwd[2] * 0.6);
     ctx.beginPath(); ctx.moveTo(cp2[0], cp2[1]); ctx.lineTo(cd[0], cd[1]); ctx.stroke();
 
     const byName: Record<string, Tracker> = {};
@@ -397,6 +404,24 @@ export function IsoView({
         follows Camera geometry, the skeleton pivot follows your hip
       </div>
       <div className="iso-controls">
+        <button
+          type="button"
+          className="chip"
+          style={{ cursor: "pointer", fontSize: "0.8rem", padding: "2px 8px" }}
+          onClick={() => { setYaw(Math.PI * 0.25); setPitch(0.45); setZoom(1); }}
+          title="Сбросить в ракурс изометрии (45°)"
+        >
+          45° iso
+        </button>
+        <button
+          type="button"
+          className="chip"
+          style={{ cursor: "pointer", fontSize: "0.8rem", padding: "2px 8px" }}
+          onClick={() => { setYaw(0); setPitch(0); setZoom(1); }}
+          title="Вид из-за камеры по оптической оси (0°)"
+        >
+          0° camera
+        </button>
         <label className="check">
           <input type="checkbox" checked={axes}
                  onChange={(e) => setAxes(e.target.checked)} />

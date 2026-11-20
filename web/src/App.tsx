@@ -179,6 +179,7 @@ export default function App() {
             resolution={resolution}
             onMirror={(v) => api.setMirror(v).catch((e) => toast(String(e), "error"))}
             onMirrorTrackers={(v) => api.setMirrorTrackers(v).catch((e) => toast(String(e), "error"))}
+            onAnchorRelative={(v) => api.setAnchorRelative(v).catch((e) => toast(String(e), "error"))}
             onOutputs={(osc, slimevr) => api.setOutputs(osc, slimevr).catch((e) => toast(String(e), "error"))}
             onResolution={(w, h) => api.setResolution(w, h).catch((e) => toast(String(e), "error"))}
             onGear={() => setShowOverlayCfg(true)}
@@ -191,6 +192,7 @@ export default function App() {
               camHeight={solve?.camera_height_m}
               hipHeight={solve?.hip_height_m}
               camPitch={solve?.camera_pitch_deg}
+              camRoll={solve?.camera_roll_deg}
               yawDeg={solve?.yaw_offset_deg}
               yawRotates={solve?.yaw_rotates_output}
               overlay={status?.overlay ?? null}

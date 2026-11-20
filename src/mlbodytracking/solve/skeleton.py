@@ -96,7 +96,8 @@ class SkeletonSolver:
                  ground_constraint: bool = True,
                  dz_gain: float = 1.0,
                  leg_dz_gain: float = 1.0, leg_dz_max_m: float = 0.4,
-                 rig_config=None):
+                 rig_config=None,
+                 anchor_relative: bool = False):
         self.rig_config = rig_config
         self.last_skeleton = None
         self.last_k2d = None
@@ -108,6 +109,7 @@ class SkeletonSolver:
         self.camera_roll_deg = camera_roll_deg   # rotation about view axis
         self.hip_height_m = hip_height_m       # hips above the floor, standing
         self.hip_depth_m = hip_depth_m         # fallback depth (mode "fixed")
+        self.anchor_relative = anchor_relative
         self.yaw_offset_deg = yaw_offset_deg
         self.swap_feet = swap_feet
         self.max_offset_m = max_offset_m       # clamp runaway extrapolation
@@ -208,6 +210,7 @@ class SkeletonSolver:
         self.dz_gain = c.dz_gain
         self.leg_dz_gain = c.leg_dz_gain
         self.leg_dz_max_m = c.leg_dz_max_m
+        self.anchor_relative = getattr(c, "anchor_relative", False)
         # scale_m is calibration state, NOT applied here: reload must not
         # wipe an in-session scale/yaw calibration
         # keep the vote's anthropometry in sync with the applied config
@@ -521,6 +524,10 @@ class SkeletonSolver:
                 t.position = M @ t.position
                 Rm = R.from_quat(t.quat_xyzw).as_matrix()
                 t.quat_xyzw = R.from_matrix(M @ Rm @ M).as_quat()
+
+        if self.anchor_relative:
+            for t in out:
+                t.position[2] -= self.hip_depth_m
 
         if self.ground_constraint:
             self._ground.apply(out, time.monotonic())

@@ -60,6 +60,7 @@ class MeshSolver(SolverStrategy):
         self.camera_roll_deg: float | None = None
         self.hip_height_m = None
         self.hip_depth_m: float | None = None
+        self.anchor_relative: bool = False
         self._ground = FootGroundConstraint()
         self.last_metric: np.ndarray | None = None
         # FOV calibration inputs: the regressor's pelvis depth scales
@@ -79,6 +80,7 @@ class MeshSolver(SolverStrategy):
                 hip_y_offset_m=getattr(cfg_solve, "hip_y_offset_m", 0.0),
                 rig_config=rig_cfg)
         s.segments_m = dict(getattr(anthro, "segments_m", {}) or {})
+        s.anchor_relative = getattr(cfg_solve, "anchor_relative", False)
         s.apply_camera_geometry(cfg_solve)
         return s
 
@@ -169,6 +171,7 @@ class MeshSolver(SolverStrategy):
         self.user_height_m = cfg.user_height_m
         self.fov_deg = cfg.fov_deg
         self.hip_y_offset = getattr(cfg, "hip_y_offset_m", 0.0)
+        self.anchor_relative = getattr(cfg, "anchor_relative", False)
         self.apply_camera_geometry(cfg)
 
     def solve_obs(self, obs: Observation) -> list:
@@ -182,6 +185,21 @@ class MeshSolver(SolverStrategy):
         # last_metric expecting heights above the floor
         world = np.asarray(j3d, dtype=float).reshape(133, 3).copy()
         world[:, 1] *= -1.0
+
+        # Rotate from tilted camera frame into true world gravity/floor frame
+        p = math.radians(self.camera_pitch_deg or 0.0)
+        r = math.radians(self.camera_roll_deg or 0.0)
+        if r != 0.0 or p != 0.0:
+            cr, sr = math.cos(r), math.sin(r)
+            cp, sp = math.cos(p), math.sin(p)
+            # R = R_pitch @ R_roll
+            R_cam = np.array([
+                [cr, -sr, 0.0],
+                [cp * sr, cp * cr, -sp],
+                [sp * sr, sp * cr, cp],
+            ], dtype=float)
+            world = world @ R_cam.T
+
         world[:, 1] += (self.camera_height_m or 0.0) + self.hip_y_offset
         self.last_metric = world
         self.last_obs = obs
@@ -206,6 +224,7 @@ class MeshSolver(SolverStrategy):
 
         y_rot = math.radians(self.yaw_offset_deg)
         c, s = math.cos(y_rot), math.sin(y_rot)
+        anchor_z = float(self.hip_depth_m or 2.5)
 
         def place(name, pos, quat=None, absolute=False):
             # emit ABSOLUTE world positions (keypoint_dz emits hip_world +
@@ -215,11 +234,27 @@ class MeshSolver(SolverStrategy):
             # of the non-absolute trackers.
             if not absolute and self.scale_m != 1.0:
                 pos = hip + (pos - hip) * self.scale_m
-            pos = np.array([c * pos[0] + s * pos[2], pos[1],
-                            -s * pos[0] + c * pos[2]])
+
+            # Yaw rotation around the hip/anchor rather than around (0,0,0) camera
+            if self.yaw_offset_deg != 0.0:
+                rel = pos - hip
+                rel_rot = np.array([c * rel[0] + s * rel[2], rel[1],
+                                    -s * rel[0] + c * rel[2]])
+                hip_rel_x = hip[0]
+                hip_rel_z = hip[2] - anchor_z
+                hip_rot_x = c * hip_rel_x + s * hip_rel_z
+                hip_rot_z = -s * hip_rel_x + c * hip_rel_z + anchor_z
+                hip_rot = np.array([hip_rot_x, hip[1], hip_rot_z])
+                pos = hip_rot if absolute else hip_rot + rel_rot
+
+            # Anchor-relative offset if enabled
+            if self.anchor_relative:
+                pos = np.array([pos[0], pos[1], pos[2] - anchor_z])
+
             if quat is not None:
                 q = R.from_quat(quat) if len(quat) == 4 else R.from_matrix(np.asarray(quat))
-                q = R.from_euler("y", self.yaw_offset_deg) * q
+                if self.yaw_offset_deg != 0.0:
+                    q = R.from_euler("y", self.yaw_offset_deg) * q
                 quat = q.as_quat()
             return TrackerPose(name, pos, quat)
 

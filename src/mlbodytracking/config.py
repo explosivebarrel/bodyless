@@ -137,6 +137,7 @@ class SolveConfig:
     # camera faces the same way as you (non-mirrored video) and the avatar
     # moves opposite to you in VRChat
     mirror_trackers: bool = False
+    anchor_relative: bool = False   # emit tracker positions relative to the floor anchor point
     depth_slew_mps: float = 1.2     # max hip-depth change rate (anti-throw)
     dz_gain: float = 1.0            # RTMW3D root-relative z multiplier (2-4x low)
     # lower-body z (knees..heels) is systematically biased in RTMW3D (ankles

@@ -10,6 +10,7 @@ export function CameraPanel({
   resolution,
   onMirror,
   onMirrorTrackers,
+  onAnchorRelative,
   onOutputs,
   onResolution,
   onGear,
@@ -18,6 +19,7 @@ export function CameraPanel({
   resolution: ResolutionState | null;
   onMirror: (v: boolean) => void;
   onMirrorTrackers: (v: boolean) => void;
+  onAnchorRelative?: (v: boolean) => void;
   onOutputs: (osc?: boolean, slimevr?: boolean) => void;
   onResolution: (w: number, h: number) => void;
   onGear: () => void;
@@ -153,6 +155,15 @@ export function CameraPanel({
             onChange={(e) => onMirrorTrackers(e.target.checked)}
           />
           mirror trackers
+        </label>
+        <label className="check"
+               title="Передавать координаты трекеров относительно точки якоря (P - P_anchor). Стоя на якоре, трекеры будут в нуле (0, Y, 0) игрового пространства VRChat.">
+          <input
+            type="checkbox"
+            checked={status?.solve?.anchor_relative ?? false}
+            onChange={(e) => onAnchorRelative?.(e.target.checked)}
+          />
+          anchor relative
         </label>
         <label className="check"
                title="VRChat OSC trackers directly (positions + rotations, lowest latency)">

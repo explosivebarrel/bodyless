@@ -164,6 +164,7 @@ export interface SolveStatus {
   scale_m: number;
   yaw_offset_deg: number;
   mirror_trackers?: boolean;
+  anchor_relative?: boolean;
   yaw_rotates_output?: boolean;
   user_height_m: number;
   depth_mode: string;
@@ -373,6 +374,9 @@ export const api = {
   setMirrorTrackers: (enable: boolean) =>
     post<{ mirror_trackers: boolean }>(
       `/api/config/mirror_trackers?enable=${enable}`),
+  setAnchorRelative: (enable: boolean) =>
+    post<{ anchor_relative: boolean }>(
+      `/api/config/anchor_relative?enable=${enable}`),
   setOutputs: (osc?: boolean, slimevr?: boolean) => {
     const q = new URLSearchParams();
     if (osc !== undefined) q.set("osc", String(osc));

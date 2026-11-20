@@ -42,17 +42,21 @@ def test_yaw_corrects_turned_person():
     k3, k2, w, h, _ = synthetic_standing_person()
     solver = SkeletonSolver(camera_height_m=1.2, hip_height_m=1.0,
                             yaw_offset_deg=0.0)
-    # rotate the person in the image plane by ~15 degrees
+    # A person standing straight facing camera should measure ~0 deg yaw
+    solver.solve(k3, k2, w, h)
+    res_front = calibrate_yaw(solver)
+    assert abs(res_front["shoulder_axis_deg"]) < 2.0, res_front
+
+    # Now turn the person in yaw by ~15 degrees:
+    # Right shoulder rotates backward (+Z), left shoulder forward (-Z)
     ang = np.radians(15.0)
-    c, s = np.cos(ang), np.sin(ang)
-    for idx in (5, 6, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22):
-        u, v = k2[idx]
-        du, dv = u - w / 2, v - h / 2
-        k2[idx] = (w / 2 + c * du + s * dv, h / 2 - s * du + c * dv)
+    shoulder_half_w = 0.20 * 1.75 / 2.0
+    k3[6, 2] += shoulder_half_w * np.sin(ang)
+    k3[5, 2] -= shoulder_half_w * np.sin(ang)
     solver.solve(k3, k2, w, h)
     res = calibrate_yaw(solver)
-    assert abs(res["shoulder_axis_deg"]) > 5, res
-    assert abs(solver.yaw_offset_deg) > 5
+    assert abs(res["shoulder_axis_deg"] - 15.0) < 3.0, res
+    assert abs(solver.yaw_offset_deg - 15.0) < 3.0
 
 
 def test_scale_calibration_refuses_implausible_depth():

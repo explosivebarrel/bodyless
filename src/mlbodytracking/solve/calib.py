@@ -57,7 +57,9 @@ def calibrate_yaw(solver: SkeletonSolver) -> dict:
     if pts is None:
         return {"error": "no pose detected yet — stand in frame first"}
     d = pts[R_SHOULDER] - pts[L_SHOULDER]
-    ang = float(np.degrees(np.arctan2(d[2], d[0])))
+    # When facing camera: R_SHOULDER has x < 0, L_SHOULDER has x > 0, so d[0] < 0.
+    # Deviation from facing camera (which is -X axis) is arctan2(d[2], -d[0]).
+    ang = float(np.degrees(np.arctan2(d[2], -d[0])))
     # SET, not add: last_metric is pre-yaw, so the measured correction is
     # the same on every click (accumulating re-added ~180 each time and
     # the value never converged)

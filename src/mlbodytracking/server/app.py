@@ -495,6 +495,20 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         cfg_app.save()
         return {"mirror_trackers": enable, "saved": True}
 
+    @app.post("/api/config/anchor_relative")
+    async def config_anchor_relative(enable: bool = True):
+        """Emit tracker positions relative to the floor anchor point. Live + saved."""
+        cfg_app = runtime.get("config") if runtime else None
+        if cfg_app is None:
+            return JSONResponse({"error": "no runtime config"},
+                                status_code=503)
+        cfg_app.solve.anchor_relative = enable
+        cfg_app.save()
+        sv = (runtime or {}).get("solver") or solver
+        if sv is not None:
+            sv.anchor_relative = enable
+        return {"anchor_relative": enable, "saved": True}
+
     @app.post("/api/config/outputs")
     async def config_outputs(osc: bool | None = None,
                              slimevr: bool | None = None):
@@ -1191,6 +1205,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                        "detector_engine": cfg.pose.detector_engine,
                        "mhmr_variant": cfg.pose.mhmr_variant,
                        "mirror_trackers": cfg.solve.mirror_trackers,
+                       "anchor_relative": getattr(sv, "anchor_relative", False),
                        "yaw_rotates_output": getattr(sv, "yaw_rotates_position", True)}
                       )((runtime or {}).get("solver") or solver)
                       if ((runtime or {}).get("solver") or solver) is not None
