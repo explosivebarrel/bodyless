@@ -36,7 +36,7 @@ function quatToMat(qx: number, qy: number, qz: number, qw: number) {
  * defaults instead of poisoning the math with NaN. */
 export function IsoView({
   trackers, skeleton, anchorM, camHeight, hipHeight, camPitch, camRoll, yawDeg,
-  yawRotates, overlay, fovDeg, aspect, onGear,
+  yawRotates, anchorRelative, overlay, fovDeg, aspect, onGear,
 }: {
   trackers: Tracker[];
   skeleton?: SkeletonState | null;
@@ -47,6 +47,7 @@ export function IsoView({
   camRoll?: number | null;
   yawDeg?: number | null;
   yawRotates?: boolean | null;
+  anchorRelative?: boolean | null;
   overlay?: OverlayStyle | null;
   fovDeg?: number | null;
   aspect?: number | null;
@@ -112,10 +113,7 @@ export function IsoView({
     ctx.clearRect(0, 0, W, H);
 
     // display trackers in the camera frame: counter-rotate the yaw offset
-    // — only for solvers that rotate their OUTPUT positions (mesh/
-    // kinematic rotate the hip too). keypoint_dz pivots the limb offsets
-    // around an unrotated hip and leaves the quats raw, so applying the
-    // inverse there threw the skeleton to the side of the camera
+    // and account for anchor_relative offset if enabled.
     const c = Math.cos(YAW), s = Math.sin(YAW);
     const hy = Math.sin(-YAW / 2), hw = Math.cos(-YAW / 2);
     const unyawQ = (t: Tracker) => (t.qx == null || t.qw == null)
@@ -128,22 +126,59 @@ export function IsoView({
             hw * (t.qz ?? 0) - hy * t.qx,
             (t.qw ?? 0) * hw - hy * (t.qy ?? 0),
           ];
-    const disp = (yawRotates === false ? trackers : trackers.map((t) => ({
-      ...t, x: c * t.x - s * t.z, z: s * t.x + c * t.z,
-    }))).map((t) => ({ ...t, _q: unyawQ(t) }));
 
-    // pivot source: the configured anchor (stable frame) or the live hip
-    // (view follows the body)
-    let person = { x: 0, y: Math.max(hipHeight ?? 1.0, 0.4), z: ANCHOR_M };
+    const disp = trackers.map((t) => {
+      if (yawRotates === false) {
+        return {
+          ...t,
+          z: anchorRelative ? t.z + ANCHOR_M : t.z,
+          _q: unyawQ(t),
+        };
+      }
+      const zRel = anchorRelative ? t.z : t.z - ANCHOR_M;
+      const unX = c * t.x - s * zRel;
+      const unZ = s * t.x + c * zRel + ANCHOR_M;
+      return {
+        ...t,
+        x: unX,
+        z: unZ,
+        _q: unyawQ(t),
+      };
+    });
+
+    // Pivot & framing:
+    // "skeleton": focus squarely on the person's torso (moves with the body)
+    // "anchor": focus on the whole setup midpoint (stable frame)
+    let pivot = { x: (CAM.x + 0) / 2, y: (CAM.y + 0) / 2, z: ANCHOR_M / 2 };
+    let cy0 = H * 0.55;
+    // 3D bounding radius in meters (fixed in 3D world space -> independent of yaw/pitch orbit)
+    let baseRadius = Math.max(
+      Math.hypot(CAM.x - pivot.x, CAM.y - pivot.y, CAM.z - pivot.z),
+      Math.hypot(0 - pivot.x, 0 - pivot.y, ANCHOR_M - pivot.z),
+      1.0,
+    ) * 1.25;
+
     if (pivotMode === "skeleton") {
       const hip = disp.find((t) => t.name === "hip");
-      if (hip) person = { x: hip.x, y: Math.max(hip.y, 0.4), z: hip.z };
+      const chest = disp.find((t) => t.name === "chest");
+      if (hip && chest) {
+        pivot = {
+          x: (hip.x + chest.x) / 2,
+          y: (hip.y + chest.y) / 2,
+          z: (hip.z + chest.z) / 2,
+        };
+      } else if (hip) {
+        pivot = {
+          x: hip.x,
+          y: Math.max(hip.y, 0.4) + 0.2,
+          z: hip.z,
+        };
+      } else {
+        pivot = { x: 0, y: Math.max(hipHeight ?? 1.0, 0.4), z: ANCHOR_M };
+      }
+      cy0 = H * 0.50;
+      baseRadius = 1.05; // fits standard ~1.8m human height nicely in viewport
     }
-    const pivot = {
-      x: (CAM.x + person.x) / 2,
-      y: (CAM.y + person.y) / 2,
-      z: (CAM.z + person.z) / 2,
-    };
 
     const cy = Math.cos(yaw), sy = Math.sin(yaw);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
@@ -154,13 +189,10 @@ export function IsoView({
       return [x1, dy * cp - z1 * sp];
     };
 
-    // auto-fit: both anchors stay in frame, zoom is a user multiplier
-    const camV = view(CAM.x, CAM.y, CAM.z);
-    const perV = view(person.x, person.y, person.z);
-    const radius = Math.max(
-      Math.hypot(camV[0], camV[1]), Math.hypot(perV[0], perV[1]), 0.9);
-    const scale = ((H * 0.36) / radius) * zoom;
-    const cx = W / 2, cy0 = H * 0.55;
+    // Stable orthographic scale: 3D radius independent of viewing angles
+    const baseScale = (Math.min(W, H) * 0.44) / baseRadius;
+    const scale = baseScale * zoom;
+    const cx = W / 2;
     const proj = (x: number, y: number, z: number): [number, number] => {
       const [vx, vy] = view(x, y, z);
       return [cx + vx * scale, cy0 - vy * scale];
@@ -422,6 +454,15 @@ export function IsoView({
         >
           0° camera
         </button>
+        <button
+          type="button"
+          className="chip"
+          style={{ cursor: "pointer", fontSize: "0.8rem", padding: "2px 8px" }}
+          onClick={() => setZoom(1)}
+          title="Вписать текущий фокус в экран (100% zoom)"
+        >
+          fit view
+        </button>
         <label className="check">
           <input type="checkbox" checked={axes}
                  onChange={(e) => setAxes(e.target.checked)} />
@@ -430,8 +471,11 @@ export function IsoView({
         <label className="iso-field">
           <span className="hint">view pivot</span>
           <select value={pivotMode}
-                  onChange={(e) => setPivotMode(e.target.value as "anchor" | "skeleton")}>
-            <option value="anchor">anchor (stable)</option>
+                  onChange={(e) => {
+                    setPivotMode(e.target.value as "anchor" | "skeleton");
+                    setZoom(1);
+                  }}>
+            <option value="anchor">anchor (setup)</option>
             <option value="skeleton">skeleton (follow)</option>
           </select>
         </label>
