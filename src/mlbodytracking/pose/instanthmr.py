@@ -154,7 +154,18 @@ class InstantHMRDetector:
         if boxes.size == 0:
             return self._box_cache  # keep the stale box over a missed det
         areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
-        self._box_cache = boxes[int(np.argmax(areas))]
+        raw_box = boxes[int(np.argmax(areas))]
+        h, w = frame_bgr.shape[:2]
+        bw = raw_box[2] - raw_box[0]
+        bh = raw_box[3] - raw_box[1]
+        pad_x = bw * 0.06
+        pad_y = bh * 0.06
+        self._box_cache = np.array([
+            max(0.0, raw_box[0] - pad_x),
+            max(0.0, raw_box[1] - pad_y),
+            min(float(w), raw_box[2] + pad_x),
+            min(float(h), raw_box[3] + pad_y),
+        ], dtype=np.float32)
         self._since_det = 1
         return self._box_cache
 
@@ -164,11 +175,14 @@ class InstantHMRDetector:
         h, w = frame_bgr.shape[:2]
 
         t0 = time.perf_counter()
+        t_det = time.perf_counter()
         box = self._person_box(frame_bgr)
+        det_ms = (time.perf_counter() - t_det) * 1000
         detected = box is not None
         j3d = None
         j2d = None
         body_score = None
+        t_pose = time.perf_counter()
         if detected:
             preds = self._hmr.predict(frame_bgr[:, :, ::-1], [box],
                                       focal=self._focal_px(w))
@@ -184,10 +198,26 @@ class InstantHMRDetector:
                 for name, slot in MHR_TO_SLOTS.items():
                     j3d[slot] = j3d_mhr[names[name]]
                 body_score = float(p.confidence)
+        pose_ms = (time.perf_counter() - t_pose) * 1000
         infer_ms = (time.perf_counter() - t0) * 1000
+
+        t_draw = time.perf_counter()
+        annotated = None
+        if draw:
+            annotated = frame_bgr.copy()
+            if detected and j3d is not None:
+                ov = self.overlay
+                draw_slot_skeleton(annotated, j3d, self._focal_px(w),
+                                   hex_bgr(ov["cam_skel_color"], (0, 200, 0)),
+                                   int(ov["cam_skel_width"]),
+                                   int(ov["cam_skel_width"]) + 1)
+        draw_ms = (time.perf_counter() - t_draw) * 1000 if draw else 0.0
 
         stats = {
             "infer_ms": round(infer_ms, 1),
+            "det_ms": round(det_ms, 1),
+            "pose_ms": round(pose_ms, 1),
+            "draw_ms": round(draw_ms, 1),
             "detected": detected,
             "persons": 1 if detected else 0,
             "mean_score": body_score,
@@ -195,15 +225,6 @@ class InstantHMRDetector:
         }
         obs = Observation(k2d=j2d, scores=None, world_pts=j3d,
                           frame_w=w, frame_h=h)
-        if not draw:
-            return None, stats, obs
-        annotated = frame_bgr.copy()
-        if detected and j3d is not None:
-            ov = self.overlay
-            draw_slot_skeleton(annotated, j3d, self._focal_px(w),
-                               hex_bgr(ov["cam_skel_color"], (0, 200, 0)),
-                               int(ov["cam_skel_width"]),
-                               int(ov["cam_skel_width"]) + 1)
         return annotated, stats, obs
 
     def _joint_names(self) -> dict:

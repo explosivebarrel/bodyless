@@ -8,6 +8,8 @@ import tempfile
 import threading
 from dataclasses import asdict, dataclass, field
 
+from mlbodytracking.solve.rig import RigConfig
+
 log = logging.getLogger(__name__)
 
 CONFIG_FILE = "config.json"
@@ -152,11 +154,11 @@ class SolveConfig:
 class FilterConfig:
     enabled: bool = True
     min_cutoff: float = 1.0   # One Euro: lower = smoother at rest
-    beta: float = 0.02        # One Euro: speed coefficient (higher = less lag)
-    rot_alpha: float = 0.35   # rotation slerp base alpha
+    beta: float = 0.4         # One Euro: speed coefficient (higher = less lag, snappy response)
+    rot_alpha: float = 0.75   # rotation slerp base alpha (higher = snappier orientation)
     # predictive compensation: extrapolate trackers forward by this many ms
-    # (measured e2e latency is ~20 ms); 0 = off
-    predict_ms: float = 0.0
+    # to cancel pipeline & transport latency (0 = off)
+    predict_ms: float = 35.0
     # feet/ankles get harder smoothing (they must sit still):
     # multipliers on min_cutoff/beta for *_foot and *_ankle trackers
     foot_min_cutoff_scale: float = 1.0
@@ -259,6 +261,7 @@ class AppConfig:
     debug: DebugConfig = field(default_factory=DebugConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
     overlay: OverlayConfig = field(default_factory=OverlayConfig)
+    rig: RigConfig = field(default_factory=RigConfig.default)
 
     # `_path` (non-field instance attribute, set in __post_init__): the file
     # this instance was loaded from. Endpoint saves MUST go there — a
@@ -298,6 +301,10 @@ class AppConfig:
             cfg.debug = merge("debug", cfg.debug)
             cfg.server = merge("server", cfg.server)
             cfg.overlay = merge("overlay", cfg.overlay)
+            if "rig" in data and isinstance(data["rig"], dict):
+                cfg.rig = RigConfig.from_dict(data["rig"])
+            else:
+                cfg.rig = RigConfig.default()
             # migrate: height used to live only in solve
             if "user_height_m" not in data.get("anthro", {}):
                 cfg.anthro.user_height_m = cfg.solve.user_height_m

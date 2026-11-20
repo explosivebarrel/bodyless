@@ -59,7 +59,8 @@ class Telemetry:
             items = list(self._buf)[-n:]
         return items
 
-    def percentiles(self, keys=("infer_ms", "solve_ms", "filt_ms",
+    def percentiles(self, keys=("queue_ms", "det_ms", "pose_ms", "infer_ms",
+                                "solve_ms", "filt_ms", "draw_ms",
                                 "osc_ms", "slimevr_ms", "steamvr_ms",
                                 "e2e_ms")) -> dict[str, dict]:
         """p1/p50/p90/p99 over the ring buffer, skipping zero values (the

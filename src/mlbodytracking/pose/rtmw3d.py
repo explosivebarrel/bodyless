@@ -297,8 +297,10 @@ class RTMW3D:
         self._last_kpts = (kpt2d[0], scores[0]) if detected else None
         # re-anchor the motion diff to this frame
         self._prev_gray = self._gate_gray(frame_bgr)
+        t_draw = time.perf_counter()
         annotated = self._draw(frame_bgr) if draw and detected else \
             (frame_bgr.copy() if draw else None)
+        stats["draw_ms"] = round((time.perf_counter() - t_draw) * 1000, 2) if draw else 0.0
         return annotated, stats, obs
 
 
@@ -332,9 +334,12 @@ class PoseWorker:
                 time.sleep(0.005)
                 continue
             self._last_ts = ts
+            now_t = time.time()
+            queue_ms = (now_t - ts) * 1000.0 if ts > 0 else 0.0
             try:
                 draw = self.want_draw() if self.want_draw else True
                 annotated, stats, raw = self.estimator.process(frame, draw=draw)
+                stats["queue_ms"] = round(max(queue_ms, 0.0), 1)
                 # frame_ts = when the source decoded this frame (wall clock):
                 # the frame hook measures end-to-end latency against it
                 obs = replace(raw, frame_ts=ts) if raw is not None else raw

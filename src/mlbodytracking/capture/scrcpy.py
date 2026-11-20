@@ -158,6 +158,7 @@ def decode_h264_stream(reader, on_frame, mirror: bool = False) -> None:
     the real MediaCodec stream; the same bytes decode fine from a file).
     """
     codec = av.CodecContext.create("h264", "r")
+    codec.flags |= av.codec.context.Flags.low_delay
 
     def emit(packet=None) -> None:
         for frame in codec.decode(packet):

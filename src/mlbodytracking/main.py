@@ -2,6 +2,13 @@ import logging
 import math
 import os
 import sys
+
+# On Windows, preload PyTorch before ONNX Runtime/TensorRT to prevent CuDNN DLL symbol conflicts
+try:
+    import torch  # noqa: F401
+except Exception:
+    pass
+
 import threading
 import time
 
@@ -128,6 +135,7 @@ def main() -> None:
                     estimator = MultiHMRDetector(
                         engine=config.pose.detector_engine,
                         variant=config.pose.mhmr_variant,
+                        fov_deg=config.solve.fov_deg,
                         overlay=vars(config.overlay))
                 elif config.pose.detector == "instanthmr":
                     from mlbodytracking.pose.instanthmr import \
@@ -179,7 +187,8 @@ def main() -> None:
                                 if config.solve.strategy == "mesh"
                                 else config.solve.strategy)
                     config.solve.strategy = strategy
-                solver = build_solver(config.solve, config.anthro, strategy)
+                solver = build_solver(config.solve, config.anthro, strategy,
+                                      getattr(config, "rig", None))
 
                 sender = OSCTrackerSender(config.osc.ip, config.osc.port,
                                           send_head=config.osc.send_head) if config.osc.enabled else None

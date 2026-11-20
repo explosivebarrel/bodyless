@@ -54,6 +54,8 @@ class Camera:
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
         if self.height:
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+        if self._backend == cv2.CAP_DSHOW:
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         self._cap = cap
         return True
 

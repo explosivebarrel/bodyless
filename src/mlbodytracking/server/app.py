@@ -329,8 +329,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         body = await request.json()
         cfg = runtime["config"].filt
         applied = {}
-        clamps = {"min_cutoff": (0.05, 5.0), "beta": (0.0, 0.5),
-                  "rot_alpha": (0.05, 1.0), "predict_ms": (0.0, 50.0),
+        clamps = {"min_cutoff": (0.05, 5.0), "beta": (0.0, 2.5),
+                  "rot_alpha": (0.05, 1.0), "predict_ms": (0.0, 100.0),
                   "foot_min_cutoff_scale": (0.1, 2.0),
                   "foot_beta_scale": (0.1, 2.0)}
         for k, (lo, hi) in clamps.items():
@@ -349,11 +349,14 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             applied["enabled"] = cfg.enabled
         runtime["config"].save()
         from mlbodytracking.filter.one_euro import TrackerFilterSet
-        runtime["filters"] = (TrackerFilterSet(
+        filters_obj = (TrackerFilterSet(
             min_cutoff=cfg.min_cutoff, beta=cfg.beta,
             rot_base_alpha=cfg.rot_alpha,
             foot_min_cutoff_scale=cfg.foot_min_cutoff_scale,
             foot_beta_scale=cfg.foot_beta_scale) if cfg.enabled else None)
+        runtime["filters"] = filters_obj
+        if runtime.get("pipeline") is not None:
+            runtime["pipeline"].filters = filters_obj
         return {"applied": applied, "saved": True}
 
     @app.post("/api/calib/fov")
@@ -400,6 +403,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             from mlbodytracking.solve.strategies import build_solver
             runtime["solver"] = build_solver(cfg.solve, cfg.anthro,
                                              cfg.solve.strategy)
+            if getattr(cfg, "rig", None) is not None and hasattr(runtime["solver"], "apply_rig_config"):
+                runtime["solver"].apply_rig_config(cfg.rig)
             if runtime.get("pipeline") is not None:
                 runtime["pipeline"].solver = runtime["solver"]
         else:
@@ -409,12 +414,15 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
             runtime["sender"].reconnect(cfg.osc.ip, cfg.osc.port)
             runtime["sender"].send_head = cfg.osc.send_head
             applied.append("osc")
-        if runtime.get("filters") is not None:
-            runtime["filters"] = TrackerFilterSet(
-                min_cutoff=cfg.filt.min_cutoff, beta=cfg.filt.beta,
-                rot_base_alpha=cfg.filt.rot_alpha,
-                foot_min_cutoff_scale=cfg.filt.foot_min_cutoff_scale,
-                foot_beta_scale=cfg.filt.foot_beta_scale)
+        filters_obj = (TrackerFilterSet(
+            min_cutoff=cfg.filt.min_cutoff, beta=cfg.filt.beta,
+            rot_base_alpha=cfg.filt.rot_alpha,
+            foot_min_cutoff_scale=cfg.filt.foot_min_cutoff_scale,
+            foot_beta_scale=cfg.filt.foot_beta_scale) if cfg.filt.enabled else None)
+        runtime["filters"] = filters_obj
+        if runtime.get("pipeline") is not None:
+            runtime["pipeline"].filters = filters_obj
+        if cfg.filt.enabled:
             applied.append("filter")
         return {"reloaded": applied,
                 "note": "camera/model changes need a server restart"}
@@ -536,6 +544,62 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         cfg_app.save()
         return {"osc": cfg_app.osc.enabled,
                 "slimevr": cfg_app.slimevr.enabled, "saved": True}
+
+    @app.get("/api/config/rig")
+    async def config_rig_get():
+        cfg_app = runtime.get("config") if runtime else None
+        if cfg_app is None or getattr(cfg_app, "rig", None) is None:
+            return JSONResponse({"error": "no rig config"}, status_code=503)
+        return cfg_app.rig.to_dict()
+
+    @app.post("/api/config/rig/preset")
+    async def config_rig_preset(request: Request):
+        body = await request.json()
+        preset = (body or {}).get("preset", "vrchat")
+        cfg_app = runtime.get("config") if runtime else None
+        if cfg_app is None:
+            return JSONResponse({"error": "no runtime config"}, status_code=503)
+        if preset not in ("vrchat", "slimevr", "joints", "custom"):
+            return JSONResponse({"error": f"unknown preset {preset!r}"}, status_code=400)
+        cfg_app.rig.apply_preset(preset)
+        solver = runtime.get("solver")
+        if solver is not None and hasattr(solver, "apply_rig_config"):
+            solver.apply_rig_config(cfg_app.rig)
+        elif solver is not None and hasattr(solver, "rig_config"):
+            solver.rig_config = cfg_app.rig
+        cfg_app.save()
+        return cfg_app.rig.to_dict()
+
+    @app.post("/api/config/rig/slot")
+    async def config_rig_slot(request: Request):
+        from mlbodytracking.solve.rig import MountSlot
+        body = await request.json()
+        slot_name = (body or {}).get("slot")
+        if not slot_name:
+            return JSONResponse({"error": "slot name required"}, status_code=400)
+        cfg_app = runtime.get("config") if runtime else None
+        if cfg_app is None:
+            return JSONResponse({"error": "no runtime config"}, status_code=503)
+        existing = cfg_app.rig.slots.get(slot_name, MountSlot(bone="spine"))
+        bone = str(body.get("bone", existing.bone))
+        t = float(body.get("t", existing.t))
+        radius_cm = float(body.get("radius_cm", existing.radius_cm))
+        azimuth_deg = float(body.get("azimuth_deg", existing.azimuth_deg))
+        twist_deg = float(body.get("twist_deg", existing.twist_deg))
+        pitch_deg = float(body.get("pitch_deg", existing.pitch_deg))
+        yaw_deg = float(body.get("yaw_deg", existing.yaw_deg))
+        cfg_app.rig.slots[slot_name] = MountSlot(
+            bone=bone, t=t, radius_cm=radius_cm, azimuth_deg=azimuth_deg,
+            twist_deg=twist_deg, pitch_deg=pitch_deg, yaw_deg=yaw_deg
+        )
+        cfg_app.rig.preset = "custom"
+        solver = runtime.get("solver")
+        if solver is not None and hasattr(solver, "apply_rig_config"):
+            solver.apply_rig_config(cfg_app.rig)
+        elif solver is not None and hasattr(solver, "rig_config"):
+            solver.rig_config = cfg_app.rig
+        cfg_app.save()
+        return cfg_app.rig.to_dict()
 
     _OVERLAY_COLOR_KEYS = ("cam_skel_color", "cam_anchor_color",
                            "cam_floor_color", "iso_skel_color",
@@ -882,7 +946,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         try:
             if detector == "multihmr":
                 est = await asyncio.to_thread(MultiHMRDetector, engine=engine,
-                                              variant=variant)
+                                              variant=variant,
+                                              fov_deg=runtime["config"].solve.fov_deg)
             elif detector == "instanthmr":
                 from mlbodytracking.pose.instanthmr import InstantHMRDetector
 
@@ -923,6 +988,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         if target and cur != target:
             solver_new = await asyncio.to_thread(
                 build_solver, cfg.solve, cfg.anthro, target)
+            if getattr(cfg, "rig", None) is not None and hasattr(solver_new, "apply_rig_config"):
+                solver_new.apply_rig_config(cfg.rig)
             cfg.solve.strategy = target
             runtime["solver"] = solver_new
             if runtime.get("pipeline") is not None:
@@ -952,6 +1019,8 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         try:
             solver_new = await asyncio.to_thread(
                 build_solver, cfg.solve, cfg.anthro, strategy)
+            if getattr(cfg, "rig", None) is not None and hasattr(solver_new, "apply_rig_config"):
+                solver_new.apply_rig_config(cfg.rig)
         except Exception as e:
             return JSONResponse({"error": str(e)[:300]}, status_code=502)
         old = runtime["solver"]
@@ -1094,10 +1163,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 "pose_file": getattr(est, "ckpt_path",
                                      None) and os.path.basename(est.ckpt_path)
                 or getattr(est, "model", cfg.pose.detector),
-                "gate": est.gate_stats() if hasattr(est, "gate_stats") else {
-                    "enabled": cfg.pose.motion_gate_enabled,
-                    "skipped_frames": 0, "frames": 0, "frac": 0.0,
-                    "last_changed_frac": 0.0},
+                "gate": est.gate_stats() if hasattr(est, "gate_stats") else None,
                 "requested_precision": cfg.pose.model_precision,
             } if (pose_worker is not None and cfg is not None
                   and (est := getattr(pose_worker, "estimator", None))) else None),
@@ -1178,6 +1244,10 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                 "connected": False,
             }),
             "overlay": (vars(cfg.overlay) if cfg is not None else None),
+            "skeleton": ((lambda sv: getattr(sv, "last_skeleton", None).to_dict()
+                          if sv is not None and getattr(sv, "last_skeleton", None) is not None
+                          else None)((runtime or {}).get("solver") or solver)),
+            "rig": (cfg.rig.to_dict() if (cfg is not None and getattr(cfg, "rig", None) is not None) else None),
         }
 
     @app.get("/api/status")
