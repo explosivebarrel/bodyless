@@ -1,0 +1,245 @@
+"""Tests for Biomechanical Rig, Cylindrical Tracker Mounting, and Geometric FOV Calibration."""
+
+import numpy as np
+import pytest
+
+from mlbodytracking.config import AppConfig
+from mlbodytracking.solve.calib import calibrate_fov_geom
+from mlbodytracking.solve.contracts import Observation
+from mlbodytracking.solve.mesh_solver import MeshSolver
+from mlbodytracking.solve.rig import (
+    Bone, MountSlot, RigConfig, Skeleton3D, TrackerMounter, build_skeleton_from_world)
+from mlbodytracking.solve.skeleton import (
+    L_ANKLE, L_HIP, L_KNEE, L_SHOULDER, R_ANKLE, R_HIP, R_KNEE, R_SHOULDER)
+
+
+def test_bone_orthonormal_basis():
+    start = np.array([0.0, 0.0, 0.0])
+    end = np.array([0.0, 1.0, 0.0])
+    fwd = np.array([0.0, 0.0, 1.0])
+    bone = Bone.from_endpoints("test_bone", start, end, preferred_forward=fwd)
+
+    assert abs(bone.length - 1.0) < 1e-6
+    # Y is longitudinal axis
+    assert np.allclose(bone.axis_y, [0.0, 1.0, 0.0])
+    # Z is anterior (forward)
+    assert np.allclose(bone.axis_z, [0.0, 0.0, 1.0])
+    # X is lateral (right)
+    assert np.allclose(bone.axis_x, [1.0, 0.0, 0.0])
+    # Basis vectors must be orthogonal
+    assert abs(bone.axis_x @ bone.axis_y) < 1e-6
+    assert abs(bone.axis_y @ bone.axis_z) < 1e-6
+    assert abs(bone.axis_x @ bone.axis_z) < 1e-6
+
+
+def test_mount_slot_cylindrical_coordinates():
+    bone = Bone.from_endpoints("thigh",
+                               start=np.array([0.0, 1.0, 0.0]),
+                               end=np.array([0.0, 0.5, 0.0]),
+                               preferred_forward=np.array([0.0, 0.0, 1.0]),
+                               lateral_hint=np.array([1.0, 0.0, 0.0]))
+
+    # Midpoint, 5cm front (azimuth 0)
+    slot_front = MountSlot(bone="thigh", t=0.5, radius_cm=5.0, azimuth_deg=0.0)
+    pos_f, quat_f = slot_front.compute_pose(bone)
+    # y at midpoint: 1.0 + 0.5*(0.5 - 1.0) = 0.75
+    # z pushed forward by 0.05m
+    assert np.allclose(pos_f, [0.0, 0.75, 0.05], atol=1e-4)
+
+    # Midpoint, 5cm lateral right (azimuth 90)
+    slot_right = MountSlot(bone="thigh", t=0.5, radius_cm=5.0, azimuth_deg=90.0)
+    pos_r, quat_r = slot_right.compute_pose(bone)
+    assert np.allclose(pos_r, [0.05, 0.75, 0.0], atol=1e-4)
+
+
+def test_rig_presets():
+    cfg = RigConfig.default()
+    assert cfg.preset == "vrchat"
+    assert "chest" in cfg.slots
+    assert "hip" in cfg.slots
+    assert "r_foot" in cfg.slots
+    # In VRChat preset, chest is at ~42% of spine (sternum / lower ribcage)
+    assert cfg.slots["chest"].t == pytest.approx(0.42)
+
+    cfg.apply_preset("slimevr")
+    assert cfg.preset == "slimevr"
+    assert cfg.slots["chest"].t == pytest.approx(0.50)
+
+    cfg.apply_preset("joints")
+    assert cfg.preset == "joints"
+    assert cfg.slots["chest"].t == pytest.approx(0.65)
+    assert cfg.slots["hip"].radius_cm == pytest.approx(0.0)
+
+
+def test_build_skeleton_and_mount():
+    world = np.zeros((133, 3))
+    world[5] = [-0.2, 1.4, 2.5]   # l_shoulder
+    world[6] = [0.2, 1.4, 2.5]    # r_shoulder
+    world[11] = [-0.1, 0.9, 2.5]  # l_hip
+    world[12] = [0.1, 0.9, 2.5]   # r_hip
+    world[13] = [-0.1, 0.5, 2.5]  # l_knee
+    world[14] = [0.1, 0.5, 2.5]   # r_knee
+    world[15] = [-0.1, 0.08, 2.5] # l_ankle
+    world[16] = [0.1, 0.08, 2.5]  # r_ankle
+
+    skel = build_skeleton_from_world(world)
+    assert "spine" in skel.bones
+    assert "r_thigh" in skel.bones
+    assert "l_thigh" in skel.bones
+    assert "r_shin" in skel.bones
+    assert "l_shin" in skel.bones
+    assert "r_foot" in skel.bones
+    assert "l_foot" in skel.bones
+
+    cfg = RigConfig.default()
+    trackers = TrackerMounter.mount(skel, cfg)
+    names = [t.name for t in trackers]
+    assert names == ["hip", "chest", "r_foot", "r_ankle", "r_knee",
+                     "l_foot", "l_ankle", "l_knee"]
+    # All tracker positions should be finite and close to 2.5m depth
+    for t in trackers:
+        assert np.isfinite(t.position).all()
+        assert abs(t.position[2] - 2.5) < 0.25
+
+
+def test_geometric_fov_calibration_exact():
+    """Verify closed-form pinhole geometric FOV calibration."""
+    w, h = 1280, 720
+    user_h = 1.75
+    cam_h = 1.2
+    pitch = 0.0
+    dist = 2.35
+    true_fov = 85.0
+
+    fx = (w / 2.0) / np.tan(np.radians(true_fov / 2.0))
+    fy = fx
+    cy = h / 2.0
+
+    # Theoretical pixel rows for shoulders and ankles
+    y_sh = 0.80 * user_h   # 1.40 m -> relative to cam 1.2: +0.20 m -> yc = -0.20
+    y_ank = 0.04 * user_h  # 0.07 m -> relative to cam 1.2: -1.13 m -> yc = +1.13
+    v_sh = cy + fy * (-0.20 / dist)
+    v_ank = cy + fy * (1.13 / dist)
+
+    k2d = np.zeros((133, 2))
+    k2d[5] = (600, v_sh)
+    k2d[6] = (680, v_sh)
+    k2d[15] = (620, v_ank)
+    k2d[16] = (660, v_ank)
+    # Hips midpoint
+    y_hip = 0.52 * user_h
+    v_hip = cy + fy * (-(y_hip - cam_h) / dist)
+    k2d[11] = (620, v_hip)
+    k2d[12] = (660, v_hip)
+
+    res = calibrate_fov_geom(k2d, w, h, anchor_dist_m=dist, user_height_m=user_h,
+                             cam_height_m=cam_h, cam_pitch_deg=pitch)
+    assert "error" not in res
+    assert abs(res["fov_deg"] - true_fov) < 0.2
+    assert res["method"] == "geometric"
+
+    # Multi-click stability: repeat 5 times, result MUST NOT change
+    for _ in range(5):
+        r = calibrate_fov_geom(k2d, w, h, anchor_dist_m=dist, user_height_m=user_h,
+                               cam_height_m=cam_h, cam_pitch_deg=pitch)
+        assert abs(r["fov_deg"] - true_fov) < 0.2
+
+
+def test_rig_api_endpoints(tmp_path):
+    from starlette.testclient import TestClient
+    from mlbodytracking.server.app import create_app
+    from mlbodytracking.solve.strategies import build_solver
+    from tests.test_server import MockCamera
+
+    cfg_file = str(tmp_path / "config.json")
+    cfg = AppConfig.load(cfg_file)
+    cfg.save()
+
+    from mlbodytracking.capture.source import SourceHub
+    solver = build_solver(cfg.solve, cfg.anthro, "mesh")
+    cam = SourceHub(MockCamera())
+    runtime = {
+        "config": cfg,
+        "solver": solver,
+        "camera": cam,
+        "filters": None,
+        "sender": None,
+        "telemetry": None,
+        "pattern": None,
+    }
+    app = create_app(cam, cfg.camera, pose_worker=None, solver=solver, runtime=runtime)
+    client = TestClient(app)
+
+    # 1. GET /api/config/rig
+    res = client.get("/api/config/rig")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["preset"] == "vrchat"
+    assert "chest" in data["slots"]
+
+    # 2. POST /api/config/rig/preset
+    res = client.post("/api/config/rig/preset", json={"preset": "slimevr"})
+    assert res.status_code == 200
+    assert res.json()["preset"] == "slimevr"
+    assert res.json()["slots"]["chest"]["t"] == 0.5
+
+    # 3. POST /api/config/rig/slot
+    res = client.post("/api/config/rig/slot", json={
+        "slot": "chest", "bone": "spine", "t": 0.45, "radius_cm": 6.5, "azimuth_deg": 10.0
+    })
+    assert res.status_code == 200
+    assert res.json()["preset"] == "custom"
+    assert res.json()["slots"]["chest"]["t"] == 0.45
+    assert res.json()["slots"]["chest"]["radius_cm"] == 6.5
+
+    # 4. Status contains skeleton and rig
+    status_res = client.get("/api/status")
+    assert status_res.status_code == 200
+    st = status_res.json()
+    assert "rig" in st
+    assert st["rig"]["preset"] == "custom"
+
+
+def test_standing_tpose_trackers_mounted_on_front_side():
+    from scipy.spatial.transform import Rotation as Rot
+
+    # Standing person facing camera at z = 2.50
+    # Left side on image-right (+X), Right side on image-left (-X)
+    world = np.zeros((133, 3))
+    world[5] = [0.2, 1.4, 2.5]    # l_shoulder (+X)
+    world[6] = [-0.2, 1.4, 2.5]   # r_shoulder (-X)
+    world[11] = [0.1, 0.9, 2.5]   # l_hip (+X)
+    world[12] = [-0.1, 0.9, 2.5]  # r_hip (-X)
+    world[13] = [0.1, 0.5, 2.5]   # l_knee (+X)
+    world[14] = [-0.1, 0.5, 2.5]  # r_knee (-X)
+    world[15] = [0.1, 0.08, 2.5]  # l_ankle (+X)
+    world[16] = [-0.1, 0.08, 2.5] # r_ankle (-X)
+
+    skel = build_skeleton_from_world(world)
+    cfg = RigConfig.default()  # vrchat preset
+    trackers = {t.name: t for t in TrackerMounter.mount(skel, cfg)}
+
+    # 1. Front-side placement: all anterior trackers must be at Z < 2.50 (closer to camera than skeleton)
+    assert trackers["chest"].position[2] < 2.48
+    assert trackers["hip"].position[2] < 2.48
+    assert trackers["r_knee"].position[2] < 2.48
+    assert trackers["l_knee"].position[2] < 2.48
+    assert trackers["r_ankle"].position[2] < 2.48
+    assert trackers["l_ankle"].position[2] < 2.48
+    assert trackers["r_foot"].position[2] < 2.48
+
+    # 2. Foot tracker must sit above the ankle height on the shoe instep
+    assert trackers["r_foot"].position[1] > 0.08
+    assert trackers["l_foot"].position[1] > 0.08
+
+    # 3. Orientations: forward column (col 2) must point towards camera ([0, 0, -1])
+    # and up column (col 1) must point cranial ([0, 1, 0])
+    for name, t in trackers.items():
+        mat = Rot.from_quat(t.quat_xyzw).as_matrix()
+        assert abs(np.linalg.det(mat) - 1.0) < 1e-4
+        if not name.endswith("_foot"):
+            assert mat[2, 2] < -0.8, f"{name} forward should face -Z"
+            assert mat[1, 1] > 0.8, f"{name} up should point +Y"
+        else:
+            assert mat[2, 2] < -0.8, f"{name} forward should face towards toes"
+            assert mat[1, 1] > 0.7, f"{name} up should point out of laces"
