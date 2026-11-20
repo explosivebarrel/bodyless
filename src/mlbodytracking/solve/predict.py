@@ -12,8 +12,8 @@ from scipy.spatial.transform import Rotation
 
 from .skeleton import TrackerPose
 
-MAX_HORIZON_S = 0.05      # never predict further than 50 ms ahead
-MAX_SHIFT_M = 0.15        # clamp per-frame extrapolated displacement
+MAX_HORIZON_S = 0.10      # never predict further than 100 ms ahead
+MAX_SHIFT_M = 0.25        # clamp per-frame extrapolated displacement
 MAX_ANG_VEL = 8.0         # rad/s sanity cap (a spin faster than this is noise)
 
 

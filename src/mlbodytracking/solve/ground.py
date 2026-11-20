@@ -60,9 +60,11 @@ class FootGroundConstraint:
 
     def apply(self, trackers, t: float) -> None:
         hip_yaw = None
+        hip_y = None
         for tr in trackers:
             if tr.name == "hip":
                 hip_yaw = float(R.from_quat(tr.quat_xyzw).as_euler("xyz")[1])
+                hip_y = float(tr.position[1])
                 break
         for tr in trackers:
             if not tr.name.endswith("_foot"):
@@ -99,12 +101,14 @@ class FootGroundConstraint:
 
             if not st.planted:
                 # in-air foot: clamp yaw to the hip yaw (the foot cannot
-                # spin freely relative to the body)
+                # spin freely relative to the body). When sitting on the floor
+                # (hip_y < 0.55 m) or folding legs (lotus), relax clamp to 85°
+                # so the natural cross-legged angle is not fought.
                 if hip_yaw is not None:
+                    clamp = 85.0 if (hip_y is not None and hip_y < 0.55) else self.yaw_clamp_deg
                     e = R.from_quat(np.asarray(tr.quat_xyzw, dtype=float)) \
                         .as_euler("xyz")
-                    e[1] = float(np.clip(e[1], hip_yaw - self.yaw_clamp_deg,
-                                         hip_yaw + self.yaw_clamp_deg))
+                    e[1] = float(np.clip(e[1], hip_yaw - clamp, hip_yaw + clamp))
                     tr.quat_xyzw = R.from_euler("xyz", e).as_quat()
                 continue
 

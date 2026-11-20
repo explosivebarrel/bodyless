@@ -25,40 +25,45 @@ log = logging.getLogger(__name__)
 
 
 def mirror_tracker(t: TrackerPose) -> TrackerPose:
-    """Mirror the tracker across the camera's YZ plane (x -> -x). A mirror
-    is an improper transform: position x flips, the quaternion becomes the
-    conjugated rotation (qx, -qy, -qz, qw) = (M R M) with M = diag(-1,1,1)."""
+    """Mirror the tracker across the camera's YZ plane (x -> -x).
+    Position x flips, rotations conjugate, and left/right tracker roles
+    swap (r_foot <-> l_foot) so humanoid avatar limbs do not cross in VRChat."""
     q = np.asarray(t.quat_xyzw, dtype=float)
-    return TrackerPose(t.name,
+    name = t.name
+    if name.startswith("r_"):
+        name = "l_" + name[2:]
+    elif name.startswith("l_"):
+        name = "r_" + name[2:]
+    return TrackerPose(name,
                        np.array([-t.position[0], t.position[1],
                                  t.position[2]]),
                        np.array([q[0], -q[1], -q[2], q[3]]))
 
 
 def undo_yaw(trackers: list, yaw_deg: float,
-             rotates_position: bool) -> list:
+             rotates_position: bool,
+             rotates_quats: bool | None = None) -> list:
     """Undo the solver's yaw calibration: SlimeVR aligns the world to the
     HMD with its own Full Reset, so this path wants RAW camera-frame data.
     With yaw_rotates_position=False (skeleton solver) positions are rotated
-    around the hip but quats stay raw — feeding that MIX to bone_rotation()
-    (which reads positions and quats together) scrambled the legs whenever
-    the yaw calibration was non-zero (the 'calibrated yaw = pizdets'
-    report). The OSC path keeps the calibrated yaw (avatar faces away from
-    the camera there — that calibration exists FOR OSC)."""
+    around the hip. If rotates_quats is True (Rig active or mesh/kinematic),
+    quaternions were also yaw-rotated and must be un-rotated."""
     if not trackers or yaw_deg == 0.0:
         return trackers
     inv = Rot.from_euler("y", -yaw_deg)
+    if rotates_quats is None:
+        rotates_quats = rotates_position
     if rotates_position:
         return [TrackerPose(
                     t.name, inv.apply(t.position),
-                    (inv * Rot.from_quat(t.quat_xyzw)).as_quat())
+                    (inv * Rot.from_quat(t.quat_xyzw)).as_quat() if rotates_quats else t.quat_xyzw)
                 for t in trackers]
     hip = next((t for t in trackers if t.name == "hip"), None)
     if hip is None:
         return trackers
     return [TrackerPose(
                 t.name, hip.position + inv.apply(t.position - hip.position),
-                t.quat_xyzw)
+                (inv * Rot.from_quat(t.quat_xyzw)).as_quat() if rotates_quats else t.quat_xyzw)
             for t in trackers]
 
 
@@ -94,8 +99,23 @@ class Pipeline:
         if obs.keypoints is None and obs.world_pts is None:
             stats["gate"] = "no_person"
             if self.telemetry is not None:
-                self.telemetry.record({"detected": False,
-                                       "gate": "no_person"})
+                frame_ts = getattr(obs, "frame_ts", None)
+                e2e_ms = round(max((time.time() - frame_ts) * 1000, 0.0), 1) if frame_ts is not None else None
+                if e2e_ms is not None:
+                    stats["e2e_ms"] = e2e_ms
+                self.telemetry.record({
+                    "seq": stats.get("seq", 0),
+                    "t": round(now, 3),
+                    "detected": False,
+                    "gate": "no_person",
+                    "queue_ms": stats.get("queue_ms"),
+                    "det_ms": stats.get("det_ms"),
+                    "pose_ms": stats.get("pose_ms"),
+                    "infer_ms": stats.get("infer_ms"),
+                    "draw_ms": stats.get("draw_ms"),
+                    "e2e_ms": e2e_ms,
+                    "trackers_sent": 0,
+                })
             return []
 
         t0 = time.perf_counter()
@@ -160,8 +180,8 @@ class Pipeline:
                 # raw camera-frame data: SlimeVR does its own world
                 # alignment (Full Reset vs HMD)
                 feed = undo_yaw(feed, yaw,
-                                getattr(self.solver, "yaw_rotates_position",
-                                        True))
+                                getattr(self.solver, "yaw_rotates_position", True),
+                                getattr(self.solver, "yaw_rotates_quats", True))
             self.slimevr.update(feed, time.time())
             slimevr_ms = (time.perf_counter() - t_sl) * 1000
 
@@ -178,9 +198,13 @@ class Pipeline:
 
         if self.telemetry is not None:
             rec = {"body_score": stats.get("body_score"),
+                   "queue_ms": stats.get("queue_ms"),
+                   "det_ms": stats.get("det_ms"),
+                   "pose_ms": stats.get("pose_ms"),
                    "infer_ms": stats.get("infer_ms"),
                    "solve_ms": stats.get("solve_ms"),
                    "filt_ms": stats.get("filt_ms"),
+                   "draw_ms": stats.get("draw_ms"),
                    "osc_ms": stats.get("osc_ms"),
                    "steamvr_ms": stats.get("steamvr_ms"),
                    "slimevr_ms": stats.get("slimevr_ms"),

@@ -50,11 +50,13 @@ def _norm(v: np.ndarray) -> np.ndarray:
 class KinematicSolver(SolverStrategy):
     # place() yaw-rotates every emitted position (hip included)
     yaw_rotates_position = True
+    yaw_rotates_quats = True
     strategy = "kinematic"
 
     def __init__(self, segments_m: dict, user_height_m: float = 1.75,
                  fallback_depth_m: float = 2.5, slew_mps: float = 1.2,
-                 kin_z_prior: float = 0.2, kin_flip_deg: float = 25.0):
+                 kin_z_prior: float = 0.2, kin_flip_deg: float = 25.0,
+                 fov_deg: float = 113.0, rig_config=None):
         self.segments_m = dict(segments_m)
         self.user_height_m = user_height_m
         self.fallback_depth_m = fallback_depth_m
@@ -62,7 +64,7 @@ class KinematicSolver(SolverStrategy):
         self.slew_mps = slew_mps
         # status-payload compatible fields (the web UI reads the same solve
         # block for every strategy)
-        self.fov_deg = 113.0
+        self.fov_deg = fov_deg
         self.depth_mode = "body_size"
         self.camera_height_m = 1.2
         self.camera_pitch_deg = 0.0
@@ -79,8 +81,19 @@ class KinematicSolver(SolverStrategy):
                              slew_mps=slew_mps)
         self._bend: dict[str, float] = {}       # joint -> last bend sign (+1/-1)
         self.last_metric: np.ndarray | None = None
+        self.last_skeleton = None
+        self._rig = None
+        if rig_config is not None:
+            self.apply_rig_config(rig_config)
         self.scale_m = 1.0
         self.yaw_offset_deg = 0.0
+
+    def apply_rig_config(self, rig_cfg) -> None:
+        if rig_cfg is None:
+            self._rig = None
+            return
+        from mlbodytracking.solve.rig import RigModel
+        self._rig = RigModel(rig_cfg)
 
     @property
     def hip_height_eff(self) -> float:
@@ -90,23 +103,27 @@ class KinematicSolver(SolverStrategy):
         return leg + 0.039 * self.user_height_m
 
     @classmethod
-    def from_config(cls, cfg_solve, anthro):
+    def from_config(cls, cfg_solve, anthro, rig_config=None):
         return cls(segments_m=dict(anthro.segments_m),
                    user_height_m=cfg_solve.user_height_m,
                    fallback_depth_m=cfg_solve.hip_depth_m,
                    slew_mps=cfg_solve.depth_slew_mps,
                    kin_z_prior=cfg_solve.kin_z_prior,
-                   kin_flip_deg=cfg_solve.kin_flip_deg)
+                   kin_flip_deg=cfg_solve.kin_flip_deg,
+                   fov_deg=getattr(cfg_solve, "fov_deg", 113.0),
+                   rig_config=rig_config)
 
     def reset(self) -> None:
         self._dv.reset()
         self._bend.clear()
         self.last_metric = None
+        self.last_skeleton = None
 
     def apply_config(self, cfg) -> None:
         self.user_height_m = cfg.user_height_m
         self.fallback_depth_m = cfg.hip_depth_m
         self.slew_mps = cfg.depth_slew_mps
+        self.fov_deg = getattr(cfg, "fov_deg", self.fov_deg)
         self.kin_z_prior = getattr(cfg, "kin_z_prior", self.kin_z_prior)
         self.kin_flip_deg = getattr(cfg, "kin_flip_deg", self.kin_flip_deg)
         self.scale_m = cfg.scale_m
@@ -184,7 +201,7 @@ class KinematicSolver(SolverStrategy):
             return []
         k3 = obs.keypoints
         w, h = obs.frame_w, obs.frame_h
-        fov = 113.0  # TODO(single-source): from config via apply_config
+        fov = self.fov_deg
         pri = _anthro_priors(self.user_height_m)
         seg = self.segments_m
         leg = float(seg.get("leg") or pri["leg"])
@@ -260,6 +277,8 @@ class KinematicSolver(SolverStrategy):
         for i, p in pts.items():
             metric[i] = p
         self.last_metric = metric
+        from mlbodytracking.solve.rig import build_skeleton_from_world
+        self.last_skeleton = build_skeleton_from_world(metric)
 
         y_rot = math.radians(self.yaw_offset_deg)
         c, s = math.cos(y_rot), math.sin(y_rot)
@@ -271,9 +290,14 @@ class KinematicSolver(SolverStrategy):
                 pos = hip_world + (pos - hip_world) * self.scale_m
             pos = np.array([c * pos[0] + s * pos[2], pos[1],
                             -s * pos[0] + c * pos[2]])
-            q = R.from_matrix(np.asarray(quat))
+            q = R.from_quat(quat) if len(quat) == 4 else R.from_matrix(np.asarray(quat))
             q = R.from_euler("y", self.yaw_offset_deg) * q
             return TrackerPose(name, pos, q.as_quat())
+
+        if self._rig is not None and self.last_skeleton is not None:
+            rig_trackers = self._rig.compute_trackers(self.last_skeleton)
+            return [place(t.name, t.position, t.quat_xyzw, absolute=(t.name == "hip"))
+                    for t in rig_trackers]
 
         out = []
         torso_vec = _norm(shoulders - hip_world)

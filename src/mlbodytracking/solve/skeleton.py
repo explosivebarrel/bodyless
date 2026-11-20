@@ -77,6 +77,10 @@ class SkeletonSolver:
     # yaw calibration rotates only the limb OFFSETS around the hip; the hip
     # position itself stays in the camera frame (the rig pivots in place)
     yaw_rotates_position = False
+
+    @property
+    def yaw_rotates_quats(self) -> bool:
+        return self._rig is not None
     def __init__(self, fov_deg: float = 113.0,
                  camera_height_m: float = 1.2, camera_pitch_deg: float = 0.0,
                  camera_roll_deg: float = 0.0,
@@ -91,7 +95,13 @@ class SkeletonSolver:
                  segment_lens_m: dict | None = None,
                  ground_constraint: bool = True,
                  dz_gain: float = 1.0,
-                 leg_dz_gain: float = 1.0, leg_dz_max_m: float = 0.4):
+                 leg_dz_gain: float = 1.0, leg_dz_max_m: float = 0.4,
+                 rig_config=None):
+        self.rig_config = rig_config
+        self.last_skeleton = None
+        self.last_k2d = None
+        self.last_frame_w = None
+        self.last_frame_h = None
         self.fov_deg = fov_deg
         self.camera_height_m = camera_height_m
         self.camera_pitch_deg = camera_pitch_deg
@@ -216,6 +226,10 @@ class SkeletonSolver:
 
     def solve_obs(self, obs) -> list:
         """SolverStrategy adapter: solve() from an Observation."""
+        if obs is None or obs.keypoints is None or obs.k2d is None:
+            return []
+        if getattr(obs, "body_score", None) is not None and obs.body_score < 0.25:
+            return []
         return self.solve(obs.keypoints, obs.k2d, obs.frame_w, obs.frame_h)
 
     # ---- geometry helpers -------------------------------------------------
@@ -236,6 +250,22 @@ class SkeletonSolver:
         (px = torso_m * fx / distance). Auto-compensates any camera zoom —
         the fov_deg guess (113 for the ultrawide at zoom 0.6) is replaced
         by a measurement."""
+        if self.last_k2d is not None and len(self.last_k2d) >= 17:
+            from mlbodytracking.solve.calib import calibrate_fov_geom
+            res = calibrate_fov_geom(
+                k2d=self.last_k2d,
+                frame_w=self.last_frame_w or (self._last_frame_w or 1280),
+                frame_h=self.last_frame_h or 720,
+                anchor_dist_m=distance_m,
+                user_height_m=self.user_height_m,
+                cam_height_m=self.camera_height_m,
+                cam_pitch_deg=self.camera_pitch_deg
+            )
+            if "error" not in res:
+                self.fov_deg = res["fov_deg"]
+                self._torso_px_hist.clear()
+                return res
+
         px, w = self._last_torso_px, self._last_frame_w
         samples = [s for s in self._torso_px_hist if s >= 12]
         if len(samples) >= 10:
@@ -361,6 +391,13 @@ class SkeletonSolver:
         shoulder_mid = (pts[L_SHOULDER] + pts[R_SHOULDER]) / 2.0
         self.last_metric = pts
         self.last_hip_mid = hip_world.copy()
+        self.last_k2d = k2.copy() if k2 is not None else None
+        self.last_frame_w = frame_w
+        self.last_frame_h = frame_h
+
+        from mlbodytracking.solve.rig import build_skeleton_from_world, TrackerMounter
+        skeleton = build_skeleton_from_world(pts)
+        self.last_skeleton = skeleton
 
         # torso vector, median-filtered and pitch-clamped: RTMW3D shoulder z
         # is noisy per frame, which swung the chest forward and back like
@@ -385,79 +422,94 @@ class SkeletonSolver:
 
         out: list[TrackerPose] = []
 
-        # hips
-        hips_rot = _rot_from_triad(pts[R_HIP] - pts[L_HIP], torso)
-        out.append(TrackerPose("hip", hip_world.copy(),
-                               R.from_matrix(hips_rot).as_quat()))
+        if self.rig_config is not None:
+            raw_trackers = TrackerMounter.mount(skeleton, self.rig_config)
+            for t in raw_trackers:
+                if t.name == "hip":
+                    p = hip_world.copy()
+                else:
+                    v = (t.position - hip_world) * self.scale_m
+                    n = np.linalg.norm(v)
+                    if n > self.max_offset_m:
+                        v = v / n * self.max_offset_m
+                    p = hip_world + _yaw_rot(v)
+                q = R.from_quat(t.quat_xyzw)
+                q = R.from_euler("y", self.yaw_offset_deg) * q
+                out.append(TrackerPose(t.name, p, q.as_quat()))
+        else:
+            # hips
+            hips_rot = _rot_from_triad(pts[R_HIP] - pts[L_HIP], torso)
+            out.append(TrackerPose("hip", hip_world.copy(),
+                                   R.from_matrix(hips_rot).as_quat()))
 
-        # chest: sternum — 65% of the way UP from hips to shoulders
-        chest_pos = hip_world + _yaw_rot(torso * 0.65 * self.scale_m)
-        n = np.linalg.norm(chest_pos - hip_world)
-        if n > self.max_offset_m:
-            chest_pos = hip_world + (chest_pos - hip_world) / n * self.max_offset_m
-        chest_rot = _rot_from_triad(pts[R_SHOULDER] - pts[L_SHOULDER], torso)
-        out.append(TrackerPose("chest", chest_pos,
-                               R.from_matrix(chest_rot).as_quat()))
+            # chest: sternum — 65% of the way UP from hips to shoulders
+            chest_pos = hip_world + _yaw_rot(torso * 0.65 * self.scale_m)
+            n = np.linalg.norm(chest_pos - hip_world)
+            if n > self.max_offset_m:
+                chest_pos = hip_world + (chest_pos - hip_world) / n * self.max_offset_m
+            chest_rot = _rot_from_triad(pts[R_SHOULDER] - pts[L_SHOULDER], torso)
+            out.append(TrackerPose("chest", chest_pos,
+                                   R.from_matrix(chest_rot).as_quat()))
 
-        # feet: position = ankle, rotation derived from stable leg plane
-        # (eliminates spinning caused by 5px heel-toe noise!)
-        feet = ((R_ANKLE, R_KNEE, R_HIP, "r_foot"),
-                (L_ANKLE, L_KNEE, L_HIP, "l_foot"))
-        if self.swap_feet:
-            feet = tuple(reversed(feet))
-        for ankle_i, knee_i, hip_i, name in feet:
-            y_shin = _unit(pts[knee_i] - pts[ankle_i])  # shin vector (up)
-            leg_vec = _unit(pts[hip_i] - pts[ankle_i])
-            z_lat = np.cross(leg_vec, y_shin)
-            if np.linalg.norm(z_lat) < 1e-4:
-                z_lat = _unit(pts[R_HIP] - pts[L_HIP])
-            z_lat = _unit(z_lat)
-            x_fwd = _unit(np.cross(y_shin, z_lat))      # forward along knee bend plane
-            foot_rot = np.vstack((x_fwd, y_shin, z_lat)).T
-            out.append(TrackerPose(name, hip_world + off(ankle_i),
-                                   R.from_matrix(foot_rot).as_quat()))
+            # feet: position = ankle, rotation derived from stable leg plane
+            # (eliminates spinning caused by 5px heel-toe noise!)
+            feet = ((R_ANKLE, R_KNEE, R_HIP, "r_foot"),
+                    (L_ANKLE, L_KNEE, L_HIP, "l_foot"))
+            if self.swap_feet:
+                feet = tuple(reversed(feet))
+            for ankle_i, knee_i, hip_i, name in feet:
+                y_shin = _unit(pts[knee_i] - pts[ankle_i])  # shin vector (up)
+                leg_vec = _unit(pts[hip_i] - pts[ankle_i])
+                z_lat = np.cross(leg_vec, y_shin)
+                if np.linalg.norm(z_lat) < 1e-4:
+                    z_lat = _unit(pts[R_HIP] - pts[L_HIP])
+                z_lat = _unit(z_lat)
+                x_fwd = _unit(np.cross(y_shin, z_lat))      # forward along knee bend plane
+                foot_rot = np.vstack((x_fwd, y_shin, z_lat)).T
+                out.append(TrackerPose(name, hip_world + off(ankle_i),
+                                       R.from_matrix(foot_rot).as_quat()))
 
-        # knees: position = knee joint, rotation from the leg plane
-        knees = ((R_HIP, R_KNEE, R_ANKLE, "r_knee"),
-                 (L_HIP, L_KNEE, L_ANKLE, "l_knee"))
-        lateral = _unit(pts[R_HIP] - pts[L_HIP])    # body lateral (right)
-        for hip_i, knee_i, ankle_i, name in knees:
-            y = _unit(pts[knee_i] - pts[ankle_i])
-            w = _unit(pts[hip_i] - pts[ankle_i])
-            z = np.cross(w, y)
-            if np.linalg.norm(z) < 1e-4:
-                # straight leg: the knee plane degenerates — fall back to
-                # the hip line so the triad stays in the same family as the
-                # bent path (a 90 deg flip here swung the knee sideways
-                # every time the leg straightened)
-                z = lateral
-            z = _unit(z - (z @ y) * y)
-            x = _unit(np.cross(y, z))
-            knee_rot = np.vstack((x, y, z)).T
-            out.append(TrackerPose(name, hip_world + off(knee_i),
-                                   R.from_matrix(knee_rot).as_quat()))
-
-        # ankles (lower leg): SlimeVR's x8 "Enhanced Core Set" slot — same
-        # joint as the foot tracker, orientation follows the shin. VRChat has
-        # no ankle role; these ride only to SlimeVR/SteamVR (OSC drops them).
-        # Degenerate geometry (missing/overlapping landmarks) must never
-        # crash the pipeline: fall back to identity.
-        ankles = ((R_KNEE, R_ANKLE, "r_ankle"),
-                  (L_KNEE, L_ANKLE, "l_ankle"))
-        for knee_i, ankle_i, name in ankles:
-            ankle_rot = np.eye(3)
-            try:
+            # knees: position = knee joint, rotation from the leg plane
+            knees = ((R_HIP, R_KNEE, R_ANKLE, "r_knee"),
+                     (L_HIP, L_KNEE, L_ANKLE, "l_knee"))
+            lateral = _unit(pts[R_HIP] - pts[L_HIP])    # body lateral (right)
+            for hip_i, knee_i, ankle_i, name in knees:
                 y = _unit(pts[knee_i] - pts[ankle_i])
-                z = _unit(lateral - (lateral @ y) * y)
-                x = _unit(np.cross(y, z))    # posterior: same triad family
-                cand = np.vstack((x, y, z)).T  # as the foot/knee emitters
-                if np.isfinite(cand).all() \
-                        and np.linalg.det(cand) > 0.9:
-                    ankle_rot = cand
-            except Exception:
-                pass
-            out.append(TrackerPose(name, hip_world + off(ankle_i),
-                                   R.from_matrix(ankle_rot).as_quat()))
+                w = _unit(pts[hip_i] - pts[ankle_i])
+                z = np.cross(w, y)
+                if np.linalg.norm(z) < 1e-4:
+                    # straight leg: the knee plane degenerates — fall back to
+                    # the hip line so the triad stays in the same family as the
+                    # bent path (a 90 deg flip here swung the knee sideways
+                    # every time the leg straightened)
+                    z = lateral
+                z = _unit(z - (z @ y) * y)
+                x = _unit(np.cross(y, z))
+                knee_rot = np.vstack((x, y, z)).T
+                out.append(TrackerPose(name, hip_world + off(knee_i),
+                                       R.from_matrix(knee_rot).as_quat()))
+
+            # ankles (lower leg): SlimeVR's x8 "Enhanced Core Set" slot — same
+            # joint as the foot tracker, orientation follows the shin. VRChat has
+            # no ankle role; these ride only to SlimeVR/SteamVR (OSC drops them).
+            # Degenerate geometry (missing/overlapping landmarks) must never
+            # crash the pipeline: fall back to identity.
+            ankles = ((R_KNEE, R_ANKLE, "r_ankle"),
+                      (L_KNEE, L_ANKLE, "l_ankle"))
+            for knee_i, ankle_i, name in ankles:
+                ankle_rot = np.eye(3)
+                try:
+                    y = _unit(pts[knee_i] - pts[ankle_i])
+                    z = _unit(lateral - (lateral @ y) * y)
+                    x = _unit(np.cross(y, z))    # posterior: same triad family
+                    cand = np.vstack((x, y, z)).T  # as the foot/knee emitters
+                    if np.isfinite(cand).all() \
+                            and np.linalg.det(cand) > 0.9:
+                        ankle_rot = cand
+                except Exception:
+                    pass
+                out.append(TrackerPose(name, hip_world + off(ankle_i),
+                                       R.from_matrix(ankle_rot).as_quat()))
 
         if self.flip_x:
             # mirror positions and rotations across the YZ plane. Rotations

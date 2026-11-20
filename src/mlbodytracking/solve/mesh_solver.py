@@ -21,6 +21,8 @@ from scipy.spatial.transform import Rotation as R
 from mlbodytracking.solve.contracts import Observation, SolverStrategy
 from mlbodytracking.solve.ground import FootGroundConstraint
 from mlbodytracking.solve.kinematic import _norm
+from mlbodytracking.solve.rig import (
+    RigConfig, Skeleton3D, TrackerMounter, build_skeleton_from_world)
 from mlbodytracking.solve.skeleton import (
     L_ANKLE, L_HIP, L_KNEE, L_SHOULDER, R_ANKLE, R_HIP, R_KNEE, R_SHOULDER,
     TrackerPose, _rot_from_triad)
@@ -29,17 +31,22 @@ from mlbodytracking.solve.skeleton import (
 class MeshSolver(SolverStrategy):
     # place() yaw-rotates every emitted position (hip included)
     yaw_rotates_position = True
+    yaw_rotates_quats = True
     strategy = "mesh"
 
     def __init__(self, yaw_offset_deg: float = 0.0, scale_m: float = 1.0,
                  max_offset_m: float = 1.5, ground_constraint: bool = True,
                  user_height_m: float = 1.75, fov_deg: float = 113.0,
-                 hip_y_offset_m: float = 0.0):
+                 hip_y_offset_m: float = 0.0,
+                 rig_config: RigConfig | None = None):
         self.yaw_offset_deg = yaw_offset_deg
         self.scale_m = scale_m
         self.max_offset_m = max_offset_m
         self.ground_constraint = ground_constraint
         self.hip_y_offset = hip_y_offset_m   # calibrated floor alignment
+        self.rig_config: RigConfig = rig_config if rig_config is not None else RigConfig.default()
+        self.last_skeleton: Skeleton3D | None = None
+        self.last_obs: Observation | None = None
         self.segments_m: dict = {}
         # status-payload compatible fields (the web UI reads the same solve
         # block for every strategy — missing fields crash /api/status).
@@ -61,7 +68,7 @@ class MeshSolver(SolverStrategy):
         self._last_frame_w: int | None = None
 
     @classmethod
-    def from_config(cls, cfg_solve, anthro):
+    def from_config(cls, cfg_solve, anthro, rig_cfg: RigConfig | None = None):
         s = cls(yaw_offset_deg=cfg_solve.yaw_offset_deg,
                 scale_m=cfg_solve.scale_m,
                 max_offset_m=cfg_solve.max_offset_m,
@@ -69,10 +76,14 @@ class MeshSolver(SolverStrategy):
                                           "ground_constraint", True),
                 user_height_m=cfg_solve.user_height_m,
                 fov_deg=cfg_solve.fov_deg,
-                hip_y_offset_m=getattr(cfg_solve, "hip_y_offset_m", 0.0))
+                hip_y_offset_m=getattr(cfg_solve, "hip_y_offset_m", 0.0),
+                rig_config=rig_cfg)
         s.segments_m = dict(getattr(anthro, "segments_m", {}) or {})
         s.apply_camera_geometry(cfg_solve)
         return s
+
+    def apply_rig_config(self, rig_cfg: RigConfig) -> None:
+        self.rig_config = rig_cfg
 
     @property
     def hip_height_eff(self) -> float:
@@ -99,11 +110,25 @@ class MeshSolver(SolverStrategy):
         self.hip_depth_m = cfg.hip_depth_m
 
     def calibrate_fov(self, distance_m: float) -> dict:
-        """FOV from a known distance: the mesh regressor's pelvis depth is
-        proportional to the focal it was given (Z = f * L_real / px), so
-        the depth error at a known distance pins the true focal. Same
-        assumption as the keypoint path (the model's metric is trusted),
-        but no pixel measuring needed — depth comes from the model itself."""
+        """FOV from a known distance: closed-form pinhole geometric calculation
+        when 2D landmarks are available; fallback to pelvis depth when only 3D mesh
+        points exist."""
+        if self.last_obs is not None and self.last_obs.k2d is not None and len(self.last_obs.k2d) >= 17:
+            from mlbodytracking.solve.calib import calibrate_fov_geom
+            res = calibrate_fov_geom(
+                k2d=self.last_obs.k2d,
+                frame_w=self.last_obs.frame_w or (self._last_frame_w or 1280),
+                frame_h=self.last_obs.frame_h or 720,
+                anchor_dist_m=distance_m,
+                user_height_m=self.user_height_m,
+                cam_height_m=(self.camera_height_m or 1.2),
+                cam_pitch_deg=(self.camera_pitch_deg or 0.0)
+            )
+            if "error" not in res:
+                self.fov_deg = res["fov_deg"]
+                self._z_hist.clear()
+                return res
+
         w = self._last_frame_w
         zs = [z for z in self._z_hist if z > 0.3]
         if w is None or not zs:
@@ -159,6 +184,12 @@ class MeshSolver(SolverStrategy):
         world[:, 1] *= -1.0
         world[:, 1] += (self.camera_height_m or 0.0) + self.hip_y_offset
         self.last_metric = world
+        self.last_obs = obs
+        self._last_frame_w = obs.frame_w
+
+        skeleton = build_skeleton_from_world(world)
+        self.last_skeleton = skeleton
+
         pts = {
             "l_shoulder": world[L_SHOULDER], "r_shoulder": world[R_SHOULDER],
             "l_hip": world[L_HIP], "r_hip": world[R_HIP],
@@ -187,38 +218,44 @@ class MeshSolver(SolverStrategy):
             pos = np.array([c * pos[0] + s * pos[2], pos[1],
                             -s * pos[0] + c * pos[2]])
             if quat is not None:
-                q = R.from_matrix(np.asarray(quat))
+                q = R.from_quat(quat) if len(quat) == 4 else R.from_matrix(np.asarray(quat))
                 q = R.from_euler("y", self.yaw_offset_deg) * q
                 quat = q.as_quat()
             return TrackerPose(name, pos, quat)
 
-        torso_vec = _norm(pts["l_shoulder"] + pts["r_shoulder"]
-                          - pts["l_hip"] - pts["r_hip"])
-        out = []
-        hip_line = pts["r_hip"] - pts["l_hip"]
-        out.append(place("hip", hip, _rot_from_triad(_norm(hip_line),
-                                                     torso_vec),
-                         absolute=True))
-        chest = hip + torso_vec * float(np.linalg.norm(
-            pts["l_shoulder"] + pts["r_shoulder"] - 2 * hip)) * 0.65
-        out.append(place("chest", chest,
-                         _rot_from_triad(_norm(pts["r_shoulder"]
-                                               - pts["l_shoulder"]),
-                                         torso_vec)))
-        for side, ank, knee, hp in (("r", "r_ankle", "r_knee", "r_hip"),
-                                    ("l", "l_ankle", "l_knee", "l_hip")):
-            ankle_pt, knee_pt, hip_pt = pts[ank], pts[knee], pts[hp]
-            y_shin = _norm(knee_pt - ankle_pt)
-            leg_vec = _norm(hip_pt - ankle_pt)
-            z_lat = np.cross(leg_vec, y_shin)
-            if float(np.linalg.norm(z_lat)) < 1e-6:
-                z_lat = _norm(hip_line)
-            z_lat = _norm(z_lat)
-            x_fwd = _norm(np.cross(y_shin, z_lat))
-            rot = _rot_from_triad(x_fwd, y_shin)
-            out.append(place(f"{side}_foot", ankle_pt, rot))
-            out.append(place(f"{side}_ankle", ankle_pt, rot))
-            out.append(place(f"{side}_knee", knee_pt, rot))
+        if self.rig_config is not None:
+            raw_trackers = TrackerMounter.mount(skeleton, self.rig_config)
+            out = []
+            for t in raw_trackers:
+                out.append(place(t.name, t.position, quat=t.quat_xyzw, absolute=(t.name == "hip")))
+        else:
+            torso_vec = _norm(pts["l_shoulder"] + pts["r_shoulder"]
+                              - pts["l_hip"] - pts["r_hip"])
+            out = []
+            hip_line = pts["r_hip"] - pts["l_hip"]
+            out.append(place("hip", hip, _rot_from_triad(_norm(hip_line),
+                                                         torso_vec),
+                             absolute=True))
+            chest = hip + torso_vec * float(np.linalg.norm(
+                pts["l_shoulder"] + pts["r_shoulder"] - 2 * hip)) * 0.65
+            out.append(place("chest", chest,
+                             _rot_from_triad(_norm(pts["r_shoulder"]
+                                                   - pts["l_shoulder"]),
+                                             torso_vec)))
+            for side, ank, knee, hp in (("r", "r_ankle", "r_knee", "r_hip"),
+                                        ("l", "l_ankle", "l_knee", "l_hip")):
+                ankle_pt, knee_pt, hip_pt = pts[ank], pts[knee], pts[hp]
+                y_shin = _norm(knee_pt - ankle_pt)
+                leg_vec = _norm(hip_pt - ankle_pt)
+                z_lat = np.cross(leg_vec, y_shin)
+                if float(np.linalg.norm(z_lat)) < 1e-6:
+                    z_lat = _norm(hip_line)
+                z_lat = _norm(z_lat)
+                x_fwd = _norm(np.cross(y_shin, z_lat))
+                rot = _rot_from_triad(x_fwd, y_shin)
+                out.append(place(f"{side}_foot", ankle_pt, rot))
+                out.append(place(f"{side}_ankle", ankle_pt, rot))
+                out.append(place(f"{side}_knee", knee_pt, rot))
 
         if self.ground_constraint:
             # mutates the list in place (None return)
