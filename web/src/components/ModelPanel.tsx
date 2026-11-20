@@ -49,19 +49,23 @@ const FALLBACK_CAPS: Capabilities = {
   depth_modes: ["body_size", "ground", "fixed"],
 };
 
-const fmtTiming = (t?: TimingBlock | null) =>
-  t ? `${t.p1} / ${t.p99} ms (n=${t.n})` : "—";
+const fmtTiming = (t?: TimingBlock | null, fallbackMs?: number | null) => {
+  if (t && t.n > 0) return `${t.p1} / ${t.p99} ms (n=${t.n})`;
+  if (fallbackMs != null) return `${fallbackMs} ms (live)`;
+  return "—";
+};
 
 /** Detector / model / solver selectors, all hot-swappable. Every apply
  * sets a busy flag until the server answers: a detector/model rebuild can
  * take seconds (TRT engine builds), and a second concurrent apply would
  * race the first one on the server. */
 export const ModelPanel = memo(function ModelPanel({
-  model, timing, solve,
+  model, timing, solve, pose,
 }: {
   model?: ModelState | null;
   timing?: Record<string, TimingBlock> | null;
   solve?: SolveStatus | null;
+  pose?: { infer_ms?: number } | null;
 }) {
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [current, setCurrent] = useState<string>("");
@@ -132,7 +136,7 @@ export const ModelPanel = memo(function ModelPanel({
   const gate = model?.gate;
   const skipRate = gate && gate.frames > 0
     ? Math.round((gate.skipped_frames / gate.frames) * 100)
-    : null;
+    : 0;
 
   const precisions = selected?.precisions ?? caps.pose_precisions;
   const detector = solve?.detector ?? "rtmw3d";
@@ -280,11 +284,15 @@ export const ModelPanel = memo(function ModelPanel({
             run(`strategy ${e.target.value}`,
                 () => api.strategyApply(e.target.value))}
         >
-          {caps.solver_strategies.map((id) => (
-            <option key={id} value={id}>
-              {STRATEGY_LABELS[id] ?? id}
-            </option>
-          ))}
+          {caps.solver_strategies.map((id) => {
+            const isMeshDet = detector === "multihmr" || detector === "instanthmr";
+            const compat = isMeshDet ? id === "mesh" : id !== "mesh";
+            return (
+              <option key={id} value={id} disabled={!compat}>
+                {STRATEGY_LABELS[id] ?? id}{!compat ? " (incompatible)" : ""}
+              </option>
+            );
+          })}
         </select>
         <span className="hint">
           keypoint_dz pairs with rtmw3d; mesh pairs with the mesh detectors
@@ -294,22 +302,22 @@ export const ModelPanel = memo(function ModelPanel({
       <div className="sep" />
       <div className="hint">
         {model
-          ? `loaded: ${model.pose_file}` + (model.input_size
-            ? ` · input ${model.input_size[2]}×${model.input_size[1]}`
+          ? `loaded: ${model.pose_file}` + (model.input_size && model.input_size.length >= 2
+            ? ` · input ${model.input_size[1]}×${model.input_size[0]}`
             : "") + " · switching reloads the session live"
           : "pose disabled"}
       </div>
       <div className="kv">
         <span>infer p1/p99</span>
-        <span>{fmtTiming(timing?.infer_ms)}</span>
+        <span>{fmtTiming(timing?.infer_ms, pose?.infer_ms)}</span>
         <span>e2e p1/p99</span>
         <span>{fmtTiming(timing?.e2e_ms)}</span>
         <span>motion gate</span>
         <span>
-          {gate
+          {detector === "rtmw3d" && gate
             ? `${gate.enabled ? "on" : "off"} · skipped ${gate.skipped_frames}/` +
               `${gate.frames} (${skipRate}%) · changed px ${gate.last_changed_frac}`
-            : "—"}
+            : "— (rtmw3d only)"}
         </span>
       </div>
     </Panel>

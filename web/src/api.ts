@@ -1,3 +1,33 @@
+export interface RigSlot {
+  bone: string;
+  t: number;
+  radius_cm: number;
+  azimuth_deg: number;
+  twist_deg: number;
+  pitch_deg: number;
+  yaw_deg: number;
+}
+
+export interface RigConfigState {
+  preset: string; // "vrchat" | "slimevr" | "joints" | "custom"
+  slots: Record<string, RigSlot>;
+}
+
+export interface SkeletonBone {
+  name: string;
+  start: [number, number, number];
+  end: [number, number, number];
+  axis_x?: [number, number, number];
+  axis_y?: [number, number, number];
+  axis_z?: [number, number, number];
+  length: number;
+}
+
+export interface SkeletonState {
+  joints: Record<string, [number, number, number]>;
+  bones: SkeletonBone[];
+}
+
 export interface Tracker {
   name: string;
   x: number;
@@ -222,6 +252,8 @@ export interface Status {
   model?: ModelState | null;
   anthro: AnthroState | null;
   overlay?: OverlayStyle | null;
+  skeleton?: SkeletonState | null;
+  rig?: RigConfigState | null;
 }
 
 export interface ResolutionState {
@@ -405,4 +437,8 @@ export const api = {
   debugPattern: () => post<{ pattern_s: number }>("/api/debug/pattern"),
   debugRecord: (enable: boolean) =>
     post<{ recording: boolean }>(`/api/debug/record?enable=${enable}`),
+  getRigConfig: () => get<RigConfigState>("/api/config/rig"),
+  setRigPreset: (preset: string) => postJson<RigConfigState>("/api/config/rig/preset", { preset }),
+  setRigSlot: (slotData: { slot: string } & Partial<RigSlot>) =>
+    postJson<RigConfigState>("/api/config/rig/slot", slotData),
 };

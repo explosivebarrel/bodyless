@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { OverlayStyle, Tracker } from "../api";
+import type { OverlayStyle, SkeletonState, Tracker } from "../api";
 
 const COLORS: Record<string, string> = {
   hip: "#ff4444", chest: "#ffaa00", r_foot: "#44ff44", l_foot: "#44ffaa",
@@ -35,10 +35,11 @@ function quatToMat(qx: number, qy: number, qz: number, qw: number) {
  * distance. All geometry comes from the solve block — nulls fall back to
  * defaults instead of poisoning the math with NaN. */
 export function IsoView({
-  trackers, anchorM, camHeight, hipHeight, camPitch, yawDeg,
+  trackers, skeleton, anchorM, camHeight, hipHeight, camPitch, yawDeg,
   yawRotates, overlay, fovDeg, aspect, onGear,
 }: {
   trackers: Tracker[];
+  skeleton?: SkeletonState | null;
   anchorM?: number | null;
   camHeight?: number | null;
   hipHeight?: number | null;
@@ -296,29 +297,47 @@ export function IsoView({
     const byName: Record<string, Tracker> = {};
     for (const t of disp) byName[t.name] = t;
 
-    // skeleton edges
-    ctx.lineWidth = skelW;
-    ctx.strokeStyle = skelColor;
-    const edges: [string, string][] = [
-      ["hip", "chest"],
-      ["hip", "r_knee"], ["r_knee", "r_foot"],
-      ["hip", "l_knee"], ["l_knee", "l_foot"],
-    ];
-    for (const [a, b] of edges) {
-      if (!byName[a] || !byName[b]) continue;
-      const pa = proj(byName[a].x, byName[a].y, byName[a].z);
-      const pb = proj(byName[b].x, byName[b].y, byName[b].z);
-      ctx.beginPath(); ctx.moveTo(pa[0], pa[1]); ctx.lineTo(pb[0], pb[1]); ctx.stroke();
+    // Anatomical 3D Skeleton bones
+    if (skeleton?.bones && skeleton.bones.length > 0) {
+      ctx.lineWidth = Math.max(2, skelW);
+      ctx.strokeStyle = skelColor;
+      for (const bone of skeleton.bones) {
+        const pa = proj(bone.start[0], bone.start[1], bone.start[2]);
+        const pb = proj(bone.end[0], bone.end[1], bone.end[2]);
+        ctx.beginPath();
+        ctx.moveTo(pa[0], pa[1]);
+        ctx.lineTo(pb[0], pb[1]);
+        ctx.stroke();
+
+        ctx.fillStyle = "#6699ff";
+        ctx.beginPath(); ctx.arc(pa[0], pa[1], 2.5, 0, 7); ctx.fill();
+        ctx.beginPath(); ctx.arc(pb[0], pb[1], 2.5, 0, 7); ctx.fill();
+      }
+    } else {
+      // Fallback tracker skeleton edges
+      ctx.lineWidth = skelW;
+      ctx.strokeStyle = skelColor;
+      const edges: [string, string][] = [
+        ["hip", "chest"],
+        ["hip", "r_knee"], ["r_knee", "r_foot"],
+        ["hip", "l_knee"], ["l_knee", "l_foot"],
+      ];
+      for (const [a, b] of edges) {
+        if (!byName[a] || !byName[b]) continue;
+        const pa = proj(byName[a].x, byName[a].y, byName[a].z);
+        const pb = proj(byName[b].x, byName[b].y, byName[b].z);
+        ctx.beginPath(); ctx.moveTo(pa[0], pa[1]); ctx.lineTo(pb[0], pb[1]); ctx.stroke();
+      }
     }
 
-    // tracker axes: forward = rotation +X, up = rotation +Y (unyawed quat)
+    // tracker axes: forward = rotation +Z (col 2), up = rotation +Y (col 1)
     if (axes) {
       ctx.lineWidth = 2;
       for (const t of disp) {
         const q = t._q;
         if (!q) continue;
         const m = quatToMat(q[0], q[1], q[2], q[3]);
-        for (const [col, color] of [[0, "#ffd24d"], [1, "#7dff7d"]] as const) {
+        for (const [col, color] of [[2, "#ffd24d"], [1, "#7dff7d"]] as const) {
           const tip = proj(t.x + m[0][col] * AXES_LEN,
                            t.y + m[1][col] * AXES_LEN,
                            t.z + m[2][col] * AXES_LEN);
@@ -339,7 +358,7 @@ export function IsoView({
       ctx.fillStyle = "#ddd";
       ctx.fillText(t.name, x + 8, y + 3);
     }
-  }, [trackers, yaw, pitch, zoom, axes, pivotMode, ANCHOR_M, camHeight,
+  }, [trackers, skeleton, yaw, pitch, zoom, axes, pivotMode, ANCHOR_M, camHeight,
       hipHeight, PITCH, YAW, yawRotates, overlay, fovDeg, aspect, size]);
 
   return (

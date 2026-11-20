@@ -3,17 +3,39 @@ import { api } from "../api";
 import { toast } from "../toast";
 import { Panel } from "./Panel";
 
-const FIELDS: [string, string, number, number, number, string][] = [
+const FILTER_FIELDS: [string, string, number, number, number, string][] = [
   // key, label, min, max, step, explanation
-  ["min_cutoff", "min cutoff", 0.05, 5, 0.05,
-   "smoothing at rest — lower = steadier, more lag"],
-  ["beta", "beta", 0, 0.5, 0.005,
-   "speed response — higher = snappier fast motion, noisier"],
-  ["rot_alpha", "rot alpha", 0.05, 1, 0.05,
-   "rotation smoothing — lower = steadier orientation, more lag"],
-  ["predict_ms", "predict", 0, 50, 1,
-   "extrapolate trackers N ms ahead — compensates pipeline lag; "
-   + "too high overshoots on direction changes"],
+  ["min_cutoff", "min cutoff", 0.05, 5.0, 0.05,
+   "smoothing at rest — lower = steadier standing, higher = less initial lag"],
+  ["beta", "beta", 0, 2.5, 0.01,
+   "speed response — higher = snappier fast motion, lower latency"],
+  ["rot_alpha", "rot alpha", 0.05, 1.0, 0.05,
+   "rotation smoothing — higher = snappier orientation, lower = more lag"],
+];
+
+const FILTER_PRESETS = [
+  {
+    name: "⚡ Low Latency",
+    desc: "Fast responsive motions, minimal lag (action/gaming)",
+    patch: { min_cutoff: 1.2, beta: 0.8, rot_alpha: 0.85 },
+  },
+  {
+    name: "⚖️ Balanced",
+    desc: "Optimal balance between smooth standing & fast response",
+    patch: { min_cutoff: 0.8, beta: 0.3, rot_alpha: 0.65 },
+  },
+  {
+    name: "🎬 Smooth",
+    desc: "Ultra steady & cinematic for slow dance / video recording",
+    patch: { min_cutoff: 0.4, beta: 0.05, rot_alpha: 0.30 },
+  },
+];
+
+const PREDICT_PRESETS = [
+  { name: "0 ms (Off)", val: 0 },
+  { name: "25 ms (USB / WebCam)", val: 25 },
+  { name: "45 ms (Wi-Fi / Scrcpy)", val: 45 },
+  { name: "70 ms (High lag)", val: 70 },
 ];
 
 /** One Euro filter tuning + predictive compensation: sliders apply live
@@ -69,7 +91,7 @@ export const FilteringPanel = memo(function FilteringPanel({
   const debounced = (patch: Record<string, unknown>) => {
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(
-      () => apply(patch, "filter updated"), 400);
+      () => apply(patch, "filter updated"), 300);
   };
 
   const change = (key: string, input: string) => {
@@ -78,8 +100,6 @@ export const FilteringPanel = memo(function FilteringPanel({
         predict_ms: predictMs }[key];
     const v = effective(key, input, fb);
     if (v != null && !isNaN(v)) {
-      // enabled is only sent by the explicit toggle — re-sending it here
-      // would override a concurrent toggle with a stale local value
       debounced({ [key]: v });
     }
   };
@@ -87,12 +107,34 @@ export const FilteringPanel = memo(function FilteringPanel({
   const toggleEnabled = () => {
     const next = !(on ?? enabled ?? true);
     setOn(next);
-    apply({ enabled: next }, `filter ${next ? "enabled" : "disabled"}`);
+    apply({ enabled: next }, `OneEuro filter ${next ? "enabled" : "disabled"}`);
   };
 
+  const applyPreset = (patch: Record<string, number>, label: string) => {
+    setVals((prev) => {
+      const next = { ...prev };
+      for (const [k, v] of Object.entries(patch)) {
+        next[k] = String(v);
+      }
+      return next;
+    });
+    apply(patch, `Preset applied: ${label}`);
+  };
+
+  const applyPredict = (val: number) => {
+    change("predict_ms", String(val));
+    apply({ predict_ms: val }, `Prediction set to ${val} ms`);
+  };
+
+  const predictFb = predictMs ?? 0;
+  const predictShown = vals["predict_ms"] !== undefined
+    ? vals["predict_ms"]
+    : String(predictFb);
+
   return (
-    <Panel title="Filtering (One Euro)" collapsible={collapsible}
+    <Panel title="Filtering & Latency Prediction" collapsible={collapsible}
            defaultOpen={defaultOpen}>
+      <div className="section-title">OneEuro Jitter Filter</div>
       <div className="row">
         <label className="check">
           <input
@@ -100,12 +142,25 @@ export const FilteringPanel = memo(function FilteringPanel({
             checked={on ?? enabled ?? true}
             onChange={toggleEnabled}
           />
-          filter enabled
+          Filter enabled (smooths position & rotation jitter)
         </label>
       </div>
-      {FIELDS.map(([key, label, lo, hi, step, expl]) => {
-        const fb = { min_cutoff: minCutoff, beta, rot_alpha: rotAlpha,
-        predict_ms: predictMs }[key];
+
+      <div className="row" style={{ marginTop: "4px", marginBottom: "8px", flexWrap: "wrap", gap: "6px" }}>
+        <span className="hint" style={{ alignSelf: "center" }}>Presets:</span>
+        {FILTER_PRESETS.map((p) => (
+          <button
+            key={p.name}
+            title={p.desc}
+            onClick={() => applyPreset(p.patch, p.name)}
+          >
+            {p.name}
+          </button>
+        ))}
+      </div>
+
+      {FILTER_FIELDS.map(([key, label, lo, hi, step, expl]) => {
+        const fb = { min_cutoff: minCutoff, beta, rot_alpha: rotAlpha }[key];
         const shown = vals[key] !== undefined
           ? vals[key]
           : fb != null ? String(fb) : "";
@@ -128,9 +183,46 @@ export const FilteringPanel = memo(function FilteringPanel({
           </div>
         );
       })}
-      <div className="hint">
-        changes apply live and are saved to config — watch the trackers table
-        and the iso view while tuning.
+
+      <div className="sep" />
+      <div className="section-title">Predictive Latency Compensation</div>
+      <div className="hint" style={{ marginBottom: "6px" }}>
+        Extrapolates tracker positions forward in time based on velocity to physically cancel out camera capture, decoding, and network latency (~20–60 ms). 
+        <b> Operates independently</b> of the OneEuro filter above.
+      </div>
+
+      <div className="row" style={{ marginBottom: "8px", flexWrap: "wrap", gap: "6px" }}>
+        <span className="hint" style={{ alignSelf: "center" }}>Quick presets:</span>
+        {PREDICT_PRESETS.map((p) => (
+          <button
+            key={p.name}
+            onClick={() => applyPredict(p.val)}
+          >
+            {p.name}
+          </button>
+        ))}
+      </div>
+
+      <div>
+        <div className="row">
+          <span className="hint">predict ahead</span>
+          <input
+            type="range" min={0} max={100} step={1}
+            value={predictShown === "" ? (predictMs ?? 0) : parseFloat(predictShown)}
+            onChange={(e) => change("predict_ms", e.target.value)}
+          />
+          <input
+            className="num" value={predictShown}
+            placeholder={predictMs != null ? String(predictMs) : "0"}
+            onChange={(e) => change("predict_ms", e.target.value)}
+          />
+          <span className="hint">ms</span>
+        </div>
+        <div className="hint">
+          {predictMs && predictMs > 0
+            ? `Extrapolating ${predictMs} ms into the future. Higher values eliminate latency but may overshoot on abrupt stops.`
+            : "0 ms: Raw poses without forward extrapolation."}
+        </div>
       </div>
     </Panel>
   );

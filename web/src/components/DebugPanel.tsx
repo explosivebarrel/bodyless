@@ -75,9 +75,13 @@ export const TelemetryPanel = memo(function TelemetryPanel({
 }) {
   const records = telemetry?.records ?? [];
   const rows: [string, TimingBlock | undefined][] = [
-    ["infer (model)", timing?.infer_ms],
-    ["solve", timing?.solve_ms],
-    ["filter", timing?.filt_ms],
+    ["queue (capture handoff)", timing?.queue_ms],
+    ["det (2D person box)", timing?.det_ms],
+    ["pose (regressor NN)", timing?.pose_ms],
+    ["infer (model total)", timing?.infer_ms],
+    ["solve (skeleton & rig)", timing?.solve_ms],
+    ["filter (OneEuro)", timing?.filt_ms],
+    ["draw overlay", timing?.draw_ms],
     ["osc send", timing?.osc_ms],
     ["slimevr send", timing?.slimevr_ms],
     ["steamvr send", timing?.steamvr_ms],

@@ -136,7 +136,8 @@ export function CameraPanel({
             <button onClick={applyRes}>Apply</button>
           </>
         )}
-        <label className="check">
+        <label className="check"
+               title="Зеркалит входной видеопоток (горизонтальный флип). Включайте ТОЛЬКО для фронтальных селфи-камер, которые аппаратное зеркалят картинку! Для обычных камер держите выключенным.">
           <input
             type="checkbox"
             checked={mirror}
@@ -145,7 +146,7 @@ export function CameraPanel({
           mirror video
         </label>
         <label className="check"
-               title="mirror the tracker output (x -> -x): for setups where the avatar moves opposite to you">
+               title="Зеркалирует 3D-трекеры в пространстве (X -> -X) с автоматической сменой сторон (R <-> L), исключая перекрещивание ног.">
           <input
             type="checkbox"
             checked={status?.solve?.mirror_trackers ?? false}

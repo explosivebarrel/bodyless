@@ -3,6 +3,7 @@ import { CameraPanel } from "./components/CameraPanel";
 import { IsoView } from "./components/IsoView";
 import { CalibrationPanel } from "./components/CalibrationPanel";
 import { AnthroPanel } from "./components/AnthroPanel";
+import { RigPanel } from "./components/RigPanel";
 import { DebugPanel, TelemetryPanel } from "./components/DebugPanel";
 import { TrackersPanel } from "./components/TrackersPanel";
 import { FilteringPanel } from "./components/FilteringPanel";
@@ -21,6 +22,7 @@ import type {
 const TEL_BUFFER_MAX = 7400;
 
 const MemoCalibration = memo(CalibrationPanel);
+const MemoRig = memo(RigPanel);
 const MemoFiltering = memo(FilteringPanel);
 const MemoModel = memo(ModelPanel);
 const MemoAnthro = memo(AnthroPanel);
@@ -184,6 +186,7 @@ export default function App() {
           <Panel title="Skeleton (isometric)">
             <IsoView
               trackers={trackers}
+              skeleton={status?.skeleton ?? null}
               anchorM={solve?.hip_depth_m}
               camHeight={solve?.camera_height_m}
               hipHeight={solve?.hip_height_m}
@@ -220,6 +223,7 @@ export default function App() {
           kinZPrior={solve?.kin_z_prior}
           kinFlipDeg={solve?.kin_flip_deg}
         />
+        <MemoRig rig={status?.rig ?? null} defaultOpen={false} />
         <MemoFiltering
           enabled={status?.filter?.enabled}
           minCutoff={status?.filter?.min_cutoff}
@@ -228,7 +232,7 @@ export default function App() {
           predictMs={status?.filter?.predict_ms}
         />
         <MemoModel model={status?.model ?? null} timing={status?.timing ?? null}
-                   solve={status?.solve ?? null} />
+                   solve={status?.solve ?? null} pose={status?.pose ?? null} />
         <TelemetryPanel telemetry={telemetry} timing={status?.timing ?? null} />
         <MemoAnthro
           segments={anthroSegments}
