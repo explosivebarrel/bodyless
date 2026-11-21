@@ -91,15 +91,29 @@ export const TelemetryPanel = memo(function TelemetryPanel({
     <Panel title="Telemetry" collapsible={collapsible} defaultOpen={defaultOpen}>
       <TelemetryCharts records={records} />
       <div className="sep" />
-      <div className="section-title">stage timings p1/p50/p90/p99 ms</div>
-      <div className="kv">
+      <div className="section-title">stage timings (p1 / p50 / p90 / p99 ms)</div>
+      <div className="timings-table">
+        <div className="timings-header">
+          <span>STAGE</span>
+          <span>P1</span>
+          <span>P50 (MED)</span>
+          <span>P90</span>
+          <span>P99</span>
+          <span>SAMPLES</span>
+        </div>
         {rows.map(([label, t]) => (
-          <Fragment key={label}>
-            <span>{label}</span>
-            <span>
-              {t ? `${t.p1} / ${t.p50} / ${t.p90} / ${t.p99} (n=${t.n})` : "—"}
+          <div key={label} className="timings-row">
+            <span className="stage-name">{label}</span>
+            <span className="stage-num">{t ? t.p1.toFixed(1) : "—"}</span>
+            <span className={`stage-num p50 ${t && t.p50 > 33 ? "warn" : ""}`}>
+              {t ? t.p50.toFixed(1) : "—"}
             </span>
-          </Fragment>
+            <span className="stage-num">{t ? t.p90.toFixed(1) : "—"}</span>
+            <span className={`stage-num p99 ${t && t.p99 > 66 ? "bad" : ""}`}>
+              {t ? t.p99.toFixed(1) : "—"}
+            </span>
+            <span className="stage-num samples">{t ? t.n : "—"}</span>
+          </div>
         ))}
       </div>
     </Panel>

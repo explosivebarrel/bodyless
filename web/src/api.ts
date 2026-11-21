@@ -297,7 +297,18 @@ export interface TelemetryRecord {
   seq?: number;
   ts?: number;
   body_score?: number;
+  queue_ms?: number;
+  det_ms?: number;
+  pose_ms?: number;
   infer_ms?: number;
+  solve_ms?: number;
+  filt_ms?: number;
+  draw_ms?: number;
+  osc_ms?: number;
+  slimevr_ms?: number;
+  steamvr_ms?: number;
+  predict_ms?: number;
+  e2e_ms?: number;
   gate?: string;
   trackers_sent?: number;
   hip_y?: number;
@@ -305,8 +316,6 @@ export interface TelemetryRecord {
   r_foot_y?: number;
   mode?: string;
   detected?: boolean;
-  solve_ms?: number;
-  e2e_ms?: number;
 }
 
 export interface TelemetryState {
