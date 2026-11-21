@@ -226,7 +226,10 @@ export function IsoView({
 
     // camera body: an oriented parallelepiped (phone shape), basis tilted
     // by the camera pitch and roll — not a billboard rectangle
-    const bw = 0.07, bh = 0.025, bd = 0.035;   // half-extents, m
+    const isPortrait = aspect != null && aspect < 1.0;
+    const bw = isPortrait ? 0.035 : 0.07;
+    const bh = isPortrait ? 0.07 : 0.025;
+    const bd = 0.035;   // half-extents, m
     const cr = Math.cos(ROLL), sr = Math.sin(ROLL);
     const cpC = Math.cos(PITCH), spC = Math.sin(PITCH);
     const right = [cr, sr * cpC, sr * spC];
@@ -293,8 +296,17 @@ export function IsoView({
     // FOV frustum at the anchor plane
     if (fovDeg && fovDeg > 10 && fovDeg < 170) {
       const d = ANCHOR_M;
-      const tanH = Math.tan((fovDeg * Math.PI) / 360);
-      const tanV = tanH / (aspect && aspect > 0 ? aspect : 16 / 9);
+      const asp = aspect && aspect > 0 ? aspect : 16 / 9;
+      let tanH: number, tanV: number;
+      if (asp < 1.0) {
+        // Portrait: fovDeg is along the long vertical side
+        tanV = Math.tan((fovDeg * Math.PI) / 360);
+        tanH = tanV * asp;
+      } else {
+        // Landscape: fovDeg is along the long horizontal side
+        tanH = Math.tan((fovDeg * Math.PI) / 360);
+        tanV = tanH / asp;
+      }
       const corner = (sx: number, sy: number) => {
         const xl = sx * d * tanH;
         const yl = sy * d * tanV;
