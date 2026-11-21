@@ -96,10 +96,10 @@ export const TelemetryPanel = memo(function TelemetryPanel({
         <div className="timings-header">
           <span>STAGE</span>
           <span>P1</span>
-          <span>P50 (MED)</span>
+          <span className="col-p50">P50 (MED)</span>
           <span>P90</span>
           <span>P99</span>
-          <span>SAMPLES</span>
+          <span className="samples">SAMPLES</span>
         </div>
         {rows.map(([label, t]) => (
           <div key={label} className="timings-row">
