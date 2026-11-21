@@ -179,14 +179,7 @@ def main() -> None:
 
                 def frame_hook(frame, annotated, stats, raw):
                     trackers = pipeline.process(raw, stats)
-                    stats["trackers"] = [
-                        {"name": t.name, "x": round(float(t.position[0]), 3),
-                         "y": round(float(t.position[1]), 3),
-                         "z": round(float(t.position[2]), 3),
-                         "qx": round(float(t.quat_xyzw[0]), 3),
-                         "qy": round(float(t.quat_xyzw[1]), 3),
-                         "qz": round(float(t.quat_xyzw[2]), 3),
-                         "qw": round(float(t.quat_xyzw[3]), 3)} for t in trackers]
+                    stats["trackers"] = [t.to_dict() for t in trackers]
                     if runtime.get("preview_clients", 0) > 0:
                         annotated = draw_floor_geometry(
                             annotated, solver, vars(config.overlay))

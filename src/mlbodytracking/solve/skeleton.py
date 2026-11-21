@@ -50,11 +50,23 @@ R_BIGTOE, R_SMALLTOE, R_HEEL = 17, 18, 19
 L_BIGTOE, L_SMALLTOE, L_HEEL = 20, 21, 22
 
 
-@dataclass
+@dataclass(slots=True)
 class TrackerPose:
     name: str
     position: np.ndarray  # (3,) meters, Unity-LH space
     quat_xyzw: np.ndarray  # (4,) scipy quaternion, x y z w
+
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "x": round(float(self.position[0]), 3),
+            "y": round(float(self.position[1]), 3),
+            "z": round(float(self.position[2]), 3),
+            "qx": round(float(self.quat_xyzw[0]), 3),
+            "qy": round(float(self.quat_xyzw[1]), 3),
+            "qz": round(float(self.quat_xyzw[2]), 3),
+            "qw": round(float(self.quat_xyzw[3]), 3),
+        }
 
 
 def _unit(v: np.ndarray) -> np.ndarray:

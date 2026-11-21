@@ -28,43 +28,53 @@ def mirror_tracker(t: TrackerPose) -> TrackerPose:
     """Mirror the tracker across the camera's YZ plane (x -> -x).
     Position x flips, rotations conjugate, and left/right tracker roles
     swap (r_foot <-> l_foot) so humanoid avatar limbs do not cross in VRChat."""
-    q = np.asarray(t.quat_xyzw, dtype=float)
+    pos = t.position.copy()
+    pos[0] = -pos[0]
+    q = t.quat_xyzw.copy()
+    q[1] = -q[1]
+    q[2] = -q[2]
     name = t.name
     if name.startswith("r_"):
         name = "l_" + name[2:]
     elif name.startswith("l_"):
         name = "r_" + name[2:]
-    return TrackerPose(name,
-                       np.array([-t.position[0], t.position[1],
-                                 t.position[2]]),
-                       np.array([q[0], -q[1], -q[2], q[3]]))
+    return TrackerPose(name, pos, q)
 
 
 def undo_yaw(trackers: list, yaw_deg: float,
              rotates_position: bool,
              rotates_quats: bool | None = None) -> list:
-    """Undo the solver's yaw calibration: SlimeVR aligns the world to the
-    HMD with its own Full Reset, so this path wants RAW camera-frame data.
-    With yaw_rotates_position=False (skeleton solver) positions are rotated
-    around the hip. If rotates_quats is True (Rig active or mesh/kinematic),
-    quaternions were also yaw-rotated and must be un-rotated."""
+    """Undo the solver's yaw calibration in a single vectorized pass."""
     if not trackers or yaw_deg == 0.0:
         return trackers
     inv = Rot.from_euler("y", -yaw_deg)
     if rotates_quats is None:
         rotates_quats = rotates_position
+
+    n = len(trackers)
+    positions = np.empty((n, 3), dtype=np.float64)
+    for i, t in enumerate(trackers):
+        positions[i] = t.position
+
     if rotates_position:
-        return [TrackerPose(
-                    t.name, inv.apply(t.position),
-                    (inv * Rot.from_quat(t.quat_xyzw)).as_quat() if rotates_quats else t.quat_xyzw)
-                for t in trackers]
-    hip = next((t for t in trackers if t.name == "hip"), None)
-    if hip is None:
-        return trackers
-    return [TrackerPose(
-                t.name, hip.position + inv.apply(t.position - hip.position),
-                (inv * Rot.from_quat(t.quat_xyzw)).as_quat() if rotates_quats else t.quat_xyzw)
-            for t in trackers]
+        new_positions = inv.apply(positions)
+    else:
+        hip = next((t for t in trackers if t.name == "hip"), None)
+        if hip is None:
+            return trackers
+        hip_pos = hip.position
+        new_positions = hip_pos + inv.apply(positions - hip_pos)
+
+    if rotates_quats:
+        quats = np.empty((n, 4), dtype=np.float64)
+        for i, t in enumerate(trackers):
+            quats[i] = t.quat_xyzw
+        new_quats = (inv * Rot.from_quat(quats)).as_quat()
+    else:
+        new_quats = [t.quat_xyzw for t in trackers]
+
+    return [TrackerPose(t.name, new_positions[i], new_quats[i])
+            for i, t in enumerate(trackers)]
 
 
 class Pipeline:
