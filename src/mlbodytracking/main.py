@@ -18,6 +18,7 @@ import uvicorn
 
 from mlbodytracking.capture.source import SourceHub, build_source
 from mlbodytracking.config import AppConfig
+from mlbodytracking.context import AppContext
 from mlbodytracking.server.app import create_app
 from mlbodytracking.solve.anthro import measure_from_frames
 from mlbodytracking.solve.geometry import draw_floor_geometry
@@ -41,11 +42,13 @@ def main() -> None:
     # runtime holds live pipeline objects the web API can touch (hot reload);
     # the frame hook reads them through `runtime`, so /api/config/reload can
     # swap them without touching the running thread
-    runtime = {"config": config, "solver": None, "sender": None,
-               "steamvr": None, "slimevr": None, "filters": None,
-               "camera": source, "pattern": None, "telemetry": None,
-               "anthro_collect": None, "anthro_result": None,
-               "preview_clients": 0, "pipeline": None}
+    runtime = AppContext({
+        "config": config, "solver": None, "sender": None,
+        "steamvr": None, "slimevr": None, "filters": None,
+        "camera": source, "pattern": None, "telemetry": None,
+        "anthro_collect": None, "anthro_result": None,
+        "preview_clients": 0, "pipeline": None
+    })
     if config.pose.enabled:
         if os.path.exists(config.pose.model_path):
             try:

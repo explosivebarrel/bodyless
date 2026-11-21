@@ -23,7 +23,7 @@ import cv2
 import numpy as np
 
 from mlbodytracking.ort_setup import setup_cuda_dlls
-from mlbodytracking.solve.contracts import Observation
+from mlbodytracking.solve.contracts import Observation, PoseEstimator
 
 from .joints25 import draw_body_skeleton
 from .rtmlib_ext import CachedYOLOX
@@ -313,7 +313,7 @@ class PoseWorker:
     it returns False the annotated frame is not even built.
     """
 
-    def __init__(self, camera, estimator: RTMW3D, frame_hook=None,
+    def __init__(self, camera, estimator: PoseEstimator, frame_hook=None,
                  want_draw=None):
         self.camera = camera
         self.estimator = estimator

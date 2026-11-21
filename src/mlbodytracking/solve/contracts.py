@@ -7,6 +7,7 @@ OSC/SlimeVR/SteamVR, ground constraint) only knows list[TrackerPose].
 """
 
 from dataclasses import dataclass
+from typing import Protocol, runtime_checkable
 
 import numpy as np
 
@@ -64,3 +65,20 @@ class SolverStrategy:
         """Apply a SolveConfig live; must invalidate learned history when
         geometry/depth params changed."""
         raise NotImplementedError
+
+
+@runtime_checkable
+class PoseEstimator(Protocol):
+    """Protocol implemented by detectors (RTMW3D, MultiHMRDetector, InstantHMRDetector)."""
+
+    def process(self, frame: np.ndarray,
+                draw: bool = True) -> tuple[np.ndarray | None, dict, Observation | None]:
+        ...
+
+
+@runtime_checkable
+class TrackerSender(Protocol):
+    """Protocol for output senders (OSCTrackerSender, SteamVRDriver, SlimeVRFeeder)."""
+
+    def send(self, trackers: list) -> None:
+        ...
