@@ -71,6 +71,10 @@ def main() -> None:
                         fit=config.pose.ihmr_fit,
                         det_model_path=config.pose.det_model_path,
                         det_frequency=config.pose.det_frequency,
+                        det_precision=config.pose.det_precision,
+                        det_cadence_mode=config.pose.det_cadence_mode,
+                        det_interval_s=config.pose.det_interval_s,
+                        det_score_thr=config.pose.det_score_thr,
                         overlay=vars(config.overlay))
                 else:
                     pose_path, _precision = resolve_precision(

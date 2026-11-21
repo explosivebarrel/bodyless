@@ -29,3 +29,16 @@ class CachedYOLOX(YOLOX):
             self._pad_buf.fill(114)  # regions not overwritten must stay 114
         self._pad_buf[:rh, :rw] = resized
         return self._pad_buf, ratio
+
+    def detect(self, img: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Runs detector and returns (boxes [N, 4], scores [N])."""
+        image, ratio = self.preprocess(img)
+        outputs = self.inference(image)[0]
+        if outputs.shape[-1] == 5:
+            final_boxes = outputs[0, :, :4] / ratio
+            final_scores = outputs[0, :, 4]
+            mask = final_scores > self.score_thr
+            return final_boxes[mask], final_scores[mask]
+        boxes = self.postprocess(outputs, ratio)
+        scores = np.ones(len(boxes), dtype=np.float32) if len(boxes) > 0 else np.zeros(0, dtype=np.float32)
+        return boxes, scores

@@ -92,6 +92,10 @@ class PoseConfig:
     ihmr_fit: int = 1
     device: str = "cuda"          # onnxruntime execution device; CUDA EP via ort_setup
     det_frequency: int = 4        # run person detector every N frames
+    det_precision: str = "fp16"       # fp16 | fp32 (for yolox detector)
+    det_cadence_mode: str = "periodic" # periodic | loss_only
+    det_interval_s: float = 2.0       # check cadence in seconds when periodic
+    det_score_thr: float = 0.35       # minimum person confidence score for detector
     kpt_thr: float = 0.5          # draw threshold for preview skeleton
     # motion gate: skip inference entirely when the (downscaled) frame barely
     # changed — trackers reuse the last pose; force a refresh every N frames

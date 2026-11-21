@@ -184,6 +184,10 @@ export interface SolveStatus {
   detector?: string;
   detector_engine?: string;
   mhmr_variant?: string;
+  det_precision?: string;
+  det_cadence_mode?: string;
+  det_interval_s?: number;
+  det_score_thr?: number;
 }
 
 export interface FilterStatus {
@@ -282,6 +286,9 @@ export interface DetectorCapability {
   has_pose_model_block: boolean;
   variants?: string[];
   fit_options?: number[];
+  det_precisions?: string[];
+  det_cadence_modes?: string[];
+  det_intervals_s?: number[];
 }
 
 export interface Capabilities {
@@ -403,10 +410,28 @@ export const api = {
   calibReset: () => post<{ error?: string }>("/api/calib/reset"),
   filterApply: (patch: Record<string, unknown>) =>
     postJson<{ applied: Record<string, unknown> }>("/api/config/filter", patch),
-  detectorApply: (detector: string, engine?: string, variant?: string) =>
-    postJson<{ detector: string; engine?: string; variant?: string;
-               applied: boolean; solver_strategy: string }>(
-      "/api/config/detector", { detector, engine, variant }),
+  detectorApply: (
+    detector: string,
+    engine?: string,
+    variant?: string,
+    extra?: {
+      det_precision?: string;
+      det_cadence_mode?: string;
+      det_interval_s?: number;
+      det_score_thr?: number;
+    }
+  ) =>
+    postJson<{
+      detector: string;
+      engine?: string;
+      variant?: string;
+      det_precision?: string;
+      det_cadence_mode?: string;
+      det_interval_s?: number;
+      det_score_thr?: number;
+      applied: boolean;
+      solver_strategy: string;
+    }>("/api/config/detector", { detector, engine, variant, ...extra }),
   strategyApply: (strategy: string) =>
     postJson<{ strategy: string; applied: boolean }>("/api/config/strategy",
                                                    { strategy }),

@@ -41,7 +41,10 @@ const FALLBACK_CAPS: Capabilities = {
                 variants: ["672_B", "672_S", "896_L"] },
     instanthmr: { engines: ["cuda", "tensorrt"], default_engine: "cuda",
                   strategy: "mesh", has_pose_model_block: false,
-                  fit_options: [1, 2] },
+                  fit_options: [1, 2],
+                  det_precisions: ["fp16", "fp32"],
+                  det_cadence_modes: ["periodic", "loss_only"],
+                  det_intervals_s: [0.5, 1.0, 2.0, 3.0, 5.0] },
   },
   solver_strategies: ["keypoint_dz", "kinematic", "mesh"],
   pose_precisions: ["fp32", "fp16"],
@@ -128,9 +131,20 @@ export const ModelPanel = memo(function ModelPanel({
   };
 
   const applyDetector = (label: string, body: Record<string, unknown>) => {
-    run(label, () => api.detectorApply(body.detector as string,
-                                       body.engine as string | undefined,
-                                       body.variant as string | undefined));
+    const { detector: det, engine, variant, ...extra } = body;
+    run(label, () =>
+      api.detectorApply(
+        det as string,
+        engine as string | undefined,
+        variant as string | undefined,
+        extra as {
+          det_precision?: string;
+          det_cadence_mode?: string;
+          det_interval_s?: number;
+          det_score_thr?: number;
+        }
+      )
+    );
   };
 
   const gate = model?.gate;
@@ -219,6 +233,81 @@ export const ModelPanel = memo(function ModelPanel({
         regressor, ~24 ms e2e, checkout ../InstantHMR. A mesh detector
         auto-selects the mesh solver.
       </div>
+
+      {detector === "instanthmr" && (
+        <>
+          <div className="sep" />
+          <div className="section-title">InstantHMR 2D Detector (YOLOX)</div>
+          <div className="row">
+            <span className="hint">precision</span>
+            <select
+              disabled={busy}
+              value={solve?.det_precision ?? "fp16"}
+              onChange={(e) =>
+                applyDetector(`det precision ${e.target.value}`, {
+                  detector: "instanthmr",
+                  det_precision: e.target.value,
+                })
+              }
+            >
+              {(caps.detectors.instanthmr?.det_precisions ?? ["fp16", "fp32"]).map((p) => (
+                <option key={p} value={p}>{p.toUpperCase()}</option>
+              ))}
+            </select>
+            <span className="hint">cadence</span>
+            <select
+              disabled={busy}
+              value={solve?.det_cadence_mode ?? "periodic"}
+              onChange={(e) =>
+                applyDetector(`det cadence ${e.target.value}`, {
+                  detector: "instanthmr",
+                  det_cadence_mode: e.target.value,
+                })
+              }
+            >
+              <option value="periodic">Periodic (interval check)</option>
+              <option value="loss_only">Loss only (on loss/threshold)</option>
+            </select>
+            {(solve?.det_cadence_mode ?? "periodic") === "periodic" && (
+              <>
+                <span className="hint">interval</span>
+                <select
+                  disabled={busy}
+                  value={solve?.det_interval_s ?? 2.0}
+                  onChange={(e) =>
+                    applyDetector(`det interval ${e.target.value}s`, {
+                      detector: "instanthmr",
+                      det_interval_s: parseFloat(e.target.value),
+                    })
+                  }
+                >
+                  {(caps.detectors.instanthmr?.det_intervals_s ?? [0.5, 1.0, 2.0, 3.0, 5.0]).map((s) => (
+                    <option key={s} value={s}>{s}s</option>
+                  ))}
+                </select>
+              </>
+            )}
+            <span className="hint">min score</span>
+            <select
+              disabled={busy}
+              value={solve?.det_score_thr ?? 0.35}
+              onChange={(e) =>
+                applyDetector(`det threshold ${e.target.value}`, {
+                  detector: "instanthmr",
+                  det_score_thr: parseFloat(e.target.value),
+                })
+              }
+            >
+              <option value={0.25}>0.25</option>
+              <option value={0.35}>0.35 (default)</option>
+              <option value={0.50}>0.50</option>
+            </select>
+          </div>
+          <div className="hint">
+            YOLOX FP16 reduces GPU memory bandwidth. Periodic mode re-verifies person presence every N seconds; loss-only runs detector only when tracking is lost or score drops below threshold.
+          </div>
+        </>
+      )}
 
       {(caps.detectors[detector]?.has_pose_model_block ??
         detector === "rtmw3d") && (

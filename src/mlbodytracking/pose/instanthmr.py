@@ -109,25 +109,68 @@ class InstantHMRDetector:
     def __init__(self, repo_path: str = IHMR_REPO, model: str = "medium",
                  fit: int = 1, device: str = "cuda", fov_deg: float = 113.0,
                  det_model_path: str = "models/yolox_m_640x640.onnx",
-                 det_frequency: int = 8, overlay: dict | None = None):
+                 det_frequency: int = 8,
+                 det_precision: str = "fp16",
+                 det_cadence_mode: str = "periodic",
+                 det_interval_s: float = 2.0,
+                 det_score_thr: float = 0.35,
+                 overlay: dict | None = None):
         self.repo = repo_path
         self.model = model
         self.fit = fit
         self.device = device  # cuda | tensorrt | cpu
         self.fov_deg = fov_deg
         self.det_model_path = det_model_path
-        # person re-detection cadence: the HMR graph itself localizes fine
-        # within a slightly stale crop, and YOLOX per frame would eat the
-        # speed advantage over Multi-HMR (whose detection is free inside
-        # its score map)
+        self.det_precision = det_precision  # fp16 | fp32
+        self.det_cadence_mode = det_cadence_mode  # periodic | loss_only
+        self.det_interval_s = float(det_interval_s)
+        self.det_score_thr = float(det_score_thr)
         self.det_frequency = max(1, det_frequency)
         self._box_cache: np.ndarray | None = None
         self._since_det = 0
+        self._last_det_time = 0.0
+        self._last_score: float = 0.0
         self._consecutive_misses = 0
         self._hmr = None
         self._det = None
         self.provider = None  # status payload (main.py reads .providers)
         self.overlay: dict = apply_overlay(None, overlay)
+
+    def update_detector_config(self, det_precision: str | None = None,
+                               det_cadence_mode: str | None = None,
+                               det_interval_s: float | None = None,
+                               det_score_thr: float | None = None) -> None:
+        """Dynamically update detector parameters without reloading InstantHMR."""
+        if det_cadence_mode is not None:
+            self.det_cadence_mode = det_cadence_mode
+        if det_interval_s is not None:
+            self.det_interval_s = float(det_interval_s)
+        if det_score_thr is not None:
+            self.det_score_thr = float(det_score_thr)
+            if self._det is not None and hasattr(self._det, "score_thr"):
+                self._det.score_thr = self.det_score_thr
+        if det_precision is not None and det_precision != self.det_precision:
+            self.det_precision = det_precision
+            if self._det is not None:
+                det_path = self._resolve_det_path()
+                from mlbodytracking.pose.rtmlib_ext import CachedYOLOX
+                self._det = CachedYOLOX(det_path,
+                                        model_input_size=(640, 640),
+                                        backend="onnxruntime", device="cuda",
+                                        score_thr=self.det_score_thr)
+                log.info("InstantHMR YOLOX reloaded: %s (precision=%s)", det_path, self.det_precision)
+
+    def _resolve_det_path(self) -> str:
+        det_path = self.det_model_path
+        if self.det_precision == "fp16":
+            if det_path.endswith(".onnx") and not det_path.endswith(".fp16.onnx"):
+                fp16_cand = det_path.replace(".onnx", ".fp16.onnx")
+                if os.path.exists(fp16_cand):
+                    det_path = fp16_cand
+        elif self.det_precision == "fp32":
+            if det_path.endswith(".fp16.onnx"):
+                det_path = det_path.replace(".fp16.onnx", ".onnx")
+        return det_path
 
     def apply_overlay(self, patch: dict | None) -> None:
         """Live overlay style (config overlay section)."""
@@ -154,32 +197,63 @@ class InstantHMRDetector:
                                max_batch=1)
         self._hmr.warmup(1)
         self.provider = self._hmr.provider
+        det_path = self._resolve_det_path()
         from mlbodytracking.pose.rtmlib_ext import CachedYOLOX
-        self._det = CachedYOLOX(self.det_model_path,
+        self._det = CachedYOLOX(det_path,
                                 model_input_size=(640, 640),
                                 backend="onnxruntime", device="cuda",
-                                score_thr=0.3)
-        log.info("InstantHMR loaded: %s (fit=%d) provider=%s in %.1fs",
+                                score_thr=self.det_score_thr)
+        log.info("InstantHMR loaded: %s (fit=%d) provider=%s, detector=%s (prec=%s, mode=%s, int=%.1fs, thr=%.2f) in %.1fs",
                  model_path.name, self.fit, self.provider,
+                 Path(det_path).name, self.det_precision, self.det_cadence_mode,
+                 self.det_interval_s, self.det_score_thr,
                  time.perf_counter() - t0)
 
     def _focal_px(self, w: float, h: float = 0.0) -> float:
         return focal_px(int(w), int(h) if h > 0 else int(w), self.fov_deg)
 
-    def _person_box(self, frame_bgr: np.ndarray) -> tuple[np.ndarray | None, bool]:
-        # reuse keypoint-tracked / cached box between re-detections (det_frequency)
-        if self._box_cache is not None and self._since_det < self.det_frequency:
+    def _person_box(self, frame_bgr: np.ndarray) -> tuple[np.ndarray | None, float, bool]:
+        """Returns (box [4], score, ran_det).
+        When ran_det is False, returns tracked box from keypoints and last score.
+        When tracking is lost, returns (None, 0.0, True).
+        """
+        now = time.monotonic()
+        need_det = False
+        if self._box_cache is None or self._last_score < self.det_score_thr:
+            need_det = True
+        elif self.det_cadence_mode == "periodic":
+            if (now - self._last_det_time) >= self.det_interval_s or self._since_det >= self.det_frequency:
+                need_det = True
+
+        if not need_det:
             self._since_det += 1
-            return self._box_cache, False
+            return self._box_cache, self._last_score, False
 
-        boxes = np.atleast_2d(self._det(frame_bgr))
-        # Always reset cadence counter so missed detections don't hammer the detector on every frame
         self._since_det = 1
-        if boxes.size == 0 or boxes.shape[1] < 4:
-            return self._box_cache, True  # keep tracked box over a missed det
+        self._last_det_time = now
 
+        if hasattr(self._det, "detect"):
+            boxes, scores = self._det.detect(frame_bgr)
+        else:
+            raw = np.atleast_2d(self._det(frame_bgr))
+            boxes = raw
+            scores = np.ones(len(boxes), dtype=np.float32) if len(boxes) > 0 else np.zeros(0, dtype=np.float32)
+
+        if len(boxes) == 0 or len(scores) == 0:
+            self._consecutive_misses += 1
+            if self._consecutive_misses >= 2 or self._box_cache is None:
+                self._box_cache = None
+                self._last_score = 0.0
+                return None, 0.0, True
+            self._last_score = max(0.0, self._last_score * 0.5)
+            return self._box_cache, self._last_score, True
+
+        self._consecutive_misses = 0
         areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
-        raw_box = boxes[int(np.argmax(areas))]
+        best_idx = int(np.argmax(areas))
+        raw_box = boxes[best_idx]
+        self._last_score = round(float(scores[best_idx]), 4)
+
         h, w = frame_bgr.shape[:2]
         bw = raw_box[2] - raw_box[0]
         bh = raw_box[3] - raw_box[1]
@@ -191,7 +265,7 @@ class InstantHMRDetector:
             min(float(w), raw_box[2] + pad_x),
             min(float(h), raw_box[3] + pad_y),
         ], dtype=np.float32)
-        return self._box_cache, True
+        return self._box_cache, self._last_score, True
 
     def process(self, frame_bgr: np.ndarray, draw: bool = False
                 ) -> tuple[np.ndarray | None, dict, Observation]:
@@ -200,15 +274,16 @@ class InstantHMRDetector:
 
         t0 = time.perf_counter()
         t_det = time.perf_counter()
-        box, ran_det = self._person_box(frame_bgr)
+        box, score, ran_det = self._person_box(frame_bgr)
         det_ms = (time.perf_counter() - t_det) * 1000 if ran_det else 0.0
-        detected = box is not None
+        detected = box is not None and score >= self.det_score_thr
         j3d = None
         j2d = None
-        body_score = None
+        body_score = score if detected else 0.0
         t_pose = time.perf_counter()
         if detected:
             preds = self._hmr.predict(frame_bgr[:, :, ::-1], [box],
+                                      confidences=[score],
                                       focal=self._focal_px(w, h))
             if preds:
                 p = preds[0]
@@ -224,17 +299,21 @@ class InstantHMRDetector:
                 body_score = float(p.confidence)
 
                 # Smooth keypoint box tracking for subsequent frames
-                if body_score > 0.3 and j2d is not None and len(j2d) > 0:
+                if body_score >= self.det_score_thr and j2d is not None and len(j2d) > 0:
                     self._box_cache = keypoint_box(j2d, w, h)
                     self._consecutive_misses = 0
+                else:
+                    self._consecutive_misses += 1
+                    self._box_cache = None
             else:
                 self._consecutive_misses += 1
-                if self._consecutive_misses >= 3:
-                    self._box_cache = None  # Lost tracking -> trigger full re-detect
-        else:
-            self._consecutive_misses += 1
-            if self._consecutive_misses >= 3:
                 self._box_cache = None
+                detected = False
+                body_score = 0.0
+        else:
+            self._box_cache = None
+            detected = False
+            body_score = 0.0
 
         pose_ms = (time.perf_counter() - t_pose) * 1000 if detected else 0.0
         infer_ms = (time.perf_counter() - t0) * 1000
@@ -258,10 +337,12 @@ class InstantHMRDetector:
             "draw_ms": round(draw_ms, 1),
             "detected": detected,
             "persons": 1 if detected else 0,
-            "mean_score": body_score,
-            "body_score": body_score,
+            "mean_score": round(body_score, 2),
+            "body_score": round(body_score, 2),
         }
-        obs = Observation(k2d=j2d, scores=None, world_pts=j3d,
+        obs = Observation(k2d=j2d if detected else None,
+                          scores=None,
+                          world_pts=j3d if detected else None,
                           frame_w=w, frame_h=h)
         return annotated, stats, obs
 

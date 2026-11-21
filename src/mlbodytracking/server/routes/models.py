@@ -78,14 +78,23 @@ async def config_detector(request: Request):
     if cfg is None:
         return JSONResponse({"error": "no config"}, status_code=503)
 
-    detector = (body or {}).get("detector")
+    detector = (body or {}).get("detector", cfg.pose.detector)
     engine = (body or {}).get("engine", cfg.pose.detector_engine)
     variant = (body or {}).get("variant", cfg.pose.mhmr_variant)
+    det_precision = (body or {}).get("det_precision", cfg.pose.det_precision)
+    det_cadence_mode = (body or {}).get("det_cadence_mode", cfg.pose.det_cadence_mode)
+    det_interval_s = float((body or {}).get("det_interval_s", cfg.pose.det_interval_s))
+    det_score_thr = float((body or {}).get("det_score_thr", cfg.pose.det_score_thr))
 
     if detector not in ("rtmw3d", "multihmr", "instanthmr"):
         return JSONResponse(
             {"error": "detector must be rtmw3d|multihmr|instanthmr"},
             status_code=400)
+
+    if det_precision not in ("fp16", "fp32"):
+        return JSONResponse({"error": "det_precision must be fp16 or fp32"}, status_code=400)
+    if det_cadence_mode not in ("periodic", "loss_only"):
+        return JSONResponse({"error": "det_cadence_mode must be periodic or loss_only"}, status_code=400)
 
     engine_vocab = DETECTOR_ENGINES[detector]
     if engine not in engine_vocab:
@@ -99,13 +108,36 @@ async def config_detector(request: Request):
     cfg.pose.detector = detector
     cfg.pose.detector_engine = engine
     cfg.pose.mhmr_variant = variant
+    cfg.pose.det_precision = det_precision
+    cfg.pose.det_cadence_mode = det_cadence_mode
+    cfg.pose.det_interval_s = det_interval_s
+    cfg.pose.det_score_thr = det_score_thr
 
     if pose_worker is None:
         cfg.save()
         return {
             "saved": True, "detector": detector,
             "engine": engine, "variant": variant, "applied": False,
+            "det_precision": det_precision, "det_cadence_mode": det_cadence_mode,
+            "det_interval_s": det_interval_s, "det_score_thr": det_score_thr,
             "note": "pose disabled — applies on restart"
+        }
+
+    # Hot-path: update YOLOX parameters in-place if InstantHMR is already active
+    if (detector == "instanthmr" and getattr(pose_worker.estimator, "name", None) == "instanthmr"
+            and engine == cfg.pose.detector_engine and hasattr(pose_worker.estimator, "update_detector_config")):
+        pose_worker.estimator.update_detector_config(
+            det_precision=det_precision,
+            det_cadence_mode=det_cadence_mode,
+            det_interval_s=det_interval_s,
+            det_score_thr=det_score_thr)
+        cfg.save()
+        return {
+            "saved": True, "detector": detector, "engine": engine,
+            "variant": variant, "applied": True,
+            "det_precision": det_precision, "det_cadence_mode": det_cadence_mode,
+            "det_interval_s": det_interval_s, "det_score_thr": det_score_thr,
+            "solver_strategy": cfg.solve.strategy
         }
 
     try:
@@ -123,6 +155,10 @@ async def config_detector(request: Request):
                     fit=cfg.pose.ihmr_fit,
                     det_model_path=cfg.pose.det_model_path,
                     det_frequency=cfg.pose.det_frequency,
+                    det_precision=cfg.pose.det_precision,
+                    det_cadence_mode=cfg.pose.det_cadence_mode,
+                    det_interval_s=cfg.pose.det_interval_s,
+                    det_score_thr=cfg.pose.det_score_thr,
                     overlay=vars(cfg.overlay))
             est = await asyncio.to_thread(build_ihmr)
         else:
@@ -169,6 +205,8 @@ async def config_detector(request: Request):
     return {
         "saved": True, "detector": detector, "engine": engine,
         "variant": variant, "applied": True,
+        "det_precision": det_precision, "det_cadence_mode": det_cadence_mode,
+        "det_interval_s": det_interval_s, "det_score_thr": det_score_thr,
         "solver_strategy": cfg.solve.strategy
     }
 
