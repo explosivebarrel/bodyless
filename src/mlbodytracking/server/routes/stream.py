@@ -1,0 +1,119 @@
+"""Stream routes: REST status, WebSocket status telemetry, and MJPEG preview."""
+
+import asyncio
+import time
+import cv2
+from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import StreamingResponse
+
+from mlbodytracking.server.state import get_camera, get_solver
+from mlbodytracking.server.status import build_status_payload
+
+router = APIRouter()
+
+
+@router.get("/api/status")
+async def status(request: Request):
+    state = request.app.state
+    camera = get_camera(state)
+    camera_cfg = state.camera_cfg
+    pose_worker = getattr(state, "pose_worker", None)
+    solver = get_solver(state)
+    runtime = getattr(state, "runtime", None)
+    started = getattr(state, "started", 0.0)
+    return build_status_payload(
+        camera=camera,
+        camera_cfg=camera_cfg,
+        pose_worker=pose_worker,
+        solver=solver,
+        runtime=runtime,
+        started=started
+    )
+
+
+@router.get("/video.mjpeg")
+async def video_mjpeg(request: Request):
+    """MJPEG preview. Query params (CameraPreview picks them per viewer):
+    scale — 1 / 0.5 / 0.25 downscale of the annotated frame;
+    fps — max encode rate (0 = every new frame). Frames are deduplicated:
+    a stalled camera produces no re-encoded copies anymore. The client
+    count gates skeleton drawing in the pose worker (draw-on-demand)."""
+    scale = float(request.query_params.get("scale", "1"))
+    fps = float(request.query_params.get("fps", "0"))
+    min_interval = 1.0 / fps if fps > 0 else 0.0
+
+    state = request.app.state
+    camera = get_camera(state)
+    pose_worker = getattr(state, "pose_worker", None)
+    runtime = getattr(state, "runtime", {}) or {}
+
+    def gen():
+        last_ts = None
+        last_sent = 0.0
+        runtime["preview_clients"] = runtime.get("preview_clients", 0) + 1
+        try:
+            while True:
+                ts = camera.meta()[1]
+                fresh = ts is not None and ts != last_ts
+                if not fresh or (time.monotonic() - last_sent) < min_interval:
+                    time.sleep(0.02)
+                    continue
+                if pose_worker is not None:
+                    frame = pose_worker.annotated()
+                else:
+                    frame, _ = camera.latest()
+                if frame is None:
+                    time.sleep(0.02)
+                    continue
+                last_ts = ts
+                last_sent = time.monotonic()
+                if scale != 1.0:
+                    h, w = frame.shape[:2]
+                    frame = cv2.resize(frame, (max(1, int(w * scale)),
+                                               max(1, int(h * scale))))
+                ok, buf = cv2.imencode(".jpg", frame,
+                                       [cv2.IMWRITE_JPEG_QUALITY, 80])
+                if ok:
+                    yield (b"--frame\r\n"
+                           b"Content-Type: image/jpeg\r\n\r\n"
+                           + buf.tobytes() + b"\r\n")
+                time.sleep(0.02)
+        finally:
+            runtime["preview_clients"] = runtime.get("preview_clients", 0) - 1
+
+    return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
+@router.websocket("/ws/status")
+async def websocket_status(websocket: WebSocket):
+    await websocket.accept()
+    last_seq = 0
+    state = websocket.app.state
+    camera = get_camera(state)
+    camera_cfg = state.camera_cfg
+    pose_worker = getattr(state, "pose_worker", None)
+    runtime = getattr(state, "runtime", None)
+    started = getattr(state, "started", 0.0)
+
+    try:
+        while True:
+            await asyncio.sleep(0.05)  # 20Hz update
+            solver = get_solver(state)
+            payload = build_status_payload(
+                camera=camera,
+                camera_cfg=camera_cfg,
+                pose_worker=pose_worker,
+                solver=solver,
+                runtime=runtime,
+                started=started
+            )
+            tel = (runtime or {}).get("telemetry")
+            if tel is not None:
+                payload["telemetry"] = {
+                    "records": tel.since(last_seq),
+                    "recording": tel.recording,
+                }
+                last_seq = tel.last_seq
+            await websocket.send_json(payload)
+    except WebSocketDisconnect:
+        pass

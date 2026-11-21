@@ -1,0 +1,483 @@
+"""Tracking configuration, calibration, anthropometry, rig, filter and overlay routes."""
+
+import math
+import re
+import time
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+
+from mlbodytracking.server.state import (
+    get_camera,
+    get_config,
+    get_solver,
+    no_solver_response,
+    persist_solver_calibration,
+)
+
+router = APIRouter()
+
+_OVERLAY_COLOR_KEYS = (
+    "cam_skel_color", "cam_anchor_color", "cam_floor_color",
+    "iso_skel_color", "iso_anchor_color", "iso_floor_color", "iso_camera_color"
+)
+_OVERLAY_INT_KEYS = {
+    "cam_skel_width": (1, 8),
+    "cam_floor_width": (1, 6),
+    "cam_floor_dash_on": (0, 12),
+    "cam_floor_dash_off": (0, 12),
+    "iso_skel_width": (1, 8),
+    "iso_floor_width": (1, 6),
+    "iso_floor_dash_on": (0, 12),
+    "iso_floor_dash_off": (0, 12)
+}
+_OVERLAY_FLOAT_KEYS = {
+    "cam_anchor_size_cm": (5.0, 40.0),
+    "iso_anchor_size_cm": (5.0, 40.0)
+}
+_OVERLAY_ENUM_KEYS = {
+    "cam_anchor_style": ("circle", "axes"),
+    "iso_anchor_style": ("circle", "axes")
+}
+
+
+@router.post("/api/calib/scale")
+async def calib_scale(request: Request):
+    from mlbodytracking.solve.calib import calibrate_scale
+    solver = get_solver(request.app.state)
+    if solver is None:
+        return no_solver_response()
+    res = calibrate_scale(solver)
+    if "error" not in res:
+        persist_solver_calibration(request.app.state)
+    return res
+
+
+@router.post("/api/calib/yaw")
+async def calib_yaw(request: Request):
+    from mlbodytracking.solve.calib import calibrate_yaw
+    solver = get_solver(request.app.state)
+    if solver is None:
+        return no_solver_response()
+    res = calibrate_yaw(solver)
+    if "error" not in res:
+        persist_solver_calibration(request.app.state)
+    return res
+
+
+@router.post("/api/calib/reset")
+async def calib_reset(request: Request):
+    from mlbodytracking.solve.calib import reset_calibration
+    solver = get_solver(request.app.state)
+    if solver is None:
+        return no_solver_response()
+    res = reset_calibration(solver)
+    persist_solver_calibration(request.app.state)
+    return res
+
+
+@router.post("/api/calib/fov")
+async def calib_fov(request: Request, distance_m: float = 0.0):
+    """FOV from the anchor point: user stands at a KNOWN distance,
+    the torso pixel height pins the focal length (zoom-independent)."""
+    solver = get_solver(request.app.state)
+    cfg_app = get_config(request.app.state)
+    if solver is None:
+        return no_solver_response()
+    if not (0.5 <= distance_m <= 10.0):
+        return JSONResponse({"error": "distance_m 0.5..10 required"}, status_code=400)
+    res = solver.calibrate_fov(float(distance_m))
+    if "error" in res:
+        return JSONResponse(res, status_code=409)
+    if cfg_app is not None:
+        cfg_app.solve.fov_deg = solver.fov_deg
+        cfg_app.save()
+    pw = getattr(request.app.state, "pose_worker", None)
+    est = getattr(pw, "estimator", None) if pw is not None else None
+    if est is not None and hasattr(est, "fov_deg") and cfg_app is not None:
+        est.fov_deg = cfg_app.solve.fov_deg
+    return res
+
+
+@router.post("/api/anthro/measure")
+async def anthro_measure(request: Request):
+    solver = get_solver(request.app.state)
+    if solver is None:
+        return no_solver_response()
+    runtime = getattr(request.app.state, "runtime", None)
+    if runtime is not None:
+        runtime["anthro_collect"] = {
+            "frames": [], "frames_needed": 45,
+            "timeout_s": 6.0, "started": time.time(),
+            "frames_n": 0
+        }
+        runtime["anthro_result"] = None
+    return {
+        "measuring": True, "frames_needed": 45,
+        "hint": "stand in T-pose facing the camera, hold ~1.5 s"
+    }
+
+
+@router.get("/api/anthro")
+async def anthro_get(request: Request):
+    cfg = get_config(request.app.state)
+    runtime = getattr(request.app.state, "runtime", None)
+    if cfg is None:
+        return JSONResponse({"error": "no config"}, status_code=503)
+    ac = cfg.anthro
+    collect = runtime.get("anthro_collect") if runtime else None
+    return {
+        "user_height_m": ac.user_height_m,
+        "segments_m": ac.segments_m,
+        "source": ac.source,
+        "measuring": collect is not None,
+        "frames": (collect.get("frames_n", 0) if collect is not None else None),
+        "result": runtime.get("anthro_result") if runtime else None,
+    }
+
+
+@router.post("/api/anthro/manual")
+async def anthro_manual(request: Request):
+    from mlbodytracking.solve.anthro import SEGMENT_NAMES
+    body = await request.json()
+    cfg = get_config(request.app.state)
+    solver = get_solver(request.app.state)
+    if cfg is None:
+        return JSONResponse({"error": "no config"}, status_code=503)
+    ac = cfg.anthro
+    saved = {}
+    for k, v in (body or {}).items():
+        if k in SEGMENT_NAMES:
+            try:
+                fv = float(v)
+            except (TypeError, ValueError):
+                continue
+            if 0.05 <= fv <= 1.0:
+                ac.segments_m[k] = fv
+                ac.source[k] = "manual"
+                saved[k] = fv
+    if not saved:
+        return JSONResponse({"error": f"no valid segments in body (valid: {SEGMENT_NAMES})"},
+                            status_code=400)
+    if solver is not None and saved:
+        solver.segments_m.update(saved)
+        if saved.get("torso_len"):
+            solver.torso_len_m = saved["torso_len"]
+    cfg.save()
+    return {"saved": saved, "segments_m": ac.segments_m, "source": ac.source}
+
+
+@router.post("/api/anthro/reset")
+async def anthro_reset(request: Request):
+    from mlbodytracking.solve.anthro import apply_to_solver, priors
+    solver = get_solver(request.app.state)
+    cfg = get_config(request.app.state)
+    if solver is None or cfg is None:
+        return no_solver_response()
+    ac = cfg.anthro
+    ac.segments_m = priors(ac.user_height_m)
+    ac.source = {k: "prior" for k in ac.segments_m}
+    apply_to_solver(solver, ac.segments_m)
+    cfg.save()
+    return {"segments_m": ac.segments_m, "source": ac.source}
+
+
+@router.post("/api/config/anthro")
+async def config_anthro(request: Request, height: float | None = None):
+    """Your real height: feeds the shoulder-width depth prior and the
+    standing scale calibration. Applied live, persisted."""
+    import numpy as np
+    if height is None or math.isnan(height) or height <= 0:
+        return JSONResponse({"error": "invalid height"}, status_code=400)
+    h = float(np.clip(height, 1.2, 2.2))
+    cfg = get_config(request.app.state)
+    if cfg is not None:
+        cfg.solve.user_height_m = h
+        cfg.anthro.user_height_m = h
+        cfg.save()
+    solver = get_solver(request.app.state)
+    if solver is not None:
+        solver.user_height_m = h
+    return {"user_height_m": h, "saved": True}
+
+
+@router.post("/api/config/camera-geometry")
+async def camera_geometry(request: Request):
+    """Camera placement vs the person (the depth anchor): mode, camera
+    height/pitch, hip height, assumed distance, dz gain. Applied live, persisted."""
+    solver = get_solver(request.app.state)
+    cfg_app = get_config(request.app.state)
+    if solver is None or cfg_app is None:
+        return no_solver_response()
+    body = await request.json()
+    cfg, s = cfg_app.solve, solver
+    clamps = {
+        "camera_height_m": (0.2, 3.0),
+        "camera_pitch_deg": (-90.0, 90.0),
+        "camera_roll_deg": (-90.0, 90.0),
+        "hip_depth_m": (0.5, 8.0),
+        "dz_gain": (0.5, 4.0),
+        "leg_dz_gain": (0.0, 2.0),
+        "leg_dz_max_m": (0.05, 1.0),
+        "kin_z_prior": (0.0, 1.0),
+        "kin_flip_deg": (5.0, 60.0),
+    }
+    applied = {}
+    if "hip_height_m" in body:
+        v = body["hip_height_m"]
+        if v is None:
+            cfg.hip_height_m = None
+            s.hip_height_m = None
+            applied["hip_height_m"] = None
+        else:
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                v = None
+            if v is not None and not math.isnan(v):
+                v = float(min(1.5, max(0.3, v)))
+                cfg.hip_height_m = v
+                s.hip_height_m = v
+                applied["hip_height_m"] = v
+    for k, (lo, hi) in clamps.items():
+        if k in body:
+            try:
+                v = float(body[k])
+            except (TypeError, ValueError):
+                continue
+            if math.isnan(v):
+                continue
+            v = float(min(hi, max(lo, v)))
+            setattr(cfg, k, v)
+            setattr(s, k, v)
+            applied[k] = v
+    if body.get("depth_mode") in ("body_size", "ground", "fixed"):
+        cfg.depth_mode = body["depth_mode"]
+        s.depth_mode = body["depth_mode"]
+        applied["depth_mode"] = cfg.depth_mode
+    cfg_app.save()
+    return {"applied": applied, "saved": True}
+
+
+@router.post("/api/config/filter")
+async def config_filter(request: Request):
+    """One Euro filter tuning: applied live and persisted."""
+    body = await request.json()
+    cfg_app = get_config(request.app.state)
+    runtime = getattr(request.app.state, "runtime", None)
+    if cfg_app is None:
+        return JSONResponse({"error": "no config"}, status_code=503)
+    cfg = cfg_app.filt
+    applied = {}
+    clamps = {
+        "min_cutoff": (0.05, 5.0), "beta": (0.0, 2.5),
+        "rot_alpha": (0.05, 1.0), "predict_ms": (0.0, 100.0),
+        "foot_min_cutoff_scale": (0.1, 2.0),
+        "foot_beta_scale": (0.1, 2.0)
+    }
+    for k, (lo, hi) in clamps.items():
+        if k in body:
+            try:
+                v = float(body[k])
+            except (TypeError, ValueError):
+                continue
+            if v != v:
+                continue
+            v = float(min(hi, max(lo, v)))
+            setattr(cfg, k, v)
+            applied[k] = v
+    if "enabled" in body:
+        cfg.enabled = bool(body["enabled"])
+        applied["enabled"] = cfg.enabled
+    cfg_app.save()
+    from mlbodytracking.filter.one_euro import TrackerFilterSet
+    filters_obj = (TrackerFilterSet(
+        min_cutoff=cfg.min_cutoff, beta=cfg.beta,
+        rot_base_alpha=cfg.rot_alpha,
+        foot_min_cutoff_scale=cfg.foot_min_cutoff_scale,
+        foot_beta_scale=cfg.foot_beta_scale) if cfg.enabled else None)
+    if runtime is not None:
+        runtime["filters"] = filters_obj
+        if runtime.get("pipeline") is not None:
+            runtime["pipeline"].filters = filters_obj
+    return {"applied": applied, "saved": True}
+
+
+@router.post("/api/config/mirror")
+async def config_mirror(request: Request, enable: bool = True):
+    camera = get_camera(request.app.state)
+    camera_cfg = request.app.state.camera_cfg
+    camera.mirror_input = enable
+    camera_cfg.mirror_input = enable
+    cfg_app = get_config(request.app.state)
+    if cfg_app is not None:
+        cfg_app.camera.mirror_input = enable
+        cfg_app.save()
+    return {"mirror_input": enable, "saved": True}
+
+
+@router.post("/api/config/mirror_trackers")
+async def config_mirror_trackers(request: Request, enable: bool = True):
+    cfg_app = get_config(request.app.state)
+    if cfg_app is None:
+        return JSONResponse({"error": "no runtime config"}, status_code=503)
+    cfg_app.solve.mirror_trackers = enable
+    cfg_app.save()
+    return {"mirror_trackers": enable, "saved": True}
+
+
+@router.post("/api/config/anchor_relative")
+async def config_anchor_relative(request: Request, enable: bool = True):
+    cfg_app = get_config(request.app.state)
+    if cfg_app is None:
+        return JSONResponse({"error": "no runtime config"}, status_code=503)
+    cfg_app.solve.anchor_relative = enable
+    cfg_app.save()
+    sv = get_solver(request.app.state)
+    if sv is not None:
+        sv.anchor_relative = enable
+    return {"anchor_relative": enable, "saved": True}
+
+
+@router.post("/api/config/outputs")
+async def config_outputs(request: Request, osc: bool | None = None, slimevr: bool | None = None):
+    cfg_app = get_config(request.app.state)
+    runtime = getattr(request.app.state, "runtime", None)
+    pipe = runtime.get("pipeline") if runtime else None
+    if cfg_app is None or pipe is None:
+        return JSONResponse({"error": "pipeline not ready"}, status_code=503)
+    changed = {}
+    if osc is not None and osc != cfg_app.osc.enabled:
+        cfg_app.osc.enabled = osc
+        changed["osc"] = osc
+    if slimevr is not None and slimevr != cfg_app.slimevr.enabled:
+        cfg_app.slimevr.enabled = slimevr
+        changed["slimevr"] = slimevr
+    if not changed:
+        return {"osc": cfg_app.osc.enabled, "slimevr": cfg_app.slimevr.enabled, "saved": False}
+    if "osc" in changed:
+        if osc:
+            from mlbodytracking.output.osc import OSCTrackerSender
+            sender = OSCTrackerSender(cfg_app.osc.ip, cfg_app.osc.port, send_head=cfg_app.osc.send_head)
+            runtime["sender"] = sender
+            pipe.sender = sender
+        else:
+            pipe.sender = None
+            runtime["sender"] = None
+    if "slimevr" in changed:
+        if slimevr:
+            from mlbodytracking.output.slimevr import SlimeVRFeeder
+            feeder = SlimeVRFeeder(host=cfg_app.slimevr.host, port=cfg_app.slimevr.port, mac=cfg_app.slimevr.mac)
+            runtime["slimevr"] = feeder
+            pipe.slimevr = feeder
+        else:
+            old = runtime.get("slimevr")
+            if old is not None and hasattr(old, "close"):
+                old.close()
+            pipe.slimevr = None
+            runtime["slimevr"] = None
+    cfg_app.save()
+    return {"osc": cfg_app.osc.enabled, "slimevr": cfg_app.slimevr.enabled, "saved": True}
+
+
+@router.get("/api/config/rig")
+async def config_rig_get(request: Request):
+    cfg_app = get_config(request.app.state)
+    if cfg_app is None or getattr(cfg_app, "rig", None) is None:
+        return JSONResponse({"error": "no rig config"}, status_code=503)
+    return cfg_app.rig.to_dict()
+
+
+@router.post("/api/config/rig/preset")
+async def config_rig_preset(request: Request):
+    body = await request.json()
+    preset = (body or {}).get("preset", "vrchat")
+    cfg_app = get_config(request.app.state)
+    if cfg_app is None:
+        return JSONResponse({"error": "no runtime config"}, status_code=503)
+    if preset not in ("vrchat", "slimevr", "joints", "custom"):
+        return JSONResponse({"error": f"unknown preset {preset!r}"}, status_code=400)
+    cfg_app.rig.apply_preset(preset)
+    solver = get_solver(request.app.state)
+    if solver is not None and hasattr(solver, "apply_rig_config"):
+        solver.apply_rig_config(cfg_app.rig)
+    elif solver is not None and hasattr(solver, "rig_config"):
+        solver.rig_config = cfg_app.rig
+    cfg_app.save()
+    return cfg_app.rig.to_dict()
+
+
+@router.post("/api/config/rig/slot")
+async def config_rig_slot(request: Request):
+    from mlbodytracking.solve.rig import MountSlot
+    body = await request.json()
+    slot_name = (body or {}).get("slot")
+    if not slot_name:
+        return JSONResponse({"error": "slot name required"}, status_code=400)
+    cfg_app = get_config(request.app.state)
+    if cfg_app is None:
+        return JSONResponse({"error": "no runtime config"}, status_code=503)
+    existing = cfg_app.rig.slots.get(slot_name, MountSlot(bone="spine"))
+    bone = str(body.get("bone", existing.bone))
+    t = float(body.get("t", existing.t))
+    radius_cm = float(body.get("radius_cm", existing.radius_cm))
+    azimuth_deg = float(body.get("azimuth_deg", existing.azimuth_deg))
+    twist_deg = float(body.get("twist_deg", existing.twist_deg))
+    pitch_deg = float(body.get("pitch_deg", existing.pitch_deg))
+    yaw_deg = float(body.get("yaw_deg", existing.yaw_deg))
+    cfg_app.rig.slots[slot_name] = MountSlot(
+        bone=bone, t=t, radius_cm=radius_cm, azimuth_deg=azimuth_deg,
+        twist_deg=twist_deg, pitch_deg=pitch_deg, yaw_deg=yaw_deg
+    )
+    cfg_app.rig.preset = "custom"
+    solver = get_solver(request.app.state)
+    if solver is not None and hasattr(solver, "apply_rig_config"):
+        solver.apply_rig_config(cfg_app.rig)
+    elif solver is not None and hasattr(solver, "rig_config"):
+        solver.rig_config = cfg_app.rig
+    cfg_app.save()
+    return cfg_app.rig.to_dict()
+
+
+@router.post("/api/config/overlay")
+async def config_overlay(request: Request, body: dict = None):
+    cfg_app = get_config(request.app.state)
+    if body is None:
+        try:
+            body = await request.json()
+        except Exception:
+            body = None
+    if cfg_app is None or body is None:
+        return JSONResponse({"error": "no runtime config / body"}, status_code=400)
+    ov = cfg_app.overlay
+    applied = {}
+    for k in _OVERLAY_COLOR_KEYS:
+        v = body.get(k)
+        if isinstance(v, str) and re.fullmatch(r"#?[0-9a-fA-F]{6}", v):
+            setattr(ov, k, ("#" + v.lstrip("#")) if not v.startswith("#") else v)
+            applied[k] = getattr(ov, k)
+    for k, (lo, hi) in _OVERLAY_INT_KEYS.items():
+        if k in body:
+            try:
+                setattr(ov, k, int(min(hi, max(lo, int(body[k])))))
+                applied[k] = getattr(ov, k)
+            except (TypeError, ValueError):
+                pass
+    for k, (lo, hi) in _OVERLAY_FLOAT_KEYS.items():
+        if k in body:
+            try:
+                v = float(body[k])
+                if v == v:
+                    setattr(ov, k, float(min(hi, max(lo, v))))
+                    applied[k] = getattr(ov, k)
+            except (TypeError, ValueError):
+                pass
+    for k, allowed in _OVERLAY_ENUM_KEYS.items():
+        if body.get(k) in allowed:
+            setattr(ov, k, body[k])
+            applied[k] = getattr(ov, k)
+    cfg_app.save()
+    pw = getattr(request.app.state, "pose_worker", None)
+    est = getattr(pw, "estimator", None) if pw else None
+    if est is not None and hasattr(est, "apply_overlay"):
+        est.apply_overlay(vars(ov))
+    return {"applied": applied, "saved": True, "overlay": vars(cfg_app.overlay)}
