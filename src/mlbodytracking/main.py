@@ -41,7 +41,7 @@ def draw_floor_geometry(img, solver, overlay: dict | None = None):
         return img
     fh, fw = img.shape[:2]
     fov = getattr(solver, "fov_deg", None) or 100.0
-    fx = (fw / 2.0) / math.tan(math.radians(fov) / 2.0)
+    fx = (max(fw, fh) / 2.0) / math.tan(math.radians(fov) / 2.0)
     cx, cy = fw / 2.0, fh / 2.0
     p = math.radians(getattr(solver, "camera_pitch_deg", 0.0) or 0.0)
     sp, cp = math.sin(p), math.cos(p)

@@ -141,8 +141,9 @@ class InstantHMRDetector:
                  model_path.name, self.fit, self.provider,
                  time.perf_counter() - t0)
 
-    def _focal_px(self, w: float) -> float:
-        return (w / 2.0) / math.tan(math.radians(self.fov_deg) / 2.0)
+    def _focal_px(self, w: float, h: float = 0.0) -> float:
+        sensor_w = max(w, h) if h > 0 else w
+        return (sensor_w / 2.0) / math.tan(math.radians(self.fov_deg) / 2.0)
 
     def _person_box(self, frame_bgr: np.ndarray) -> np.ndarray | None:
         # reuse the cached box between re-detections (det_frequency)
@@ -185,7 +186,7 @@ class InstantHMRDetector:
         t_pose = time.perf_counter()
         if detected:
             preds = self._hmr.predict(frame_bgr[:, :, ::-1], [box],
-                                      focal=self._focal_px(w))
+                                      focal=self._focal_px(w, h))
             if preds:
                 p = preds[0]
                 # camera-centric metric joints (joints_3d_local + cam_trans)
@@ -207,7 +208,7 @@ class InstantHMRDetector:
             annotated = frame_bgr.copy()
             if detected and j3d is not None:
                 ov = self.overlay
-                draw_slot_skeleton(annotated, j3d, self._focal_px(w),
+                draw_slot_skeleton(annotated, j3d, self._focal_px(w, h),
                                    hex_bgr(ov["cam_skel_color"], (0, 200, 0)),
                                    int(ov["cam_skel_width"]),
                                    int(ov["cam_skel_width"]) + 1)

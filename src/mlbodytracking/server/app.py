@@ -797,9 +797,17 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         # without a magnetometer (and VRChat calibration absorbs it anyway).
         # A nearly-flat phone (tilt < ~9°) gives no usable in-plane signal —
         # the roll estimate would be pure gimbal noise, so return None.
-        up_img = {0: (0.0, 1.0), 90: (1.0, 0.0),
-                  180: (0.0, -1.0), 270: (-1.0, 0.0)}[
-            int(cfg.source.orientation) % 360]
+        # In-plane image UP vector mapped to the phone coordinate system:
+        # orientation 90 = portrait (phone stands upright, +Y is UP)
+        # orientation 0 = landscape (phone rotated sideways, +X is UP)
+        # orientation 270 = portrait inverted (-Y is UP)
+        # orientation 180 = landscape inverted (-X is UP)
+        up_img = {
+            90: (0.0, 1.0),
+            0: (1.0, 0.0),
+            270: (0.0, -1.0),
+            180: (-1.0, 0.0),
+        }[int(cfg.source.orientation) % 360]
         in_plane = math.hypot(g[0], g[1])
         if in_plane < 0.15 * n:
             return {"serial": serial, "gravity": g,

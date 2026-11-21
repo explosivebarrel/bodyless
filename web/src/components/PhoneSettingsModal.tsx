@@ -138,29 +138,6 @@ export function PhoneSettingsModal({
     }
   };
 
-  const readTilt = async () => {
-    setBusy(true);
-    try {
-      const r = await api.phoneTilt();
-      const patch: Record<string, unknown> = {
-        camera_pitch_deg: r.pitch_deg_est,
-      };
-      let note = `pitch ${r.pitch_deg_est}°`;
-      if (r.roll_deg_est != null) {
-        patch.camera_roll_deg = r.roll_deg_est;
-        note += ` · roll ${r.roll_deg_est}°`;
-      } else if (r.note) {
-        note += ` — ${r.note}`;
-      }
-      await api.cameraGeometry(patch);
-      toast(`tilt applied: ${note} (saved to config)`, "ok");
-    } catch (e) {
-      toast(String(e), "error");
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <Modal title="Phone camera settings" onClose={onClose}>
       <div className="row">
@@ -292,19 +269,11 @@ export function PhoneSettingsModal({
           accept the lower rate.
         </div>
       )}
-      <div className="row">
-        <button onClick={readTilt} disabled={busy}>Read phone tilt</button>
-      </div>
-      <div className="hint">
-        tilt = pitch (camera down/up from gravity) + roll (lean around the
-        view axis; ~0 for a level stand). Press it AFTER the phone is on its
-        stand — a flat phone refuses to apply. Yaw is not measurable from an
-        accelerometer and VRChat calibration absorbs it anyway.
-      </div>
       <div className="hint">
         Apply restarts the phone stream with these settings (persisted).
         Camera/zoom changes shift the real focal length — re-run FOV
-        calibration afterwards.
+        calibration afterwards. Tilt (pitch & roll) can be synced via the
+        "📐 Read tilt" button on the main Camera panel.
       </div>
     </Modal>
   );

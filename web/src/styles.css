@@ -66,6 +66,7 @@ main {
   display: flex; align-items: center; justify-content: center;
   color: var(--muted); font-size: 13px;
   background: #181818; border-radius: 6px;
+  min-height: 240px;
 }
 
 .panel {
@@ -79,7 +80,15 @@ main {
   letter-spacing: 0.6px; color: var(--muted); margin-bottom: 10px;
 }
 
-.cam { width: 100%; border-radius: 8px; background: #000; display: block; }
+.cam {
+  width: 100%;
+  max-height: 400px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #000;
+  display: block;
+  margin: 0 auto;
+}
 .stream-dead {
   background: #1a0000; color: var(--bad); border: 1px solid #5a2020;
   border-radius: 6px; padding: 14px; margin-bottom: 8px; text-align: center;
