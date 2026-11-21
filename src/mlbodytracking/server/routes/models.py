@@ -120,7 +120,10 @@ async def config_detector(request: Request):
                 return InstantHMRDetector(
                     device=engine if engine in ("cuda", "tensorrt") else "cuda",
                     fov_deg=cfg.solve.fov_deg,
-                    fit=cfg.pose.ihmr_fit)
+                    fit=cfg.pose.ihmr_fit,
+                    det_model_path=cfg.pose.det_model_path,
+                    det_frequency=cfg.pose.det_frequency,
+                    overlay=vars(cfg.overlay))
             est = await asyncio.to_thread(build_ihmr)
         else:
             from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision

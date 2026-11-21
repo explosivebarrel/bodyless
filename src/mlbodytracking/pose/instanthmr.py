@@ -61,6 +61,26 @@ _SLOT_EDGES = [(5, 6), (5, 11), (6, 12), (11, 12),
                (11, 13), (13, 15), (12, 14), (14, 16)]
 _SLOT_JOINTS = sorted({i for e in _SLOT_EDGES for i in e})
 
+# MHR body keypoints for keypoint-guided crop tracking (matches InstantHMR pipeline)
+BODY_KEYPOINTS = list(range(21)) + [41, 62] + list(range(63, 70))
+DETECTOR_TO_GT_BOX = 1 / 0.866
+
+
+def keypoint_box(joints_2d: np.ndarray, w: int, h: int, pad: float = 0.15) -> np.ndarray:
+    """A detector-like box from a person's 2D keypoints: their extent padded by `pad`
+    of its size per side, clipped to the frame."""
+    valid_indices = [i for i in BODY_KEYPOINTS if i < len(joints_2d)]
+    k = joints_2d[valid_indices] if valid_indices else joints_2d
+    c = (k.min(0) + k.max(0)) / 2.0
+    half = (k.max(0) - k.min(0)) * (0.5 + pad) / DETECTOR_TO_GT_BOX
+    half = np.maximum(half, [25.0, 25.0])
+    return np.array([
+        max(0.0, c[0] - half[0]),
+        max(0.0, c[1] - half[1]),
+        min(float(w), c[0] + half[0]),
+        min(float(h), c[1] + half[1]),
+    ], dtype=np.float32)
+
 
 def draw_slot_skeleton(img: np.ndarray, j3d: np.ndarray,
                        focal_px: float, color=(0, 200, 0), width: int = 2,
@@ -103,6 +123,7 @@ class InstantHMRDetector:
         self.det_frequency = max(1, det_frequency)
         self._box_cache: np.ndarray | None = None
         self._since_det = 0
+        self._consecutive_misses = 0
         self._hmr = None
         self._det = None
         self.provider = None  # status payload (main.py reads .providers)
@@ -145,15 +166,18 @@ class InstantHMRDetector:
     def _focal_px(self, w: float, h: float = 0.0) -> float:
         return focal_px(int(w), int(h) if h > 0 else int(w), self.fov_deg)
 
-    def _person_box(self, frame_bgr: np.ndarray) -> np.ndarray | None:
-        # reuse the cached box between re-detections (det_frequency)
-        if self._box_cache is not None \
-                and self._since_det < self.det_frequency:
+    def _person_box(self, frame_bgr: np.ndarray) -> tuple[np.ndarray | None, bool]:
+        # reuse keypoint-tracked / cached box between re-detections (det_frequency)
+        if self._box_cache is not None and self._since_det < self.det_frequency:
             self._since_det += 1
-            return self._box_cache
+            return self._box_cache, False
+
         boxes = np.atleast_2d(self._det(frame_bgr))
-        if boxes.size == 0:
-            return self._box_cache  # keep the stale box over a missed det
+        # Always reset cadence counter so missed detections don't hammer the detector on every frame
+        self._since_det = 1
+        if boxes.size == 0 or boxes.shape[1] < 4:
+            return self._box_cache, True  # keep tracked box over a missed det
+
         areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
         raw_box = boxes[int(np.argmax(areas))]
         h, w = frame_bgr.shape[:2]
@@ -167,8 +191,7 @@ class InstantHMRDetector:
             min(float(w), raw_box[2] + pad_x),
             min(float(h), raw_box[3] + pad_y),
         ], dtype=np.float32)
-        self._since_det = 1
-        return self._box_cache
+        return self._box_cache, True
 
     def process(self, frame_bgr: np.ndarray, draw: bool = False
                 ) -> tuple[np.ndarray | None, dict, Observation]:
@@ -177,8 +200,8 @@ class InstantHMRDetector:
 
         t0 = time.perf_counter()
         t_det = time.perf_counter()
-        box = self._person_box(frame_bgr)
-        det_ms = (time.perf_counter() - t_det) * 1000
+        box, ran_det = self._person_box(frame_bgr)
+        det_ms = (time.perf_counter() - t_det) * 1000 if ran_det else 0.0
         detected = box is not None
         j3d = None
         j2d = None
@@ -199,7 +222,21 @@ class InstantHMRDetector:
                 for name, slot in MHR_TO_SLOTS.items():
                     j3d[slot] = j3d_mhr[names[name]]
                 body_score = float(p.confidence)
-        pose_ms = (time.perf_counter() - t_pose) * 1000
+
+                # Smooth keypoint box tracking for subsequent frames
+                if body_score > 0.3 and j2d is not None and len(j2d) > 0:
+                    self._box_cache = keypoint_box(j2d, w, h)
+                    self._consecutive_misses = 0
+            else:
+                self._consecutive_misses += 1
+                if self._consecutive_misses >= 3:
+                    self._box_cache = None  # Lost tracking -> trigger full re-detect
+        else:
+            self._consecutive_misses += 1
+            if self._consecutive_misses >= 3:
+                self._box_cache = None
+
+        pose_ms = (time.perf_counter() - t_pose) * 1000 if detected else 0.0
         infer_ms = (time.perf_counter() - t0) * 1000
 
         t_draw = time.perf_counter()

@@ -69,6 +69,8 @@ def main() -> None:
                         else "cuda",
                         fov_deg=config.solve.fov_deg,
                         fit=config.pose.ihmr_fit,
+                        det_model_path=config.pose.det_model_path,
+                        det_frequency=config.pose.det_frequency,
                         overlay=vars(config.overlay))
                 else:
                     pose_path, _precision = resolve_precision(
