@@ -67,6 +67,7 @@ class MeshSolver(SolverStrategy):
         # linearly with the focal it was constructed with
         self._z_hist: deque[float] = deque(maxlen=60)
         self._last_frame_w: int | None = None
+        self._last_frame_h: int | None = None
 
     @classmethod
     def from_config(cls, cfg_solve, anthro, rig_cfg: RigConfig | None = None):
@@ -115,12 +116,16 @@ class MeshSolver(SolverStrategy):
         """FOV from a known distance: closed-form pinhole geometric calculation
         when 2D landmarks are available; fallback to pelvis depth when only 3D mesh
         points exist."""
+        frame_w = (self.last_obs.frame_w if self.last_obs and self.last_obs.frame_w
+                   else (self._last_frame_w or 1280))
+        frame_h = (self.last_obs.frame_h if self.last_obs and self.last_obs.frame_h
+                   else (self._last_frame_h or 720))
         if self.last_obs is not None and self.last_obs.k2d is not None and len(self.last_obs.k2d) >= 17:
             from mlbodytracking.solve.calib import calibrate_fov_geom
             res = calibrate_fov_geom(
                 k2d=self.last_obs.k2d,
-                frame_w=self.last_obs.frame_w or (self._last_frame_w or 1280),
-                frame_h=self.last_obs.frame_h or 720,
+                frame_w=frame_w,
+                frame_h=frame_h,
                 anchor_dist_m=distance_m,
                 user_height_m=self.user_height_m,
                 cam_height_m=(self.camera_height_m or 1.2),
@@ -131,14 +136,16 @@ class MeshSolver(SolverStrategy):
                 self._z_hist.clear()
                 return res
 
-        w = self._last_frame_w
+        w = self._last_frame_w or 1280
+        h = self._last_frame_h or 720
         zs = [z for z in self._z_hist if z > 0.3]
-        if w is None or not zs:
+        if not zs:
             return {"error": "no person measured yet — stand facing the "
                              "camera"}
         z = float(np.median(zs))
-        f_assumed = (w / 2.0) / math.tan(math.radians(self.fov_deg) / 2.0)
-        fov = self._fov_from_focal(w, f_assumed * distance_m / z)
+        from mlbodytracking.solve.geometry import focal_px, fov_from_focal
+        f_assumed = focal_px(w, h, self.fov_deg)
+        fov = fov_from_focal(w, h, f_assumed * distance_m / z)
         if not 30.0 <= fov <= 160.0:
             return {"error": f"implausible fov {fov:.0f}° — check the "
                              f"distance"}
@@ -149,8 +156,8 @@ class MeshSolver(SolverStrategy):
             lo = float(np.percentile(zs, 10))
             hi = float(np.percentile(zs, 90))
             spread = round(abs(
-                self._fov_from_focal(w, f_assumed * distance_m / hi)
-                - self._fov_from_focal(w, f_assumed * distance_m / lo)), 1)
+                fov_from_focal(w, h, f_assumed * distance_m / hi)
+                - fov_from_focal(w, h, f_assumed * distance_m / lo)), 1)
         self.fov_deg = round(fov, 1)
         # the live-synced fov changes the model's depth predictions — the
         # history measured under the old focal is garbage now (mixing epochs
@@ -162,7 +169,8 @@ class MeshSolver(SolverStrategy):
 
     @staticmethod
     def _fov_from_focal(frame_w: int, f: float) -> float:
-        return 2.0 * math.degrees(math.atan((frame_w / 2.0) / f))
+        from mlbodytracking.solve.geometry import fov_from_focal
+        return fov_from_focal(frame_w, frame_w, f)
 
     def apply_config(self, cfg) -> None:
         self.yaw_offset_deg = cfg.yaw_offset_deg
@@ -204,6 +212,7 @@ class MeshSolver(SolverStrategy):
         self.last_metric = world
         self.last_obs = obs
         self._last_frame_w = obs.frame_w
+        self._last_frame_h = obs.frame_h
 
         skeleton = build_skeleton_from_world(world)
         self.last_skeleton = skeleton
@@ -217,7 +226,6 @@ class MeshSolver(SolverStrategy):
         # pelvis from the hips (both SMPL-X 0 and the MHR hip midpoint land
         # here; Multi-HMR emits SMPL-X 0 into slot 11/12 midpoints below)
         hip = (pts["l_hip"] + pts["r_hip"]) / 2.0
-        self._last_frame_w = obs.frame_w
         z = (float(j3d[L_HIP][2]) + float(j3d[R_HIP][2])) / 2.0
         if z > 0.2:
             self._z_hist.append(z)

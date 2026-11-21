@@ -163,6 +163,7 @@ class SkeletonSolver:
         self.leg_dz_max_m = leg_dz_max_m
         self._last_torso_px: float | None = None   # fov calibration anchor
         self._last_frame_w: int | None = None
+        self._last_frame_h: int | None = None
         # rolling torso-size samples (~3 s at 30 fps): single-frame fov
         # calibration swings with one lean/breath — the median is stable
         self._torso_px_hist: deque = deque(maxlen=90)
@@ -282,7 +283,9 @@ class SkeletonSolver:
                 self._torso_px_hist.clear()
                 return res
 
-        px, w = self._last_torso_px, self._last_frame_w
+        w = self.last_frame_w or (self._last_frame_w or 1280)
+        h = self.last_frame_h or (self._last_frame_h or 720)
+        px = self._last_torso_px
         samples = [s for s in self._torso_px_hist if s >= 12]
         if len(samples) >= 10:
             px = float(np.median(samples))
@@ -291,7 +294,8 @@ class SkeletonSolver:
         real_m = (self.segments_m.get("torso_len") or self.torso_len_m
                   or _anthro_priors(self.user_height_m)["torso_len"])
         fx = px * distance_m / real_m
-        fov = 2.0 * math.degrees(math.atan((w / 2.0) / fx))
+        from mlbodytracking.solve.geometry import fov_from_focal
+        fov = fov_from_focal(w, h, fx)
         if not 30.0 <= fov <= 160.0:
             return {"error": f"implausible fov {fov:.0f}° — check the distance"}
         # spread: fov implied by the p10/p90 torso samples — a wide spread
@@ -300,10 +304,8 @@ class SkeletonSolver:
         if len(samples) >= 10:
             lo = float(np.percentile(samples, 10))
             hi = float(np.percentile(samples, 90))
-            f_lo = 2.0 * math.degrees(math.atan((w / 2.0)
-                          / (lo * distance_m / real_m)))
-            f_hi = 2.0 * math.degrees(math.atan((w / 2.0)
-                          / (hi * distance_m / real_m)))
+            f_lo = fov_from_focal(w, h, lo * distance_m / real_m)
+            f_hi = fov_from_focal(w, h, hi * distance_m / real_m)
             spread = round(abs(f_lo - f_hi), 1)
         self.fov_deg = round(fov, 1)
         return {"fov_deg": self.fov_deg, "torso_px": round(px, 1),
@@ -367,6 +369,7 @@ class SkeletonSolver:
             torso_px = float(np.linalg.norm(sh_mid - hp_mid))
             self._last_torso_px = torso_px            # fov calibration anchor
             self._last_frame_w = frame_w
+            self._last_frame_h = frame_h
             self._torso_px_hist.append(torso_px)
             if torso_px > 12:
                 # multi-segment depth vote (see _depth_from_segments): the

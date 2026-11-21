@@ -9,6 +9,7 @@ Flow: stand straight, face the camera, press the web-UI buttons.
 
 import numpy as np
 
+from mlbodytracking.solve.geometry import fov_from_focal
 from mlbodytracking.solve.skeleton import (
     L_ANKLE, L_HIP, L_SHOULDER, R_ANKLE, R_HIP, R_SHOULDER, SkeletonSolver)
 
@@ -165,7 +166,7 @@ def calibrate_fov_geom(k2d: np.ndarray, frame_w: int, frame_h: int,
         return {"error": "cannot measure body landmarks in 2D image"}
 
     f_med = float(np.median(focals))
-    fov_deg = 2.0 * math.degrees(math.atan((frame_w / 2.0) / f_med))
+    fov_deg = fov_from_focal(frame_w, frame_h, f_med)
 
     if not 30.0 <= fov_deg <= 160.0:
         return {"error": f"implausible fov {fov_deg:.0f}° — check distance and camera setup",
@@ -173,7 +174,7 @@ def calibrate_fov_geom(k2d: np.ndarray, frame_w: int, frame_h: int,
 
     spread = 0.0
     if len(focals) > 1:
-        fovs = [2.0 * math.degrees(math.atan((frame_w / 2.0) / f)) for f in focals]
+        fovs = [fov_from_focal(frame_w, frame_h, f) for f in focals]
         spread = float(max(fovs) - min(fovs))
 
     return {

@@ -92,3 +92,50 @@ def test_unprojection_clamped_at_steep_pitch():
     assert abs(d[2]) < 0.01          # horizon row: ray ~parallel to floor
     p = solver._unproject(640, 361, 2.35, 1280, 720, 559.0, 559.0)
     assert abs(p[1]) < 50 and abs(p[2]) < 50, p   # clamped, not infinity
+
+
+def test_calibrate_fov_geom_portrait_vs_landscape():
+    """FOV calibration must produce the same sensor-wide FOV regardless of portrait vs landscape orientation."""
+    from mlbodytracking.solve.calib import calibrate_fov_geom
+    from mlbodytracking.solve.geometry import focal_px
+
+    # Reference FOV 100 degrees on 1280x720 sensor
+    ref_fov = 100.0
+    f = focal_px(1280, 720, ref_fov)  # ~537.0 px
+
+    user_h = 1.80
+    cam_h = 1.2
+    dist = 2.0
+
+    def make_k2d(cx, cy):
+        # 17 COCO landmarks
+        k = np.zeros((17, 2), dtype=float)
+        # y positions (m) above floor
+        y_pts = {
+            0: 0.93 * user_h,   # nose
+            5: 0.80 * user_h,   # l_shoulder
+            6: 0.80 * user_h,   # r_shoulder
+            11: 0.52 * user_h,  # l_hip
+            12: 0.52 * user_h,  # r_hip
+            13: 0.28 * user_h,  # l_knee
+            14: 0.28 * user_h,  # r_knee
+            15: 0.04 * user_h,  # l_ankle
+            16: 0.04 * user_h,  # r_ankle
+        }
+        for idx, y in y_pts.items():
+            yc = -(y - cam_h)
+            v = cy + f * (yc / dist)
+            k[idx] = (cx, v)
+        return k
+
+    # Landscape (1280 x 720)
+    k2d_land = make_k2d(640.0, 360.0)
+    res_land = calibrate_fov_geom(k2d_land, 1280, 720, dist, user_h, cam_h, 0.0)
+    assert abs(res_land["fov_deg"] - ref_fov) < 1.0, res_land
+
+    # Portrait (720 x 1280)
+    k2d_port = make_k2d(360.0, 640.0)
+    res_port = calibrate_fov_geom(k2d_port, 720, 1280, dist, user_h, cam_h, 0.0)
+    # Must match ref_fov (~100 deg), NOT drop to ~67 deg!
+    assert abs(res_port["fov_deg"] - ref_fov) < 1.0, res_port
+    assert abs(res_port["fov_deg"] - res_land["fov_deg"]) < 0.5

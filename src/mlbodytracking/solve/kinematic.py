@@ -138,7 +138,8 @@ class KinematicSolver(SolverStrategy):
     @staticmethod
     def _ray_dir(u, v, w, h, fov_deg):
         """Camera ray through pixel (u,v) in world axes (level camera)."""
-        fx = fy = (w / 2.0) / math.tan(math.radians(fov_deg / 2.0))
+        from mlbodytracking.solve.geometry import focal_px
+        fx = fy = focal_px(w, h, fov_deg)
         return np.array([(u - w / 2.0) / fx, -(v - h / 2.0) / fy, 1.0])
 
     def _point_on_ray(self, hip_world: np.ndarray, u: float, v: float,
@@ -215,7 +216,7 @@ class KinematicSolver(SolverStrategy):
         hp_mid2d = (k2[L_HIP] + k2[R_HIP]) / 2.0
         torso_px = float(np.linalg.norm(sh_mid2d - hp_mid2d))
         z_raw = self._dv.vote(k2, torso_px,
-                              self._fx(w, fov)) if torso_px > 12 else None
+                              self._fx(w, h, fov)) if torso_px > 12 else None
         Z_hip = self._dv.stabilize(z_raw, time.monotonic(),
                                    fallback_m=self.fallback_depth_m)
         u_hip, v_hip = float(hp_mid2d[0]), float(hp_mid2d[1])
@@ -333,5 +334,6 @@ class KinematicSolver(SolverStrategy):
     def _torso_len(self) -> float | None:
         return self.segments_m.get("torso_len")
 
-    def _fx(self, frame_w: int, fov_deg: float) -> float:
-        return (frame_w / 2.0) / math.tan(math.radians(fov_deg / 2.0))
+    def _fx(self, frame_w: int, frame_h: int, fov_deg: float) -> float:
+        from mlbodytracking.solve.geometry import focal_px
+        return focal_px(frame_w, frame_h, fov_deg)
