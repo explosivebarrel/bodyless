@@ -33,6 +33,7 @@ import numpy as np
 
 from mlbodytracking.overlay import apply_overlay, hex_bgr
 from mlbodytracking.solve.contracts import Observation
+from mlbodytracking.solve.geometry import focal_px
 
 log = logging.getLogger(__name__)
 
@@ -142,8 +143,7 @@ class InstantHMRDetector:
                  time.perf_counter() - t0)
 
     def _focal_px(self, w: float, h: float = 0.0) -> float:
-        sensor_w = max(w, h) if h > 0 else w
-        return (sensor_w / 2.0) / math.tan(math.radians(self.fov_deg) / 2.0)
+        return focal_px(int(w), int(h) if h > 0 else int(w), self.fov_deg)
 
     def _person_box(self, frame_bgr: np.ndarray) -> np.ndarray | None:
         # reuse the cached box between re-detections (det_frequency)

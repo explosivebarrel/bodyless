@@ -32,6 +32,7 @@ from scipy.spatial.transform import Rotation as R
 
 from mlbodytracking.solve.anthro import priors as _anthro_priors
 from mlbodytracking.solve.depth_vote import DepthVote
+from mlbodytracking.solve.geometry import focal_px, pixel_to_ray_dir
 from mlbodytracking.solve.ground import FootGroundConstraint
 
 log = logging.getLogger(__name__)
@@ -299,21 +300,9 @@ class SkeletonSolver:
 
     def _ray_dir(self, u: float, v: float, frame_w: int, frame_h: int,
                  fx: float, fy: float) -> np.ndarray:
-        """Camera ray through pixel (u,v), in world axes (handles roll +
-        pitch: roll rotates the transverse components about the view axis,
-        then pitch about the camera x axis)."""
-        d = np.array([(u - frame_w / 2.0) / fx,
-                      -(v - frame_h / 2.0) / fy,
-                      1.0])
-        r = math.radians(self.camera_roll_deg)
-        if r:
-            c, s = math.cos(r), math.sin(r)
-            d = np.array([d[0] * c - d[1] * s, d[0] * s + d[1] * c, d[2]])
-        p = math.radians(self.camera_pitch_deg)
-        if p:
-            c, s = math.cos(p), math.sin(p)
-            d = np.array([d[0], d[1] * c - d[2] * s, d[1] * s + d[2] * c])
-        return d
+        """Camera ray through pixel (u,v), in world axes (handles roll + pitch)."""
+        return pixel_to_ray_dir(u, v, frame_w, frame_h, fx, fy,
+                                self.camera_pitch_deg, self.camera_roll_deg)
 
     def _unproject(self, u: float, v: float, depth_z: float,
                    frame_w: int, frame_h: int, fx: float, fy: float) -> np.ndarray:
@@ -334,7 +323,7 @@ class SkeletonSolver:
               frame_w: int, frame_h: int) -> list[TrackerPose]:
         """k3: (133,3) RTMW3D keypoints (crop px xy + root-relative meters z);
         k2: (133,2) original-image pixel coords. Returns 6 trackers."""
-        fx = fy = (frame_w / 2.0) / math.tan(math.radians(self.fov_deg / 2.0))
+        fx = fy = focal_px(frame_w, frame_h, self.fov_deg)
 
         z_ref = (k3[L_HIP][2] + k3[R_HIP][2]) / 2.0
         # dz_gain compensates RTMW3D root-relative z underestimating real
