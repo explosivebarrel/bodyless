@@ -45,3 +45,38 @@ def persist_solver_calibration(state) -> None:
 def no_solver_response() -> JSONResponse:
     return JSONResponse({"error": "solver not initialized (pose disabled?)"},
                         status_code=400)
+
+
+def swap_solver(state, new_solver) -> None:
+    """Point every solver reference at the new instance: app.state,
+    the runtime entry and the live pipeline. AppContext runtimes use the
+    atomic swap_solver; plain dict runtimes (tests) fall back to the
+    two-step assignment."""
+    state.solver = new_solver
+    runtime = getattr(state, "runtime", None)
+    if runtime is None:
+        return
+    ctx_swap = getattr(runtime, "swap_solver", None)
+    if ctx_swap is not None:
+        ctx_swap(new_solver)
+        return
+    runtime["solver"] = new_solver
+    pipe = runtime.get("pipeline")
+    if pipe is not None:
+        pipe.solver = new_solver
+
+
+def swap_filters(state, new_filters) -> None:
+    """Swap the filter set in the runtime and the live pipeline (atomic
+    when the runtime is an AppContext)."""
+    runtime = getattr(state, "runtime", None)
+    if runtime is None:
+        return
+    ctx_swap = getattr(runtime, "swap_filters", None)
+    if ctx_swap is not None:
+        ctx_swap(new_filters)
+        return
+    runtime["filters"] = new_filters
+    pipe = runtime.get("pipeline")
+    if pipe is not None:
+        pipe.filters = new_filters

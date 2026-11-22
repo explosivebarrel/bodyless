@@ -93,7 +93,11 @@ class SkeletonSolver:
 
     @property
     def yaw_rotates_quats(self) -> bool:
-        return self._rig is not None
+        return self.rig_config is not None
+
+    def apply_rig_config(self, rig_cfg) -> None:
+        self.rig_config = rig_cfg
+
     def __init__(self, fov_deg: float = 113.0,
                  camera_height_m: float = 1.2, camera_pitch_deg: float = 0.0,
                  camera_roll_deg: float = 0.0,

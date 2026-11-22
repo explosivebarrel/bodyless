@@ -46,3 +46,30 @@ def test_osc_sender_slots_mapping():
     msg_slot4 = next(m for m in bundle if m.address == "/tracking/trackers/4/position")
     assert pytest.approx(msg_slot3.params[0]) == 0.1   # r_foot
     assert pytest.approx(msg_slot4.params[0]) == -0.1  # l_foot
+
+
+def test_mirrored_trackers_keep_slot_semantics():
+    """mirror_tracker swaps r_/l_ names together with the reflection: the
+    mirrored right foot must land in the l_foot slot (4) with flipped x,
+    so the avatar's limbs do not cross."""
+    from mlbodytracking.solve.pipeline import mirror_tracker
+
+    sender = OSCTrackerSender(ip="127.0.0.1", port=9000, send_head=False)
+    sender.client = MagicMock()
+    trackers = [
+        TrackerPose("r_foot", np.array([0.1, 0.1, 2.0]),
+                    np.array([0.0, 0.3, 0.0, 0.95])),
+        TrackerPose("l_foot", np.array([-0.1, 0.1, 2.0]),
+                    np.array([0.0, 0.3, 0.0, 0.95])),
+    ]
+    mirrored = [mirror_tracker(t) for t in trackers]
+    assert mirrored[0].name == "l_foot" and mirrored[1].name == "r_foot"
+
+    sender.send(mirrored)
+    bundle = sender.client.send.call_args[0][0]
+    msg_slot3 = next(m for m in bundle
+                     if m.address == "/tracking/trackers/3/position")
+    msg_slot4 = next(m for m in bundle
+                     if m.address == "/tracking/trackers/4/position")
+    assert pytest.approx(msg_slot4.params[0]) == -0.1   # mirrored r -> slot 4
+    assert pytest.approx(msg_slot3.params[0]) == 0.1    # mirrored l -> slot 3

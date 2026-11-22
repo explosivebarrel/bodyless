@@ -19,7 +19,7 @@ def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
     active_solver = (runtime or {}).get("solver") or solver
 
     return {
-        "version": "0.2.0",
+        "version": "0.2.1",
         "uptime_s": round(time.time() - started, 1),
         "camera": {
             "kind": camera.kind,

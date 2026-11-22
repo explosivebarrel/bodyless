@@ -11,6 +11,8 @@ from mlbodytracking.server.state import (
     get_config,
     get_solver,
     no_solver_response,
+    swap_filters,
+    swap_solver,
 )
 
 log = logging.getLogger(__name__)
@@ -191,15 +193,12 @@ async def config_detector(request: Request):
 
     if target and cur != target:
         solver_new = await asyncio.to_thread(
-            build_solver, cfg.solve, cfg.anthro, target)
+            build_solver, cfg.solve, cfg.anthro, target,
+            getattr(cfg, "rig", None))
         if getattr(cfg, "rig", None) is not None and hasattr(solver_new, "apply_rig_config"):
             solver_new.apply_rig_config(cfg.rig)
         cfg.solve.strategy = target
-        request.app.state.solver = solver_new
-        if runtime is not None:
-            runtime["solver"] = solver_new
-            if runtime.get("pipeline") is not None:
-                runtime["pipeline"].solver = solver_new
+        swap_solver(request.app.state, solver_new)
 
     cfg.save()
     return {
@@ -240,17 +239,15 @@ async def config_strategy(request: Request):
 
     try:
         solver_new = await asyncio.to_thread(
-            build_solver, cfg.solve, cfg.anthro, strategy)
+            build_solver, cfg.solve, cfg.anthro, strategy,
+            getattr(cfg, "rig", None))
         if getattr(cfg, "rig", None) is not None and hasattr(solver_new, "apply_rig_config"):
             solver_new.apply_rig_config(cfg.rig)
     except Exception as e:
         return JSONResponse({"error": str(e)[:300]}, status_code=502)
 
     old = get_solver(request.app.state)
-    request.app.state.solver = solver_new
-    if runtime is not None:
-        runtime["solver"] = solver_new
-        pipe.solver = solver_new
+    swap_solver(request.app.state, solver_new)
     cfg.save()
     return {
         "saved": True, "strategy": strategy, "applied": True,
@@ -369,14 +366,11 @@ async def reload_config(request: Request):
     active_solver = get_solver(request.app.state)
     if cfg.solve.strategy != getattr(active_solver, "strategy", cfg.solve.strategy):
         from mlbodytracking.solve.strategies import build_solver
-        solver_new = build_solver(cfg.solve, cfg.anthro, cfg.solve.strategy)
+        solver_new = build_solver(cfg.solve, cfg.anthro, cfg.solve.strategy,
+                                  getattr(cfg, "rig", None))
         if getattr(cfg, "rig", None) is not None and hasattr(solver_new, "apply_rig_config"):
             solver_new.apply_rig_config(cfg.rig)
-        request.app.state.solver = solver_new
-        if runtime is not None:
-            runtime["solver"] = solver_new
-            if runtime.get("pipeline") is not None:
-                runtime["pipeline"].solver = solver_new
+        swap_solver(request.app.state, solver_new)
     else:
         active_solver.apply_config(cfg.solve)
 
@@ -391,10 +385,7 @@ async def reload_config(request: Request):
         rot_base_alpha=cfg.filt.rot_alpha,
         foot_min_cutoff_scale=cfg.filt.foot_min_cutoff_scale,
         foot_beta_scale=cfg.filt.foot_beta_scale) if cfg.filt.enabled else None)
-    if runtime is not None:
-        runtime["filters"] = filters_obj
-        if runtime.get("pipeline") is not None:
-            runtime["pipeline"].filters = filters_obj
+    swap_filters(request.app.state, filters_obj)
     if cfg.filt.enabled:
         applied.append("filter")
 

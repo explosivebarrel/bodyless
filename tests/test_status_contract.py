@@ -70,7 +70,8 @@ SOLVE_KEYS = ["scale_m", "yaw_offset_deg", "user_height_m", "depth_mode",
               "hip_depth_m", "dz_gain", "leg_dz_gain", "leg_dz_max_m",
               "strategy", "kin_z_prior", "kin_flip_deg", "detector",
               "detector_engine", "mhmr_variant", "mirror_trackers",
-              "yaw_rotates_output"]
+              "yaw_rotates_output", "det_precision", "det_cadence_mode",
+              "det_interval_s", "det_score_thr", "anchor_relative"]
 MODEL_KEYS = ["precision", "engine", "pose_file", "gate",
               "requested_precision"]
 
@@ -134,9 +135,9 @@ def test_detector_switch_retargets_strategy(tmp_path, monkeypatch):
     from mlbodytracking.solve import strategies as strat_mod
     orig_build = strat_mod.build_solver
 
-    def spy_build(cfg_solve, anthro, strategy):
-        built.append(strategy)
-        return orig_build(cfg_solve, anthro, strategy)
+    def spy_build(cfg_solve, anthro, strategy, rig_cfg=None):
+        built.append((strategy, rig_cfg))
+        return orig_build(cfg_solve, anthro, strategy, rig_cfg)
 
     monkeypatch.setattr(strat_mod, "build_solver", spy_build)
 
@@ -149,14 +150,16 @@ def test_detector_switch_retargets_strategy(tmp_path, monkeypatch):
                       json={"detector": "multihmr", "engine": "pytorch"})
     assert res.status_code == 200, res.text
     assert runtime["config"].solve.strategy == "mesh"
-    assert built[-1] == "mesh"
+    assert built[-1][0] == "mesh"
+    assert built[-1][1] is not None     # rig travels with the hot-swap
     assert runtime["solver"].strategy == "mesh"
 
     # switch back: rtmw3d must re-select keypoint_dz, not leave mesh
     res = client.post("/api/config/detector", json={"detector": "rtmw3d"})
     assert res.status_code == 200, res.text
     assert runtime["config"].solve.strategy == "keypoint_dz"
-    assert built[-1] == "keypoint_dz"
+    assert built[-1][0] == "keypoint_dz"
+    assert built[-1][1] is not None
     assert runtime["solver"].strategy == "keypoint_dz"
 
     # explicit strategy choices are kept when compatible

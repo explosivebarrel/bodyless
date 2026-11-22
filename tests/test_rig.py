@@ -10,7 +10,8 @@ from mlbodytracking.solve.mesh_solver import MeshSolver
 from mlbodytracking.solve.rig import (
     Bone, MountSlot, RigConfig, Skeleton3D, TrackerMounter, build_skeleton_from_world)
 from mlbodytracking.solve.skeleton import (
-    L_ANKLE, L_HIP, L_KNEE, L_SHOULDER, R_ANKLE, R_HIP, R_KNEE, R_SHOULDER)
+    L_ANKLE, L_HIP, L_KNEE, L_SHOULDER, R_ANKLE, R_HIP, R_KNEE, R_SHOULDER,
+    TrackerPose)
 
 
 def test_bone_orthonormal_basis():
@@ -243,3 +244,51 @@ def test_standing_tpose_trackers_mounted_on_front_side():
         else:
             assert mat[2, 2] < -0.8, f"{name} forward should face towards toes"
             assert mat[1, 1] > 0.7, f"{name} up should point out of laces"
+
+
+def test_kinematic_solver_with_rig_mounts():
+    """Regression: apply_rig_config imported a non-existent RigModel —
+    constructing the IK strategy with a rig crashed the pose init. The
+    rig path must mount trackers on the synthesized skeleton instead."""
+    from mlbodytracking.solve.kinematic import KinematicSolver
+    from tests.test_kinematic import synthetic_standing
+
+    rig = RigConfig.default()          # vrchat preset: 8 slots
+    s = KinematicSolver({}, user_height_m=1.75, fallback_depth_m=2.5,
+                        kin_z_prior=0.0, rig_config=rig)
+    for _ in range(40):
+        s.solve_obs(synthetic_standing())
+    trs = {t.name: t for t in s.solve_obs(synthetic_standing())}
+    assert {"hip", "chest", "r_foot", "l_foot", "r_knee", "l_knee",
+            "r_ankle", "l_ankle"} <= set(trs)
+    # hip is absolute; the chest mount (spine t=0.42) sits between the
+    # pelvis and the neck
+    assert trs["chest"].position[1] > trs["hip"].position[1]
+
+    s.apply_rig_config(rig)
+    assert s.rig_config is rig
+    s.apply_rig_config(None)
+    assert s.rig_config is None
+
+
+def test_skeleton_yaw_rotates_quats_flag():
+    """Regression: the property read self._rig which never existed, so
+    getattr(..., True) silently rotated quats that the skeleton solver
+    never rotated — wrong yaw on the SlimeVR feed whenever the yaw
+    calibration was non-zero."""
+    from mlbodytracking.solve.skeleton import SkeletonSolver
+    from mlbodytracking.solve.pipeline import undo_yaw
+
+    s = SkeletonSolver(user_height_m=1.75)
+    assert s.yaw_rotates_quats is False
+    s.apply_rig_config(RigConfig.default())
+    assert s.yaw_rotates_quats is True
+    s.apply_rig_config(None)
+    assert s.yaw_rotates_quats is False
+
+    # and undo_yaw must be a no-op without a rig (quats were never rotated)
+    t = TrackerPose("hip", np.array([0.0, 1.0, 2.0]),
+                    np.array([0.0, 0.0, 0.0, 1.0]))
+    back = undo_yaw([t], 178.0, s.yaw_rotates_position,
+                    s.yaw_rotates_quats)
+    assert np.allclose(back[0].quat_xyzw, t.quat_xyzw)

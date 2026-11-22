@@ -26,7 +26,7 @@ def _no_solver() -> JSONResponse:
 def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                runtime=None) -> FastAPI:
     """FastAPI application factory with modular route registration."""
-    app = FastAPI(title="BodyLess", version="0.2.0")
+    app = FastAPI(title="BodyLess", version="0.2.1")
 
     # Store state dependencies on app.state
     app.state.camera = camera

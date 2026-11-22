@@ -82,18 +82,12 @@ class KinematicSolver(SolverStrategy):
         self._bend: dict[str, float] = {}       # joint -> last bend sign (+1/-1)
         self.last_metric: np.ndarray | None = None
         self.last_skeleton = None
-        self._rig = None
-        if rig_config is not None:
-            self.apply_rig_config(rig_config)
+        self.rig_config = rig_config
         self.scale_m = 1.0
         self.yaw_offset_deg = 0.0
 
     def apply_rig_config(self, rig_cfg) -> None:
-        if rig_cfg is None:
-            self._rig = None
-            return
-        from mlbodytracking.solve.rig import RigModel
-        self._rig = RigModel(rig_cfg)
+        self.rig_config = rig_cfg
 
     @property
     def hip_height_eff(self) -> float:
@@ -295,8 +289,10 @@ class KinematicSolver(SolverStrategy):
             q = R.from_euler("y", self.yaw_offset_deg) * q
             return TrackerPose(name, pos, q.as_quat())
 
-        if self._rig is not None and self.last_skeleton is not None:
-            rig_trackers = self._rig.compute_trackers(self.last_skeleton)
+        if self.rig_config is not None and self.last_skeleton is not None:
+            from mlbodytracking.solve.rig import TrackerMounter
+            rig_trackers = TrackerMounter.mount(self.last_skeleton,
+                                                self.rig_config)
             return [place(t.name, t.position, t.quat_xyzw, absolute=(t.name == "hip"))
                     for t in rig_trackers]
 

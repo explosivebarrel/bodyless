@@ -12,6 +12,7 @@ from mlbodytracking.server.state import (
     get_solver,
     no_solver_response,
     persist_solver_calibration,
+    swap_filters,
 )
 
 router = APIRouter()
@@ -295,10 +296,7 @@ async def config_filter(request: Request):
         rot_base_alpha=cfg.rot_alpha,
         foot_min_cutoff_scale=cfg.foot_min_cutoff_scale,
         foot_beta_scale=cfg.foot_beta_scale) if cfg.enabled else None)
-    if runtime is not None:
-        runtime["filters"] = filters_obj
-        if runtime.get("pipeline") is not None:
-            runtime["pipeline"].filters = filters_obj
+    swap_filters(request.app.state, filters_obj)
     return {"applied": applied, "saved": True}
 
 
