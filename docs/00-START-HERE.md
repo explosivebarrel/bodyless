@@ -87,7 +87,7 @@ solve → filtered OSC to VRChat, served with a React dashboard.
 1. Camera chain: scrcpy window → OBS (virtual camera running, active scene =
    window capture) → aspect must match (portrait: scrcpy `--orientation=90`,
    OBS canvas 720×1280, our Apply 720×1280).
-2. Server: `cd X:\Games\VRCHAT_TOOLS\BodyTracking\MLBodyTracking && python -m mlbodytracking`
+2. Server: `cd X:\Games\VRCHAT_TOOLS\BodyTracking\MLBodyTracking && .venv\Scripts\python.exe -m mlbodytracking`
    (auto-kills our stale instance on port 8100; UI at http://127.0.0.1:8100/).
 3. Stand fully in frame → check `body_score` on the chart, `trackers_sent: 6`.
 4. Web UI: set height → Measure T-pose → Calibrate scale → Calibrate yaw.

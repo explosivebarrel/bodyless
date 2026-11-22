@@ -40,7 +40,7 @@ the prototype pipeline), then rebuilt on a modern stack:
 
 ```powershell
 cd X:\Games\VRCHAT_TOOLS\BodyTracking\MLBodyTracking
-python -m mlbodytracking
+.venv\Scripts\python.exe -m mlbodytracking
 # UI at http://127.0.0.1:8100/
 ```
 
