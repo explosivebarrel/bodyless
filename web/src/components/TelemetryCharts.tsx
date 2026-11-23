@@ -429,6 +429,16 @@ export function TelemetryCharts({ records }: TelemetryChartsProps) {
           </div>
         )}
 
+        {latest?.emitter_hz != null && latest.emitter_hz > 0 && (
+          <div className="hud-badge">
+            <span className="hud-label">Output Rate</span>
+            <span className="hud-val green">
+              {latest.emitter_hz.toFixed(1)} Hz
+              {fps && fps > 0 ? ` (${(latest.emitter_hz / fps).toFixed(1)}x)` : ""}
+            </span>
+          </div>
+        )}
+
         {latest?.hip_z != null && (
           <div className="hud-badge">
             <span className="hud-label">Hip Depth</span>
@@ -523,6 +533,18 @@ export function TelemetryCharts({ records }: TelemetryChartsProps) {
                 <b>{hoverData.record.queue_ms?.toFixed(1) ?? "—"} ms</b>
                 <span style={{ color: "#34d399" }}>Solve:</span>
                 <b>{hoverData.record.solve_ms?.toFixed(1) ?? "—"} ms</b>
+                {hoverData.record.pred_ms != null && (
+                  <>
+                    <span style={{ color: "#a7f3d0", paddingLeft: 6 }}>└ pred:</span>
+                    <small>{hoverData.record.pred_ms.toFixed(2)} ms</small>
+                  </>
+                )}
+                {hoverData.record.interp_ms != null && (
+                  <>
+                    <span style={{ color: "#a7f3d0", paddingLeft: 6 }}>└ interp:</span>
+                    <small>{hoverData.record.interp_ms.toFixed(2)} ms</small>
+                  </>
+                )}
                 <span style={{ color: "#94a3b8" }}>Score:</span>
                 <b>{hoverData.record.body_score != null ? `${(hoverData.record.body_score * 100).toFixed(0)}%` : "—"}</b>
               </div>

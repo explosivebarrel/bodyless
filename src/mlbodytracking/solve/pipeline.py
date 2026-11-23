@@ -164,8 +164,10 @@ class Pipeline:
         if not is_high_rate and self.predictor is not None:
             trackers = self.predictor.apply(trackers, now, predict_ms)
 
+        pred_dur = time.perf_counter() - t_p
         stats["predict_ms"] = predict_ms
-        stats["pred_us"] = round((time.perf_counter() - t_p) * 1e6, 1)
+        stats["pred_us"] = round(pred_dur * 1e6, 1)
+        stats["pred_ms"] = round(pred_dur * 1000.0, 2)
 
         if cfg.solve.mirror_trackers:
             trackers = [mirror_tracker(t) for t in trackers]
@@ -179,7 +181,15 @@ class Pipeline:
             gate = "low_score"
         else:
             # If high-rate emitter is active, it handles OSC / SlimeVR at 60-144 Hz
-            if not is_high_rate:
+            if is_high_rate and emitter is not None:
+                e_stats = emitter.stats() if hasattr(emitter, "stats") else {}
+                stats["interp_ms"] = e_stats.get("interp_ms")
+                stats["emitter_actual_hz"] = e_stats.get("actual_hz", 0.0)
+                if e_stats.get("osc_ms") is not None:
+                    osc_ms = e_stats.get("osc_ms")
+                if e_stats.get("slimevr_ms") is not None:
+                    slimevr_ms = e_stats.get("slimevr_ms")
+            else:
                 if self.sender:
                     # VRChat OSC/legacy calibration has no ankle role: keep the
                     # classic 6-tracker set on this path
@@ -225,6 +235,9 @@ class Pipeline:
                    "infer_ms": stats.get("infer_ms"),
                    "solve_ms": stats.get("solve_ms"),
                    "filt_ms": stats.get("filt_ms"),
+                   "pred_ms": stats.get("pred_ms"),
+                   "interp_ms": stats.get("interp_ms"),
+                   "emitter_hz": stats.get("emitter_actual_hz"),
                    "draw_ms": stats.get("draw_ms"),
                    "osc_ms": stats.get("osc_ms"),
                    "steamvr_ms": stats.get("steamvr_ms"),

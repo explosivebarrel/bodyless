@@ -352,6 +352,9 @@ export interface TelemetryRecord {
   infer_ms?: number;
   solve_ms?: number;
   filt_ms?: number;
+  pred_ms?: number;
+  interp_ms?: number;
+  emitter_hz?: number;
   draw_ms?: number;
   osc_ms?: number;
   slimevr_ms?: number;

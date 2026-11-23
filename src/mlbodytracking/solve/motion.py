@@ -638,6 +638,9 @@ class HighRateEmitter:
         self._actual_hz: float = 0.0
         self._last_emit_t: float = 0.0
         self._emitted_packets: int = 0
+        self._last_interp_ms: float = 0.0
+        self._last_osc_ms: float | None = None
+        self._last_slimevr_ms: float | None = None
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -669,13 +672,20 @@ class HighRateEmitter:
             t_now_p = time.perf_counter()
 
             # Sample smooth pose from motion engine
+            t_sample = time.perf_counter()
             trackers = self.motion_engine.sample(now)
+            self._last_interp_ms = round((time.perf_counter() - t_sample) * 1000.0, 2)
+
             if trackers:
                 if self.sender:
                     # VRChat OSC expects body trackers
+                    t_osc = time.perf_counter()
                     self.sender.send([t for t in trackers if not t.name.endswith("_ankle")])
+                    self._last_osc_ms = round((time.perf_counter() - t_osc) * 1000.0, 2)
                 if self.slimevr:
+                    t_sli = time.perf_counter()
                     self.slimevr.update(trackers, now)
+                    self._last_slimevr_ms = round((time.perf_counter() - t_sli) * 1000.0, 2)
                 self._emitted_packets += 1
 
             count += 1
@@ -699,3 +709,12 @@ class HighRateEmitter:
     @property
     def emitted_packets(self) -> int:
         return self._emitted_packets
+
+    def stats(self) -> dict[str, Any]:
+        return {
+            "actual_hz": self._actual_hz,
+            "emitted_packets": self._emitted_packets,
+            "interp_ms": self._last_interp_ms,
+            "osc_ms": self._last_osc_ms,
+            "slimevr_ms": self._last_slimevr_ms,
+        }

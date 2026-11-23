@@ -81,6 +81,8 @@ export const TelemetryPanel = memo(function TelemetryPanel({
     ["infer (model total)", timing?.infer_ms],
     ["solve (skeleton & rig)", timing?.solve_ms],
     ["filter (OneEuro)", timing?.filt_ms],
+    ["pred (motion predict)", timing?.pred_ms],
+    ["interp (high-rate sample)", timing?.interp_ms],
     ["draw overlay", timing?.draw_ms],
     ["osc send", timing?.osc_ms],
     ["slimevr send", timing?.slimevr_ms],
