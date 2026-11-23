@@ -221,6 +221,10 @@ class RTMW3D:
                 "frac": self.motion_gate_frac,
                 "enabled": self.motion_gate_enabled}
 
+    def close(self) -> None:
+        """Release session references and trackers."""
+        self.tracker = None
+
     def _gate_should_skip(self, frame_bgr: np.ndarray) -> bool:
         small = self._gate_gray(frame_bgr)
         if self._prev_gray is None:

@@ -42,5 +42,10 @@ def capabilities() -> dict:
         "pose_precisions": ["fp32", "fp16"],
         "pose_engines": ["cuda", "tensorrt"],
         "depth_modes": ["body_size", "ground", "fixed"],
+        "motion": {
+            "predict_methods": ["none", "linear_ema", "damped_taylor", "kalman"],
+            "interp_methods": ["hermite_slerp", "dead_reckoning", "lerp"],
+            "rates_hz": [0, 60, 72, 90, 120, 144],
+        },
         "devices": get_gpu_devices(include_live=False),
     }

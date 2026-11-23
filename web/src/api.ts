@@ -196,6 +196,12 @@ export interface FilterStatus {
   beta: number;
   rot_alpha: number;
   predict_ms?: number;
+  predict_method?: string;
+  interp_enabled?: boolean;
+  interp_method?: string;
+  interp_rate_hz?: number;
+  damping_factor?: number;
+  emitter_actual_hz?: number;
 }
 
 export interface DebugStatus {
@@ -319,6 +325,12 @@ export interface HardwareStatus {
   active_device: string;
 }
 
+export interface MotionCapabilities {
+  predict_methods: string[];
+  interp_methods: string[];
+  rates_hz: number[];
+}
+
 export interface Capabilities {
   detectors: Record<string, DetectorCapability>;
   solver_strategies: string[];
@@ -326,6 +338,7 @@ export interface Capabilities {
   pose_engines: string[];
   depth_modes: string[];
   devices?: GpuDevice[];
+  motion?: MotionCapabilities;
 }
 
 export interface TelemetryRecord {

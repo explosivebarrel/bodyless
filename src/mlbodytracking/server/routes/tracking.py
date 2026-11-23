@@ -272,6 +272,7 @@ async def config_filter(request: Request):
     clamps = {
         "min_cutoff": (0.05, 5.0), "beta": (0.0, 2.5),
         "rot_alpha": (0.05, 1.0), "predict_ms": (0.0, 100.0),
+        "damping_factor": (0.0, 1.0),
         "foot_min_cutoff_scale": (0.1, 2.0),
         "foot_beta_scale": (0.1, 2.0)
     }
@@ -289,7 +290,46 @@ async def config_filter(request: Request):
     if "enabled" in body:
         cfg.enabled = bool(body["enabled"])
         applied["enabled"] = cfg.enabled
+    if "predict_method" in body:
+        method = str(body["predict_method"]).strip().lower()
+        if method in ("none", "linear_ema", "damped_taylor", "kalman"):
+            cfg.predict_method = method
+            applied["predict_method"] = method
+    if "interp_method" in body:
+        imethod = str(body["interp_method"]).strip().lower()
+        if imethod in ("hermite_slerp", "dead_reckoning", "lerp"):
+            cfg.interp_method = imethod
+            applied["interp_method"] = imethod
+    if "interp_enabled" in body:
+        cfg.interp_enabled = bool(body["interp_enabled"])
+        applied["interp_enabled"] = cfg.interp_enabled
+    if "interp_rate_hz" in body:
+        try:
+            rate = int(body["interp_rate_hz"])
+            if rate in (0, 30, 60, 72, 90, 120, 144):
+                cfg.interp_rate_hz = rate
+                applied["interp_rate_hz"] = rate
+        except (ValueError, TypeError):
+            pass
+
     cfg_app.save()
+
+    motion_engine = runtime.get("motion_engine") if runtime else None
+    emitter = runtime.get("emitter") if runtime else None
+    if motion_engine is not None:
+        motion_engine.configure(
+            predict_method=cfg.predict_method,
+            interp_method=cfg.interp_method,
+            predict_ms=cfg.predict_ms,
+            damping=cfg.damping_factor,
+            interp_rate_hz=cfg.interp_rate_hz if cfg.interp_enabled else 0,
+        )
+    if emitter is not None:
+        if cfg.interp_enabled and cfg.interp_rate_hz > 0:
+            emitter.start()
+        else:
+            emitter.stop()
+
     from mlbodytracking.filter.one_euro import TrackerFilterSet
     filters_obj = (TrackerFilterSet(
         min_cutoff=cfg.min_cutoff, beta=cfg.beta,

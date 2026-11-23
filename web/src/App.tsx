@@ -228,11 +228,7 @@ export default function App() {
         />
         <MemoRig rig={status?.rig ?? null} defaultOpen={false} />
         <MemoFiltering
-          enabled={status?.filter?.enabled}
-          minCutoff={status?.filter?.min_cutoff}
-          beta={status?.filter?.beta}
-          rotAlpha={status?.filter?.rot_alpha}
-          predictMs={status?.filter?.predict_ms}
+          filter={status?.filter}
         />
         <MemoModel model={status?.model ?? null} timing={status?.timing ?? null}
                    solve={status?.solve ?? null} pose={status?.pose ?? null}

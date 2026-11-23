@@ -40,25 +40,15 @@ def test_nvml_driver_load_safe():
 
 def test_get_gpu_devices_mocked():
     """Test get_gpu_devices with a mock dual-GPU setup: RTX 5060 Ti + GTX 1060."""
-    class FakeProps:
-        def __init__(self, name, major, minor, sm_count, total_memory):
-            self.name = name
-            self.major = major
-            self.minor = minor
-            self.multi_processor_count = sm_count
-            self.total_memory = total_memory
+    with patch("mlbodytracking.hardware.get_cuda_driver") as mock_get_cuda_drv:
+        fake_cuda = MagicMock()
+        fake_cuda.available = True
+        fake_cuda.get_devices.return_value = [
+            {"index": 0, "name": "NVIDIA GeForce RTX 5060 Ti", "major": 12, "minor": 0, "sm_count": 36, "total_mb": 16384},
+            {"index": 1, "name": "NVIDIA GeForce GTX 1060 6GB", "major": 6, "minor": 1, "sm_count": 10, "total_mb": 6144},
+        ]
+        mock_get_cuda_drv.return_value = fake_cuda
 
-    mock_devices = [
-        FakeProps("NVIDIA GeForce RTX 5060 Ti", 12, 0, 36, 16 * 1024**3),
-        FakeProps("NVIDIA GeForce GTX 1060 6GB", 6, 1, 10, 6 * 1024**3),
-    ]
-
-    mock_torch = MagicMock()
-    mock_torch.cuda.is_available.return_value = True
-    mock_torch.cuda.device_count.return_value = 2
-    mock_torch.cuda.get_device_properties.side_effect = lambda i: mock_devices[i]
-
-    with patch.dict("sys.modules", {"torch": mock_torch}):
         with patch("mlbodytracking.hardware.get_nvml") as mock_get_nvml:
             fake_nvml = MagicMock()
             fake_nvml.query_metrics.side_effect = lambda i: {

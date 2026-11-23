@@ -2,13 +2,6 @@ import logging
 import math
 import os
 import sys
-
-# On Windows, preload PyTorch before ONNX Runtime/TensorRT to prevent CuDNN DLL symbol conflicts
-try:
-    import torch  # noqa: F401
-except Exception:
-    pass
-
 import threading
 import time
 
@@ -138,6 +131,22 @@ def main() -> None:
                                            foot_beta_scale=config.filt.foot_beta_scale) \
                     if config.filt.enabled else None
                 predictor = PosePredictor()
+                from mlbodytracking.solve.motion import MotionEngine, HighRateEmitter
+                motion_engine = MotionEngine(
+                    predict_method=config.filt.predict_method,
+                    interp_method=config.filt.interp_method,
+                    predict_ms=config.filt.predict_ms,
+                    damping=config.filt.damping_factor,
+                    interp_rate_hz=config.filt.interp_rate_hz if config.filt.interp_enabled else 0,
+                )
+                emitter = HighRateEmitter(motion_engine=motion_engine, sender=sender,
+                                          steamvr=steamvr, slimevr=slimevr)
+                if config.filt.interp_enabled and config.filt.interp_rate_hz > 0:
+                    emitter.start()
+                    log.info("motion: decoupled high-rate emitter active @ %d Hz (%s + %s)",
+                             config.filt.interp_rate_hz, config.filt.predict_method,
+                             config.filt.interp_method)
+
                 pattern = TestPattern(duration_s=config.debug.pattern_seconds)
                 telemetry = Telemetry(
                     jsonl_path="debug/telemetry.jsonl"
@@ -145,7 +154,8 @@ def main() -> None:
                 runtime.update({"solver": solver, "sender": sender,
                                 "steamvr": steamvr, "slimevr": slimevr,
                                 "filters": filters, "pattern": pattern,
-                                "telemetry": telemetry})
+                                "telemetry": telemetry,
+                                "motion_engine": motion_engine, "emitter": emitter})
                 if sender:
                     log.info("osc: sending 6 trackers to %s:%s (filter %s)",
                              config.osc.ip, config.osc.port,
@@ -219,6 +229,8 @@ def main() -> None:
         uvicorn.run(app, host=config.server.host, port=config.server.port,
                     log_level="warning")
     finally:
+        if runtime.get("emitter") is not None:
+            runtime["emitter"].stop()
         if pose_worker is not None:
             pose_worker.close()
         source.close()

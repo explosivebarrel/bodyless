@@ -4,6 +4,8 @@ import asyncio
 import glob
 import logging
 import os
+import sys
+from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
@@ -78,10 +80,30 @@ async def get_hardware_gpus(request: Request):
     }
 
 
+def _release_memory(old_est: Any = None) -> None:
+    """Explicitly release model references, run GC, and flush CUDA cache if Torch is active."""
+    if old_est is not None:
+        try:
+            if hasattr(old_est, "close"):
+                old_est.close()
+        except Exception:
+            pass
+    import gc
+    gc.collect()
+    if "torch" in sys.modules:
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+                if hasattr(torch.cuda, "ipc_collect"):
+                    torch.cuda.ipc_collect()
+        except Exception:
+            pass
+
+
 @router.post("/api/config/device")
 async def config_device(request: Request):
     """Hot-swap the active inference device (e.g. cuda:0 vs cuda:1)."""
-    import torch
     from mlbodytracking.hardware import get_gpu_devices
 
     cfg = get_config(request.app.state)
@@ -105,8 +127,9 @@ async def config_device(request: Request):
     if device.startswith("cuda:"):
         try:
             dev_id = int(device.split(":")[-1])
-            max_devs = torch.cuda.device_count() if torch.cuda.is_available() else 0
-            if dev_id >= max_devs:
+            gpus = get_gpu_devices(include_live=False)
+            max_devs = len(gpus)
+            if max_devs > 0 and dev_id >= max_devs:
                 return JSONResponse(
                     {"error": f"GPU {dev_id} not found ({max_devs} GPU(s) available)"},
                     status_code=400,
@@ -179,7 +202,9 @@ async def config_device(request: Request):
                 )
             est = await asyncio.to_thread(build_rtmw3d)
 
+        old_est = pose_worker.estimator
         pose_worker.estimator = est
+        _release_memory(old_est)
     except Exception as e:
         log.exception("Failed to hot-swap inference device to %s", device)
         return JSONResponse({"error": f"Failed to switch device to {device}: {e}"}, status_code=502)
@@ -316,7 +341,9 @@ async def config_detector(request: Request):
     except Exception as e:
         return JSONResponse({"error": str(e)[:300]}, status_code=502)
 
+    old_est = pose_worker.estimator
     pose_worker.estimator = est
+    _release_memory(old_est)
 
     need = "mesh" if detector in MESH_DETECTORS else None
     active_solver = get_solver(request.app.state)
@@ -471,7 +498,9 @@ async def config_model(request: Request):
     except Exception as e:
         return JSONResponse({"error": str(e)[:300]}, status_code=502)
 
+    old_est = pose_worker.estimator
     pose_worker.estimator = est
+    _release_memory(old_est)
     cfg.save()
     return {
         "saved": True, "precision": used, "engine": est.engine,

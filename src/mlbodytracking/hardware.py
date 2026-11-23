@@ -44,6 +44,60 @@ class _NVMLMemory(ctypes.Structure):
     ]
 
 
+class CUDADriver:
+    """Zero-dependency wrapper around Windows nvcuda.dll (CUDA Driver API).
+    Discovers CUDA devices without importing PyTorch."""
+
+    def __init__(self) -> None:
+        self._lib = None
+        self.available = False
+        try:
+            self._lib = ctypes.CDLL("nvcuda.dll")
+            if self._lib.cuInit(0) == 0:
+                self.available = True
+        except Exception:
+            self._lib = None
+            self.available = False
+
+    def get_devices(self) -> list[dict[str, Any]]:
+        if not self.available or self._lib is None:
+            return []
+        try:
+            count = ctypes.c_int()
+            if self._lib.cuDeviceGetCount(ctypes.byref(count)) != 0:
+                return []
+            devs = []
+            for i in range(count.value):
+                dev = ctypes.c_int()
+                if self._lib.cuDeviceGet(ctypes.byref(dev), i) != 0:
+                    continue
+                name_buf = ctypes.create_string_buffer(256)
+                self._lib.cuDeviceGetName(name_buf, 256, dev)
+                major = ctypes.c_int()
+                minor = ctypes.c_int()
+                sm_count = ctypes.c_int()
+                # CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR = 75
+                # CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR = 76
+                # CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT = 16
+                self._lib.cuDeviceGetAttribute(ctypes.byref(major), 75, dev)
+                self._lib.cuDeviceGetAttribute(ctypes.byref(minor), 76, dev)
+                self._lib.cuDeviceGetAttribute(ctypes.byref(sm_count), 16, dev)
+                total_mem = ctypes.c_size_t()
+                self._lib.cuDeviceTotalMem_v2(ctypes.byref(total_mem), dev)
+                devs.append({
+                    "index": i,
+                    "name": name_buf.value.decode("utf-8", errors="ignore"),
+                    "major": major.value,
+                    "minor": minor.value,
+                    "sm_count": sm_count.value,
+                    "total_mb": total_mem.value // (1024**2),
+                })
+            return devs
+        except Exception as e:
+            log.debug("CUDA driver get_devices failed: %s", e)
+            return []
+
+
 class NVMLDriver:
     """Zero-dependency wrapper around Windows nvml.dll."""
 
@@ -111,6 +165,7 @@ class NVMLDriver:
 
 
 _nvml: NVMLDriver | None = None
+_cuda_drv: CUDADriver | None = None
 
 
 def get_nvml() -> NVMLDriver:
@@ -120,25 +175,51 @@ def get_nvml() -> NVMLDriver:
     return _nvml
 
 
+def get_cuda_driver() -> CUDADriver:
+    global _cuda_drv
+    if _cuda_drv is None:
+        _cuda_drv = CUDADriver()
+    return _cuda_drv
+
+
 def get_gpu_devices(include_live: bool = True) -> list[dict[str, Any]]:
-    """Enumerate all available CUDA GPUs with architecture, cores, and live telemetry."""
-    try:
-        import torch
-        if not torch.cuda.is_available():
-            return []
-        count = torch.cuda.device_count()
-    except Exception:
+    """Enumerate all available CUDA GPUs with architecture, cores, and live telemetry.
+    Prefers native Windows nvcuda.dll + nvml.dll to avoid loading heavy PyTorch DLLs."""
+    raw_devices = []
+    cuda_drv = get_cuda_driver()
+    if cuda_drv.available:
+        raw_devices = cuda_drv.get_devices()
+
+    # Fallback to PyTorch only if native driver API yielded no devices
+    if not raw_devices:
+        try:
+            import torch
+            if torch.cuda.is_available():
+                for i in range(torch.cuda.device_count()):
+                    props = torch.cuda.get_device_properties(i)
+                    raw_devices.append({
+                        "index": i,
+                        "name": props.name,
+                        "major": props.major,
+                        "minor": props.minor,
+                        "sm_count": props.multi_processor_count,
+                        "total_mb": int(props.total_memory // (1024**2)),
+                    })
+        except Exception:
+            pass
+
+    if not raw_devices:
         return []
 
     nvml = get_nvml()
     devices = []
 
-    for i in range(count):
+    for raw in raw_devices:
         try:
-            props = torch.cuda.get_device_properties(i)
-            major, minor = props.major, props.minor
-            sm_count = props.multi_processor_count
-            vram_total_mb = int(props.total_memory // (1024**2))
+            i = raw["index"]
+            major, minor = raw["major"], raw["minor"]
+            sm_count = raw["sm_count"]
+            vram_total_mb = raw["total_mb"]
             cc_tuple = (major, minor)
 
             arch_name, cores_per_sm, tc_per_sm, tc_desc = _ARCH_MAP.get(
@@ -152,15 +233,6 @@ def get_gpu_devices(include_live: bool = True) -> list[dict[str, Any]]:
             live_metrics: dict[str, Any] = {}
             if include_live:
                 live_metrics = nvml.query_metrics(i)
-                # Fallback for VRAM if NVML failed
-                if live_metrics.get("vram_free_mb") is None:
-                    try:
-                        free_b, total_b = torch.cuda.mem_get_info(i)
-                        live_metrics["vram_free_mb"] = int(free_b // (1024**2))
-                        live_metrics["vram_total_mb"] = int(total_b // (1024**2))
-                        live_metrics["vram_used_mb"] = live_metrics["vram_total_mb"] - live_metrics["vram_free_mb"]
-                    except Exception:
-                        pass
 
             rec_precision = "fp32" if is_pascal_or_older else "fp16"
             if is_pascal_or_older:
@@ -177,7 +249,7 @@ def get_gpu_devices(include_live: bool = True) -> list[dict[str, Any]]:
             dev_info = {
                 "index": i,
                 "id": f"cuda:{i}",
-                "name": props.name,
+                "name": raw["name"],
                 "arch": arch_name,
                 "compute_capability": f"{major}.{minor}",
                 "sm_count": sm_count,
@@ -197,7 +269,7 @@ def get_gpu_devices(include_live: bool = True) -> list[dict[str, Any]]:
             }
             devices.append(dev_info)
         except Exception as e:
-            log.warning("Failed to inspect GPU %d: %s", i, e)
+            log.warning("Failed to inspect GPU %d: %s", raw.get("index", 0), e)
 
     return devices
 

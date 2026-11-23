@@ -164,6 +164,11 @@ class FilterConfig:
     # predictive compensation: extrapolate trackers forward by this many ms
     # to cancel pipeline & transport latency (0 = off)
     predict_ms: float = 35.0
+    predict_method: str = "linear_ema"     # none | linear_ema | damped_taylor | kalman
+    interp_enabled: bool = True            # whether high-rate interpolation is active
+    interp_method: str = "hermite_slerp"   # hermite_slerp | dead_reckoning | lerp
+    interp_rate_hz: int = 90               # target emitter rate: 0 (camera native) | 60 | 72 | 90 | 120 | 144
+    damping_factor: float = 0.85           # velocity/accel decay on extrapolation horizon (0..1)
     # feet/ankles get harder smoothing (they must sit still):
     # multipliers on min_cutoff/beta for *_foot and *_ankle trackers
     foot_min_cutoff_scale: float = 1.0

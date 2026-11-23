@@ -147,11 +147,23 @@ class Pipeline:
             trackers = self.filters.apply(trackers, now)
         stats["filt_ms"] = round((time.perf_counter() - t_f) * 1000, 2)
 
-        # predictive compensation: shift poses forward by the measured
-        # pipeline latency (0 = passthrough)
+        # predictive compensation and motion engine observation feed
         predict_ms = cfg.filt.predict_ms
         t_p = time.perf_counter()
-        trackers = self.predictor.apply(trackers, now, predict_ms)
+
+        motion_engine = self._runtime.get("motion_engine") if self._runtime else None
+        emitter = self._runtime.get("emitter") if self._runtime else None
+        is_high_rate = bool(
+            emitter and getattr(cfg.filt, "interp_enabled", True) and getattr(cfg.filt, "interp_rate_hz", 0) > 0
+        )
+
+        if motion_engine is not None:
+            motion_engine.update_observation(trackers, time.time())
+
+        # When high-rate emitter is off, apply predictor synchronously
+        if not is_high_rate and self.predictor is not None:
+            trackers = self.predictor.apply(trackers, now, predict_ms)
+
         stats["predict_ms"] = predict_ms
         stats["pred_us"] = round((time.perf_counter() - t_p) * 1e6, 1)
 
@@ -166,34 +178,33 @@ class Pipeline:
         if (stats.get("body_score") or 0.0) < cfg.solve.min_mean_score:
             gate = "low_score"
         else:
-            if self.sender:
-                # VRChat OSC/legacy calibration has no ankle role: keep the
-                # classic 6-tracker set on this path
-                t_o = time.perf_counter()
-                self.sender.send([t for t in trackers
-                                  if not t.name.endswith("_ankle")])
-                osc_ms = (time.perf_counter() - t_o) * 1000
+            # If high-rate emitter is active, it handles OSC / SlimeVR at 60-144 Hz
+            if not is_high_rate:
+                if self.sender:
+                    # VRChat OSC/legacy calibration has no ankle role: keep the
+                    # classic 6-tracker set on this path
+                    t_o = time.perf_counter()
+                    self.sender.send([t for t in trackers
+                                      if not t.name.endswith("_ankle")])
+                    osc_ms = (time.perf_counter() - t_o) * 1000
+                if self.slimevr:
+                    t_sl = time.perf_counter()
+                    feed = trackers if gate == "sent" else []
+                    yaw = float(getattr(self.solver, "yaw_offset_deg", 0.0)
+                                if self.solver is not None else 0.0)
+                    if yaw and feed:
+                        feed = undo_yaw(feed, yaw,
+                                        getattr(self.solver, "yaw_rotates_position", True),
+                                        getattr(self.solver, "yaw_rotates_quats", True))
+                    self.slimevr.update(feed, time.time())
+                    slimevr_ms = (time.perf_counter() - t_sl) * 1000
+
             if self.steamvr and self.solver.last_metric is not None:
                 t_sv = time.perf_counter()
                 self.steamvr.update_trackers(
                     self.solver.last_metric,
                     cfg.steamvr.hmd_to_neck_offset)
                 steamvr_ms = (time.perf_counter() - t_sv) * 1000
-        if self.slimevr:
-            # connection liveness is independent of the gate: heartbeats keep
-            # the SteamVR trackers alive, but data only flows for gated frames
-            t_sl = time.perf_counter()
-            feed = trackers if gate == "sent" else []
-            yaw = float(getattr(self.solver, "yaw_offset_deg", 0.0)
-                        if self.solver is not None else 0.0)
-            if yaw and feed:
-                # raw camera-frame data: SlimeVR does its own world
-                # alignment (Full Reset vs HMD)
-                feed = undo_yaw(feed, yaw,
-                                getattr(self.solver, "yaw_rotates_position", True),
-                                getattr(self.solver, "yaw_rotates_quats", True))
-            self.slimevr.update(feed, time.time())
-            slimevr_ms = (time.perf_counter() - t_sl) * 1000
 
         stats["gate"] = gate
         stats["trackers_sent"] = len(trackers) if gate == "sent" else 0
