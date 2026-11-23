@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import threading
 import time
 from abc import ABC, abstractmethod
@@ -656,51 +657,82 @@ class HighRateEmitter:
         self._thread = None
 
     def _run(self) -> None:
-        last_t = time.perf_counter()
-        count = 0
-        hz_acc_t = last_t
+        is_win = os.name == "nt"
+        if is_win:
+            try:
+                import ctypes
+                ctypes.windll.winmm.timeBeginPeriod(1)
+            except Exception:
+                pass
 
-        while not self._stop.is_set():
-            hz = self.motion_engine.interp_rate_hz
-            if hz <= 0:
-                # Emitter inactive (passthrough mode) — sleep gently
-                time.sleep(0.05)
-                continue
+        try:
+            last_t = time.perf_counter()
+            count = 0
+            hz_acc_t = 0.0
+            next_tick = last_t
 
-            interval = 1.0 / hz
-            now = time.time()
-            t_now_p = time.perf_counter()
+            while not self._stop.is_set():
+                hz = self.motion_engine.interp_rate_hz
+                if hz <= 0:
+                    time.sleep(0.05)
+                    next_tick = time.perf_counter()
+                    hz_acc_t = 0.0
+                    continue
 
-            # Sample smooth pose from motion engine
-            t_sample = time.perf_counter()
-            trackers = self.motion_engine.sample(now)
-            self._last_interp_ms = round((time.perf_counter() - t_sample) * 1000.0, 2)
+                interval = 1.0 / hz
+                now = time.time()
+                t_now_p = time.perf_counter()
 
-            if trackers:
-                if self.sender:
-                    # VRChat OSC expects body trackers
-                    t_osc = time.perf_counter()
-                    self.sender.send([t for t in trackers if not t.name.endswith("_ankle")])
-                    self._last_osc_ms = round((time.perf_counter() - t_osc) * 1000.0, 2)
-                if self.slimevr:
-                    t_sli = time.perf_counter()
-                    self.slimevr.update(trackers, now)
-                    self._last_slimevr_ms = round((time.perf_counter() - t_sli) * 1000.0, 2)
-                self._emitted_packets += 1
+                # Sample smooth pose from motion engine
+                t_sample = time.perf_counter()
+                trackers = self.motion_engine.sample(now)
+                self._last_interp_ms = round((time.perf_counter() - t_sample) * 1000.0, 2)
 
-            count += 1
-            if t_now_p - hz_acc_t >= 1.0:
-                self._actual_hz = round(count / (t_now_p - hz_acc_t), 1)
-                count = 0
-                hz_acc_t = t_now_p
+                if trackers:
+                    if self.sender:
+                        t_osc = time.perf_counter()
+                        self.sender.send([t for t in trackers if not t.name.endswith("_ankle")])
+                        self._last_osc_ms = round((time.perf_counter() - t_osc) * 1000.0, 2)
+                    if self.slimevr:
+                        t_sli = time.perf_counter()
+                        self.slimevr.update(trackers, now)
+                        self._last_slimevr_ms = round((time.perf_counter() - t_sli) * 1000.0, 2)
+                    self._emitted_packets += 1
 
-            elapsed = time.perf_counter() - t_now_p
-            sleep_time = interval - elapsed
-            if sleep_time > 0.001:
-                time.sleep(sleep_time)
-            else:
-                # Yield to CPU without sleeping full millisecond
-                time.sleep(0)
+                if hz_acc_t == 0.0:
+                    hz_acc_t = t_now_p
+                    count = 0
+                else:
+                    count += 1
+                    dt_acc = t_now_p - hz_acc_t
+                    if dt_acc >= 1.0:
+                        self._actual_hz = round(count / dt_acc, 1)
+                        count = 0
+                        hz_acc_t = t_now_p
+
+                # Drift-free fixed cadence calculation
+                next_tick += interval
+                cur_t = time.perf_counter()
+                if cur_t - next_tick > 2.0 * interval:
+                    next_tick = cur_t + interval
+
+                while not self._stop.is_set():
+                    rem = next_tick - time.perf_counter()
+                    if rem <= 0:
+                        break
+                    if rem > 0.002:
+                        time.sleep(rem - 0.0012)
+                    elif rem > 0.0005:
+                        time.sleep(0)
+                    else:
+                        pass
+        finally:
+            if is_win:
+                try:
+                    import ctypes
+                    ctypes.windll.winmm.timeEndPeriod(1)
+                except Exception:
+                    pass
 
     @property
     def actual_hz(self) -> float:
