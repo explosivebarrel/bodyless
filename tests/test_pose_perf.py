@@ -14,6 +14,8 @@ from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
 def _bare_estimator(**kw) -> RTMW3D:
     """RTMW3D without model loading — gate/draw helpers only."""
     est = RTMW3D.__new__(RTMW3D)
+    est.device = kw.get("device", "cuda:0")
+    est.device_id = kw.get("device_id", 0)
     est.engine = kw.get("engine", "cuda")
     est.motion_gate_enabled = kw.get("motion_gate_enabled", True)
     est.motion_gate_frac = kw.get("motion_gate_frac", 0.001)

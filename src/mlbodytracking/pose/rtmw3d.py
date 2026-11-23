@@ -42,11 +42,12 @@ _GATE_PIX_DIFF = 10.0
 TRT_CACHE_DIR = "models/trt_cache"
 
 
-def trt_provider_options(cache_dir: str = TRT_CACHE_DIR) -> dict:
+def trt_provider_options(cache_dir: str = TRT_CACHE_DIR, device_id: int = 0) -> dict:
     """TensorRT EP options: fp16 kernels + engine cache. The first build of
     an engine takes minutes and needs several GB of free RAM (JIT compile for
     the GPU arch); afterwards sessions load from the cache in seconds."""
-    return {"trt_fp16_enable": True,
+    return {"device_id": device_id,
+            "trt_fp16_enable": True,
             "trt_max_workspace_size": 1024 * (1 << 20),
             "trt_engine_cache_enable": True,
             "trt_engine_cache_path": cache_dir,
@@ -54,14 +55,14 @@ def trt_provider_options(cache_dir: str = TRT_CACHE_DIR) -> dict:
             "trt_timing_cache_path": cache_dir}
 
 
-def _trt_session(onnx_path: str, cache_dir: str = TRT_CACHE_DIR):
+def _trt_session(onnx_path: str, cache_dir: str = TRT_CACHE_DIR, device_id: int = 0):
     """TensorRT EP session (CUDA fallback inside the session for unsupported
     subgraphs). Raises on engine build failure."""
     import onnxruntime as ort
     return ort.InferenceSession(
         onnx_path,
-        providers=[("TensorrtExecutionProvider", trt_provider_options(cache_dir)),
-                   "CUDAExecutionProvider"])
+        providers=[("TensorrtExecutionProvider", trt_provider_options(cache_dir, device_id=device_id)),
+                   ("CUDAExecutionProvider", {"device_id": device_id})])
 
 
 def resolve_precision(base_path: str, precision: str) -> tuple[str, str]:
@@ -100,6 +101,8 @@ class RTMW3D:
         self.det_model_path = det_model_path
         self.precision = precision
         self.engine = engine
+        self.device = device
+        self.device_id = int(device.split(":")[-1]) if ":" in device else 0
         # heavy imports deferred: rtmlib + onnxruntime must exist only when
         # pose is enabled
         from rtmlib import PoseTracker
@@ -200,7 +203,8 @@ class RTMW3D:
         a model running every 8th frame). Falls back to CUDA on any build
         failure so the pipeline never goes down because of TRT."""
         try:
-            sess = _trt_session(onnx_path, cache_dir)
+            dev_id = getattr(self, "device_id", 0)
+            sess = _trt_session(onnx_path, cache_dir, device_id=dev_id)
         except Exception:
             log.exception("TensorRT engine build failed for %s — pose stays "
                           "on the CUDA EP", onnx_path)

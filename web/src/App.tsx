@@ -235,7 +235,8 @@ export default function App() {
           predictMs={status?.filter?.predict_ms}
         />
         <MemoModel model={status?.model ?? null} timing={status?.timing ?? null}
-                   solve={status?.solve ?? null} pose={status?.pose ?? null} />
+                   solve={status?.solve ?? null} pose={status?.pose ?? null}
+                   hardware={status?.hardware ?? null} />
         <TelemetryPanel telemetry={telemetry} timing={status?.timing ?? null} />
         <MemoAnthro
           segments={anthroSegments}

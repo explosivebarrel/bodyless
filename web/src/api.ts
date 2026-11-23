@@ -244,6 +244,7 @@ export interface Status {
   uptime_s: number;
   camera: CameraStatus;
   source?: SourceInfo;
+  hardware?: HardwareStatus;
   pose: PoseStatus;
   solve: SolveStatus | null;
   osc?: unknown;
@@ -291,12 +292,40 @@ export interface DetectorCapability {
   det_intervals_s?: number[];
 }
 
+export interface GpuDevice {
+  index: number;
+  id: string; // "cuda:0", "cuda:1"
+  name: string;
+  arch: string; // "Blackwell", "Pascal", etc.
+  compute_capability: string; // "12.0", "6.1"
+  sm_count: number;
+  cuda_cores: number;
+  tensor_cores: number;
+  tensor_cores_desc: string;
+  vram_total_mb: number;
+  vram_used_mb?: number | null;
+  vram_free_mb?: number | null;
+  temp_c?: number | null;
+  gpu_util_pct?: number | null;
+  mem_util_pct?: number | null;
+  power_w?: number | null;
+  is_pascal_or_older: boolean;
+  recommended_precision: string;
+  role_hint: string;
+}
+
+export interface HardwareStatus {
+  devices: GpuDevice[];
+  active_device: string;
+}
+
 export interface Capabilities {
   detectors: Record<string, DetectorCapability>;
   solver_strategies: string[];
   pose_precisions: string[];
   pose_engines: string[];
   depth_modes: string[];
+  devices?: GpuDevice[];
 }
 
 export interface TelemetryRecord {
@@ -437,6 +466,11 @@ export const api = {
                                                    { strategy }),
   capabilities: () =>
     get<Capabilities>("/api/config/capabilities"),
+  hardwareGpus: () =>
+    get<HardwareStatus>("/api/hardware/gpus"),
+  deviceApply: (device: string) =>
+    postJson<{ saved: boolean; applied: boolean; device: string; device_name: string }>(
+      "/api/config/device", { device }),
   modelsList: () =>
     get<{ models: ModelInfo[]; current: string }>("/api/config/models"),
   modelApply: (patch: { precision?: string; engine?: string; model_path?: string }) =>

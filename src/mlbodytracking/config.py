@@ -90,7 +90,7 @@ class PoseConfig:
     # stability, noisy depth while walking), 2 = two crops per person
     # (~40 ms, walking noise halves). Model size fixed to medium.
     ihmr_fit: int = 1
-    device: str = "cuda"          # onnxruntime execution device; CUDA EP via ort_setup
+    device: str = "cuda:0"        # onnxruntime execution device (cuda:0, cuda:1, etc.)
     det_frequency: int = 4        # run person detector every N frames
     det_precision: str = "fp16"       # fp16 | fp32 (for yolox detector)
     det_cadence_mode: str = "periodic" # periodic | loss_only

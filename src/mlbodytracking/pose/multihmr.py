@@ -101,12 +101,15 @@ class MultiHMRDetector:
     def __init__(self, repo_path: str = MHMR_REPO, img_size: int = 800,
                  fov_deg: float = 97.8, det_thresh: float = 0.3,
                  engine: str = "pytorch", variant: str = "896_L",
+                 device: str = "cuda:0",
                  overlay: dict | None = None):
         self.repo = repo_path
         self.img_size = img_size
         self.fov_deg = fov_deg
         self.det_thresh = det_thresh
         self.engine = engine  # pytorch | onnx | tensorrt
+        self.device = device
+        self.device_id = int(device.split(":")[-1]) if ":" in device else 0
         self.overlay: dict = apply_overlay(None, overlay)
         ckpt_rel, graphs_sub = MHMR_VARIANTS.get(
             variant, ("multiHMR.pt", "multihmr"))
@@ -153,7 +156,7 @@ class MultiHMRDetector:
                 kwargs[k] = v
             kwargs["type"] = ckpt["args"].train_return_type
             kwargs["img_size"] = ckpt["args"].img_size[0]
-            device = _torch.device("cuda")
+            device = _torch.device(self.device)
             model = Model(**kwargs).to(device)
             model.load_state_dict(ckpt["model_state_dict"], strict=False)
             model.eval()
@@ -177,18 +180,20 @@ class MultiHMRDetector:
         from mlbodytracking.ort_setup import setup_cuda_dlls
         setup_cuda_dlls()
         sess_opts = []
-        providers = ["CUDAExecutionProvider"]
+        dev_id = self.device_id
+        providers = [("CUDAExecutionProvider", {"device_id": dev_id})]
         if self.engine == "tensorrt":
             cache = self.graphs_dir / "trt_cache"
             cache.mkdir(parents=True, exist_ok=True)
             sess_opts.append(ort.SessionOptions())
             providers = [("TensorrtExecutionProvider", {
+                "device_id": dev_id,
                 "trt_fp16_enable": True,
                 "trt_engine_cache_enable": True,
                 "trt_engine_cache_path": str(cache),
                 "trt_timing_cache_enable": True,
                 "trt_timing_cache_path": str(cache),
-            }), "CUDAExecutionProvider"]
+            }), ("CUDAExecutionProvider", {"device_id": dev_id})]
             log.info("Multi-HMR TRT engines build on first use (minutes, "
                      "needs free RAM); cached in %s", cache)
         names = ("backbone.onnx", "head.onnx") \

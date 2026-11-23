@@ -3,6 +3,8 @@
 import os
 import time
 
+from mlbodytracking.hardware import get_cached_gpu_summary
+
 
 def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
                          runtime=None, started: float = 0.0) -> dict:
@@ -36,6 +38,10 @@ def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
             "mirror": camera.mirror_input,
         },
         "source": camera.info(),
+        "hardware": {
+            "devices": get_cached_gpu_summary(),
+            "active_device": getattr(cfg.pose, "device", "cuda:0") if cfg is not None else "cuda:0",
+        },
         "pose": {
             "enabled": pose_worker is not None,
             **(pose_worker.stats() if pose_worker is not None else {}),

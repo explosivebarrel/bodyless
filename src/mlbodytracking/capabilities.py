@@ -35,10 +35,12 @@ def capabilities() -> dict:
             d["det_cadence_modes"] = ["periodic", "loss_only"]
             d["det_intervals_s"] = [0.5, 1.0, 2.0, 3.0, 5.0]
         detectors[name] = d
+    from mlbodytracking.hardware import get_gpu_devices
     return {
         "detectors": detectors,
         "solver_strategies": list(SOLVER_STRATEGIES),
         "pose_precisions": ["fp32", "fp16"],
         "pose_engines": ["cuda", "tensorrt"],
         "depth_modes": ["body_size", "ground", "fixed"],
+        "devices": get_gpu_devices(include_live=False),
     }

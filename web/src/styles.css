@@ -438,3 +438,272 @@ canvas { max-width: 100%; }
   color: #64748b;
   font-size: 11px;
 }
+
+/* GPU Acceleration & Hardware Section */
+.gpu-tabs-row {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 12px;
+  flex-wrap: wrap;
+}
+
+.gpu-tab-btn {
+  flex: 1 1 200px;
+  background: #151c24;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s ease;
+}
+
+.gpu-tab-btn:hover {
+  background: #1c2632;
+  border-color: #3b4d61;
+}
+
+.gpu-tab-btn.selected {
+  border-color: #38bdf8;
+  background: #162433;
+}
+
+.gpu-tab-btn.active {
+  box-shadow: 0 0 0 1px rgba(76, 195, 138, 0.4);
+}
+
+.gpu-tab-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.gpu-active-badge {
+  background: rgba(76, 195, 138, 0.2);
+  color: #4ade80;
+  border: 1px solid rgba(76, 195, 138, 0.4);
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+.gpu-tab-meta {
+  display: flex;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.gpu-card {
+  background: #0e1319;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  margin-top: 6px;
+}
+
+.gpu-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.gpu-card-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gpu-title {
+  font-weight: 700;
+  font-size: 14px;
+  color: #f1f5f9;
+}
+
+.gpu-id-tag {
+  background: #1e293b;
+  color: #94a3b8;
+  border: 1px solid #334155;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-family: monospace;
+}
+
+.gpu-arch-tag {
+  background: rgba(56, 189, 248, 0.12);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.gpu-active-pill {
+  background: rgba(76, 195, 138, 0.15);
+  color: #4ade80;
+  border: 1px solid rgba(76, 195, 138, 0.35);
+  padding: 4px 10px;
+  border-radius: 14px;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+}
+
+.gpu-switch-btn {
+  background: #1d4ed8;
+  color: #fff;
+  border: 1px solid #3b82f6;
+  border-radius: 6px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.gpu-switch-btn:hover:not(:disabled) {
+  background: #2563eb;
+}
+
+.gpu-switch-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.gpu-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.gpu-metric-tile {
+  background: #131920;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.gpu-metric-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 4px;
+}
+
+.gpu-metric-sub-val {
+  text-transform: none;
+  font-family: monospace;
+  color: #cbd5e1;
+}
+
+.gpu-metric-value {
+  font-size: 15px;
+  font-weight: 700;
+  color: #f8fafc;
+  font-family: monospace;
+}
+
+.gpu-metric-value.has-tc {
+  color: #38bdf8;
+}
+
+.gpu-metric-value.no-tc {
+  color: #fb923c;
+}
+
+.gpu-metric-sub {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 3px;
+}
+
+.tc-accelerated {
+  color: #4ade80;
+}
+
+.tc-warning {
+  color: #fb923c;
+  font-weight: 500;
+}
+
+.gpu-vram-track {
+  width: 100%;
+  height: 6px;
+  background: #1e293b;
+  border-radius: 3px;
+  overflow: hidden;
+  margin: 4px 0;
+}
+
+.gpu-vram-fill {
+  height: 100%;
+  transition: width 0.3s ease;
+}
+
+.gpu-telemetry-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-family: monospace;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.gpu-advice-card {
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.gpu-advice-card.pascal {
+  background: rgba(251, 146, 60, 0.08);
+  border: 1px solid rgba(251, 146, 60, 0.3);
+  color: #fdba74;
+}
+
+.gpu-advice-card.modern {
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  color: #bae6fd;
+}
+
+.gpu-advice-header {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.gpu-advice-text {
+  color: var(--text);
+  opacity: 0.95;
+}
+
+.gpu-advice-text u {
+  text-decoration-color: #fb923c;
+  text-underline-offset: 2px;
+}
+

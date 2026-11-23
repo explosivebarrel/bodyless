@@ -156,7 +156,7 @@ class InstantHMRDetector:
                 from mlbodytracking.pose.rtmlib_ext import CachedYOLOX
                 self._det = CachedYOLOX(det_path,
                                         model_input_size=(640, 640),
-                                        backend="onnxruntime", device="cuda",
+                                        backend="onnxruntime", device=self.device,
                                         score_thr=self.det_score_thr)
                 log.info("InstantHMR YOLOX reloaded: %s (precision=%s)", det_path, self.det_precision)
 
@@ -201,7 +201,7 @@ class InstantHMRDetector:
         from mlbodytracking.pose.rtmlib_ext import CachedYOLOX
         self._det = CachedYOLOX(det_path,
                                 model_input_size=(640, 640),
-                                backend="onnxruntime", device="cuda",
+                                backend="onnxruntime", device=self.device,
                                 score_thr=self.det_score_thr)
         log.info("InstantHMR loaded: %s (fit=%d) provider=%s, detector=%s (prec=%s, mode=%s, int=%.1fs, thr=%.2f) in %.1fs",
                  model_path.name, self.fit, self.provider,

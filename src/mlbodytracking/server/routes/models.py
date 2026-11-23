@@ -65,6 +65,137 @@ async def config_capabilities():
     return capabilities()
 
 
+@router.get("/api/hardware/gpus")
+async def get_hardware_gpus(request: Request):
+    """Enumerate all available GPUs with architecture specs, core counts, and live telemetry."""
+    from mlbodytracking.hardware import get_gpu_devices
+    cfg = get_config(request.app.state)
+    active_device = getattr(cfg.pose, "device", "cuda:0") if cfg else "cuda:0"
+    devices = get_gpu_devices(include_live=True)
+    return {
+        "devices": devices,
+        "active_device": active_device,
+    }
+
+
+@router.post("/api/config/device")
+async def config_device(request: Request):
+    """Hot-swap the active inference device (e.g. cuda:0 vs cuda:1)."""
+    import torch
+    from mlbodytracking.hardware import get_gpu_devices
+
+    cfg = get_config(request.app.state)
+    if cfg is None:
+        return JSONResponse({"error": "no config"}, status_code=503)
+
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        pass
+    device = (body or {}).get("device") or request.query_params.get("device")
+    if not device:
+        return JSONResponse({"error": "device parameter required (e.g. cuda:0, cuda:1)"}, status_code=400)
+
+    device = device.strip().lower()
+    if device == "cuda":
+        device = "cuda:0"
+
+    # Validation
+    if device.startswith("cuda:"):
+        try:
+            dev_id = int(device.split(":")[-1])
+            max_devs = torch.cuda.device_count() if torch.cuda.is_available() else 0
+            if dev_id >= max_devs:
+                return JSONResponse(
+                    {"error": f"GPU {dev_id} not found ({max_devs} GPU(s) available)"},
+                    status_code=400,
+                )
+        except ValueError:
+            return JSONResponse({"error": "invalid device id format"}, status_code=400)
+    elif device != "cpu":
+        return JSONResponse({"error": "device must be cuda:X or cpu"}, status_code=400)
+
+    cfg.pose.device = device
+    cfg.save()
+
+    pose_worker = getattr(request.app.state, "pose_worker", None)
+    if pose_worker is None:
+        return {
+            "saved": True,
+            "applied": False,
+            "device": device,
+            "note": "pose disabled — applies on restart",
+        }
+
+    # Hot-swap active estimator to the new device
+    detector = cfg.pose.detector
+    try:
+        if detector == "multihmr":
+            from mlbodytracking.pose.multihmr import MultiHMRDetector
+            est = await asyncio.to_thread(
+                MultiHMRDetector,
+                engine=cfg.pose.detector_engine,
+                variant=cfg.pose.mhmr_variant,
+                fov_deg=cfg.solve.fov_deg,
+                device=device,
+                overlay=vars(cfg.overlay),
+            )
+        elif detector == "instanthmr":
+            from mlbodytracking.pose.instanthmr import InstantHMRDetector
+
+            def build_ihmr():
+                return InstantHMRDetector(
+                    device=device if device.startswith("cuda") else "cuda:0",
+                    fov_deg=cfg.solve.fov_deg,
+                    fit=cfg.pose.ihmr_fit,
+                    det_model_path=cfg.pose.det_model_path,
+                    det_frequency=cfg.pose.det_frequency,
+                    det_precision=cfg.pose.det_precision,
+                    det_cadence_mode=cfg.pose.det_cadence_mode,
+                    det_interval_s=cfg.pose.det_interval_s,
+                    det_score_thr=cfg.pose.det_score_thr,
+                    overlay=vars(cfg.overlay),
+                )
+            est = await asyncio.to_thread(build_ihmr)
+        else:
+            from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
+            pose_path, used = resolve_precision(cfg.pose.model_path, cfg.pose.model_precision)
+
+            def build_rtmw3d():
+                return RTMW3D(
+                    model_path=pose_path,
+                    det_model_path=cfg.pose.det_model_path or None,
+                    det_frequency=cfg.pose.det_frequency,
+                    device=device,
+                    kpt_thr=cfg.pose.kpt_thr,
+                    motion_gate_enabled=cfg.pose.motion_gate_enabled,
+                    motion_gate_frac=cfg.pose.motion_gate_frac,
+                    motion_gate_force=cfg.pose.motion_gate_force,
+                    precision=used,
+                    engine=cfg.pose.engine,
+                    trt_model_path=cfg.pose.model_path,
+                    baked_decoder=cfg.pose.baked_decoder,
+                )
+            est = await asyncio.to_thread(build_rtmw3d)
+
+        pose_worker.estimator = est
+    except Exception as e:
+        log.exception("Failed to hot-swap inference device to %s", device)
+        return JSONResponse({"error": f"Failed to switch device to {device}: {e}"}, status_code=502)
+
+    devs = get_gpu_devices(include_live=False)
+    dev_name = next((d["name"] for d in devs if d["id"] == device), device)
+    log.info("Inference device switched to %s (%s)", device, dev_name)
+
+    return {
+        "saved": True,
+        "applied": True,
+        "device": device,
+        "device_name": dev_name,
+    }
+
+
 @router.post("/api/config/detector")
 async def config_detector(request: Request):
     """Switch the frame detector live (rtmw3d | multihmr | instanthmr)."""
@@ -146,13 +277,14 @@ async def config_detector(request: Request):
         if detector == "multihmr":
             est = await asyncio.to_thread(MultiHMRDetector, engine=engine,
                                           variant=variant,
-                                          fov_deg=cfg.solve.fov_deg)
+                                          fov_deg=cfg.solve.fov_deg,
+                                          device=cfg.pose.device)
         elif detector == "instanthmr":
             from mlbodytracking.pose.instanthmr import InstantHMRDetector
 
             def build_ihmr():
                 return InstantHMRDetector(
-                    device=engine if engine in ("cuda", "tensorrt") else "cuda",
+                    device=cfg.pose.device if cfg.pose.device.startswith("cuda") else "cuda:0",
                     fov_deg=cfg.solve.fov_deg,
                     fit=cfg.pose.ihmr_fit,
                     det_model_path=cfg.pose.det_model_path,

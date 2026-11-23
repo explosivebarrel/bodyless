@@ -59,14 +59,15 @@ def main() -> None:
                         engine=config.pose.detector_engine,
                         variant=config.pose.mhmr_variant,
                         fov_deg=config.solve.fov_deg,
+                        device=config.pose.device,
                         overlay=vars(config.overlay))
                 elif config.pose.detector == "instanthmr":
                     from mlbodytracking.pose.instanthmr import \
                         InstantHMRDetector
                     estimator = InstantHMRDetector(
-                        device=config.pose.detector_engine
-                        if config.pose.detector_engine in ("cuda", "tensorrt")
-                        else "cuda",
+                        device=config.pose.device
+                        if config.pose.device.startswith("cuda")
+                        else "cuda:0",
                         fov_deg=config.solve.fov_deg,
                         fit=config.pose.ihmr_fit,
                         det_model_path=config.pose.det_model_path,

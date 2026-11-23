@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import {
   api, type Capabilities, type ModelState, type ModelInfo, type SolveStatus,
-  type TimingBlock,
+  type TimingBlock, type HardwareStatus, type GpuDevice,
 } from "../api";
 import { toast } from "../toast";
 import { Panel } from "./Panel";
@@ -58,21 +58,30 @@ const fmtTiming = (t?: TimingBlock | null, fallbackMs?: number | null) => {
   return "—";
 };
 
+const getTempColor = (temp?: number | null) => {
+  if (temp == null) return "var(--muted)";
+  if (temp < 60) return "#4ade80";
+  if (temp < 75) return "#facc15";
+  return "#f87171";
+};
+
 /** Detector / model / solver selectors, all hot-swappable. Every apply
  * sets a busy flag until the server answers: a detector/model rebuild can
  * take seconds (TRT engine builds), and a second concurrent apply would
  * race the first one on the server. */
 export const ModelPanel = memo(function ModelPanel({
-  model, timing, solve, pose,
+  model, timing, solve, pose, hardware,
 }: {
   model?: ModelState | null;
   timing?: Record<string, TimingBlock> | null;
   solve?: SolveStatus | null;
   pose?: { infer_ms?: number } | null;
+  hardware?: HardwareStatus | null;
 }) {
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [current, setCurrent] = useState<string>("");
   const [busy, setBusy] = useState(false);
+  const [selectedGpuId, setSelectedGpuId] = useState<string | null>(null);
   const [caps, setCaps] = useState<Capabilities>(FALLBACK_CAPS);
   const busyRef = useRef(false);
   const busyRefLabel = useRef("");
@@ -155,9 +164,184 @@ export const ModelPanel = memo(function ModelPanel({
   const precisions = selected?.precisions ?? caps.pose_precisions;
   const detector = solve?.detector ?? "rtmw3d";
 
+  const gpus: GpuDevice[] = hardware?.devices ?? caps.devices ?? [];
+  const activeDevice = hardware?.active_device ?? "cuda:0";
+  const currentGpuId = (selectedGpuId && gpus.some((g) => g.id === selectedGpuId))
+    ? selectedGpuId
+    : (activeDevice || gpus[0]?.id || "cuda:0");
+  const currentGpu = gpus.find((g) => g.id === currentGpuId) || gpus[0];
+
+  const switchDevice = (devId: string) => {
+    run(`switch device ${devId}`, async () => {
+      const res = await api.deviceApply(devId);
+      toast(`Tracking hot-swapped to ${res.device_name || devId}`, "ok");
+    });
+  };
+
   return (
     <Panel title="Detector & model" collapsible defaultOpen={false}>
       {busy && <div className="ok">applying — the server is rebuilding…</div>}
+
+      <div className="section-title">Inference Acceleration (GPU)</div>
+      {gpus.length === 0 ? (
+        <div className="hint">
+          GPU с поддержкой CUDA не обнаружен. Инференс выполняется на CPU.
+        </div>
+      ) : (
+        <>
+          {gpus.length > 1 ? (
+            <div className="gpu-tabs-row">
+              {gpus.map((gpu) => {
+                const isActive = gpu.id === activeDevice;
+                const isSelected = gpu.id === currentGpuId;
+                return (
+                  <button
+                    key={gpu.id}
+                    type="button"
+                    className={`gpu-tab-btn ${isSelected ? "selected" : ""} ${isActive ? "active" : ""}`}
+                    onClick={() => setSelectedGpuId(gpu.id)}
+                  >
+                    <div className="gpu-tab-header">
+                      <span className="gpu-tab-name">{gpu.name}</span>
+                      {isActive && <span className="gpu-active-badge">ACTIVE</span>}
+                    </div>
+                    <div className="gpu-tab-meta">
+                      <span>{gpu.id}</span>
+                      <span>·</span>
+                      <span>{gpu.arch}</span>
+                      <span>·</span>
+                      <span>{Math.round(gpu.vram_total_mb / 1024)} GB</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="hint" style={{ marginBottom: "8px" }}>
+              Обнаружен 1 GPU. При установке второй видеокарты (например, GTX 1060 для инференса) здесь появится мгновенный выбор устройства на лету.
+            </div>
+          )}
+
+          {currentGpu && (() => {
+            const usedMb = currentGpu.vram_used_mb ?? 0;
+            const totalMb = currentGpu.vram_total_mb || 1;
+            const vramPct = Math.min(100, Math.max(0, Math.round((usedMb / totalMb) * 100)));
+            const vramBarColor = vramPct > 90 ? "#f87171" : vramPct > 75 ? "#facc15" : "#38bdf8";
+
+            return (
+              <div className="gpu-card">
+                <div className="gpu-card-header">
+                  <div className="gpu-card-title-group">
+                    <span className="gpu-title">{currentGpu.name}</span>
+                    <span className="gpu-id-tag">{currentGpu.id}</span>
+                    <span className="gpu-arch-tag">{currentGpu.arch} (SM {currentGpu.compute_capability})</span>
+                  </div>
+                  <div className="gpu-card-actions">
+                    {currentGpu.id === activeDevice ? (
+                      <span className="gpu-active-pill">✓ Active Tracking Device</span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="gpu-switch-btn"
+                        onClick={() => switchDevice(currentGpu.id)}
+                      >
+                        {busy ? "Switching…" : `Switch Tracking to ${currentGpu.id}`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="gpu-metrics-grid">
+                  <div className="gpu-metric-tile">
+                    <div className="gpu-metric-label">CUDA Cores</div>
+                    <div className="gpu-metric-value">{currentGpu.cuda_cores.toLocaleString()}</div>
+                    <div className="gpu-metric-sub">
+                      {currentGpu.sm_count} SMs ({Math.round(currentGpu.cuda_cores / (currentGpu.sm_count || 1))} / SM)
+                    </div>
+                  </div>
+
+                  <div className="gpu-metric-tile">
+                    <div className="gpu-metric-label">Tensor Cores</div>
+                    <div className={`gpu-metric-value ${currentGpu.tensor_cores > 0 ? "has-tc" : "no-tc"}`}>
+                      {currentGpu.tensor_cores > 0 ? `${currentGpu.tensor_cores} Cores` : "0 (Отсутствуют)"}
+                    </div>
+                    <div className="gpu-metric-sub">
+                      {currentGpu.tensor_cores > 0 ? (
+                        <span className="tc-accelerated">{currentGpu.tensor_cores_desc}</span>
+                      ) : (
+                        <span className="tc-warning">Pascal: нет Tensor Cores → используйте FP32</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="gpu-metric-tile">
+                    <div className="gpu-metric-label">
+                      <span>VRAM</span>
+                      <span className="gpu-metric-sub-val">
+                        {currentGpu.vram_used_mb != null
+                          ? `${(currentGpu.vram_used_mb / 1024).toFixed(1)} / ${(currentGpu.vram_total_mb / 1024).toFixed(1)} GB (${vramPct}%)`
+                          : `${(currentGpu.vram_total_mb / 1024).toFixed(1)} GB`}
+                      </span>
+                    </div>
+                    <div className="gpu-vram-track">
+                      <div
+                        className="gpu-vram-fill"
+                        style={{ width: `${vramPct}%`, backgroundColor: vramBarColor }}
+                      />
+                    </div>
+                    <div className="gpu-metric-sub">
+                      {currentGpu.vram_free_mb != null
+                        ? `${currentGpu.vram_free_mb.toLocaleString()} MB свободно`
+                        : "—"}
+                    </div>
+                  </div>
+
+                  <div className="gpu-metric-tile">
+                    <div className="gpu-metric-label">Live Telemetry (NVML)</div>
+                    <div className="gpu-telemetry-row">
+                      <span title="GPU Temperature" style={{ color: getTempColor(currentGpu.temp_c) }}>
+                        🌡 {currentGpu.temp_c != null ? `${currentGpu.temp_c}°C` : "—"}
+                      </span>
+                      <span title="GPU Core Utilization">
+                        ⚡ {currentGpu.gpu_util_pct != null ? `${currentGpu.gpu_util_pct}%` : "—"}
+                      </span>
+                      <span title="Power Draw">
+                        🔋 {currentGpu.power_w != null ? `${currentGpu.power_w} W` : "—"}
+                      </span>
+                    </div>
+                    <div className="gpu-metric-sub">
+                      {currentGpu.mem_util_pct != null
+                        ? `Шина памяти: ${currentGpu.mem_util_pct}% load`
+                        : "NVML live polling (0 ms overhead)"}
+                    </div>
+                  </div>
+                </div>
+
+                <div className={`gpu-advice-card ${currentGpu.is_pascal_or_older ? "pascal" : "modern"}`}>
+                  <div className="gpu-advice-header">
+                    {currentGpu.is_pascal_or_older ? "⚠ Рекомендация для GTX 1060 (Pascal)" : "⚡ Спецификация и рекомендации"}
+                  </div>
+                  <div className="gpu-advice-text">
+                    {currentGpu.is_pascal_or_older ? (
+                      <>
+                        <strong>Изоляция инференса:</strong> Запуск трекинга на GTX 1060 на 100% освобождает основную видеокарту (RTX 5060 Ti) для рендеринга VRChat и SteamVR, полностью устраняя статтеры и микрофризы в VR-шлеме.<br/>
+                        <strong>Выбор точности:</strong> Архитектура Pascal (SM 6.1) не имеет тензорных ядер (FP16 эмулируется в 64 раза медленнее). <u>Обязательно выбирайте FP32</u> (модели *.onnx и YOLOX FP32) для инференса ~20-25 мс.
+                      </>
+                    ) : (
+                      <>
+                        <strong>Основная видеокарта:</strong> {currentGpu.name} ({currentGpu.arch}) обладает {currentGpu.cuda_cores.toLocaleString()} ядрами CUDA и {currentGpu.tensor_cores} аппаратными Tensor Cores ({currentGpu.tensor_cores_desc}). В режиме FP16 даёт экстремальную скорость инференса (~15 мс e2e). Выделение второй карты под трекинг сохранит всю эту мощь для игр.
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </>
+      )}
+
+      <div className="sep" />
       <div className="section-title">Detector (frame → 3D)</div>
       <div className="row">
         <span className="hint">type</span>
