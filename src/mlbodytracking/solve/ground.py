@@ -32,6 +32,13 @@ class _FootState:
         self.anchor: np.ndarray | None = None
 
 
+def _quat_yaw_rad(q_xyzw: np.ndarray) -> tuple[float, float]:
+    """Return (yaw_rad, horiz_norm) from tracker +Z forward vector without Euler Gimbal Lock."""
+    fwd = R.from_quat(np.asarray(q_xyzw, dtype=float)).apply([0.0, 0.0, 1.0])
+    horiz = float(np.hypot(fwd[0], fwd[2]))
+    return float(np.arctan2(fwd[0], fwd[2])), horiz
+
+
 class FootGroundConstraint:
     def __init__(self, stance_v: float = 0.35, release_v: float = 0.6,
                  confirm_frames: int = 5, pos_alpha: float = 0.15,
@@ -60,10 +67,11 @@ class FootGroundConstraint:
 
     def apply(self, trackers, t: float) -> None:
         hip_yaw = None
+        hip_horiz = 0.0
         hip_y = None
         for tr in trackers:
             if tr.name == "hip":
-                hip_yaw = float(R.from_quat(tr.quat_xyzw).as_euler("xyz")[1])
+                hip_yaw, hip_horiz = _quat_yaw_rad(tr.quat_xyzw)
                 hip_y = float(tr.position[1])
                 break
         for tr in trackers:
@@ -104,12 +112,16 @@ class FootGroundConstraint:
                 # spin freely relative to the body). When sitting on the floor
                 # (hip_y < 0.55 m) or folding legs (lotus), relax clamp to 85°
                 # so the natural cross-legged angle is not fought.
-                if hip_yaw is not None:
-                    clamp = 85.0 if (hip_y is not None and hip_y < 0.55) else self.yaw_clamp_deg
-                    e = R.from_quat(np.asarray(tr.quat_xyzw, dtype=float)) \
-                        .as_euler("xyz")
-                    e[1] = float(np.clip(e[1], hip_yaw - clamp, hip_yaw + clamp))
-                    tr.quat_xyzw = R.from_euler("xyz", e).as_quat()
+                if hip_yaw is not None and hip_horiz > 0.15:
+                    foot_yaw, foot_horiz = _quat_yaw_rad(tr.quat_xyzw)
+                    if foot_horiz > 0.15:
+                        clamp_deg = 85.0 if (hip_y is not None and hip_y < 0.55) else self.yaw_clamp_deg
+                        clamp_rad = float(np.deg2rad(clamp_deg))
+                        diff = (foot_yaw - hip_yaw + np.pi) % (2.0 * np.pi) - np.pi
+                        if abs(diff) > clamp_rad:
+                            excess = diff - float(np.clip(diff, -clamp_rad, clamp_rad))
+                            q_rot = R.from_euler("y", -excess) * R.from_quat(np.asarray(tr.quat_xyzw, dtype=float))
+                            tr.quat_xyzw = q_rot.as_quat()
                 continue
 
             # planted: heavy smoothing toward the raw reading — kills jitter

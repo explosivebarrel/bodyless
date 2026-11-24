@@ -292,3 +292,25 @@ def test_skeleton_yaw_rotates_quats_flag():
     back = undo_yaw([t], 178.0, s.yaw_rotates_position,
                     s.yaw_rotates_quats)
     assert np.allclose(back[0].quat_xyzw, t.quat_xyzw)
+
+
+def test_foot_bone_no_90deg_flip_when_lifted():
+    """Lifting/pointing the foot >45 deg must not switch Bone to vertical basis."""
+    world = np.zeros((133, 3))
+    world[5] = [-0.2, 1.4, 2.5]
+    world[6] = [0.2, 1.4, 2.5]
+    world[11] = [-0.1, 0.9, 2.5]
+    world[12] = [0.1, 0.9, 2.5]
+    world[13] = [-0.1, 0.5, 2.5]
+    world[14] = [0.1, 0.5, 2.5]
+    world[15] = [-0.1, 0.4, 2.5]
+    world[16] = [0.1, 0.4, 2.5]
+    world[19] = [0.1, 0.4, 2.44]
+    # Person faces +Z (l_hip=-0.1, r_hip=+0.1): toe lifted steeply forward+up (~63 deg, dy=0.16 > dz=0.08)
+    world[17] = [0.1, 0.56, 2.58]
+
+    skel = build_skeleton_from_world(world)
+    foot = skel.bones["r_foot"]
+    expected_y = (world[17] - world[16]) / np.linalg.norm(world[17] - world[16])
+    assert float(np.dot(foot.axis_y, expected_y)) > 0.99
+    assert foot.axis_z[1] > 0.0  # instep normal stays facing upward, not flipped 90/180 deg

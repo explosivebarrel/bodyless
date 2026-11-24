@@ -41,14 +41,20 @@ class Bone:
     @classmethod
     def from_endpoints(cls, name: str, start: np.ndarray, end: np.ndarray,
                        preferred_forward: Optional[np.ndarray] = None,
-                       lateral_hint: Optional[np.ndarray] = None) -> "Bone":
+                       lateral_hint: Optional[np.ndarray] = None,
+                       horizontal: Optional[bool] = None) -> "Bone":
         start = np.asarray(start, dtype=float)
         end = np.asarray(end, dtype=float)
         delta = end - start
         length = float(np.linalg.norm(delta))
 
-        # Check if limb is primarily vertical (spine, thigh, shin) or horizontal (foot)
-        is_vertical = abs(delta[1]) >= max(abs(delta[0]), abs(delta[2]))
+        # Check if limb is primarily vertical (spine, thigh, shin) or horizontal (foot).
+        # Anatomical foot bones pass horizontal=True so lifting the foot >45 deg never
+        # triggers a 90 deg basis swap.
+        if horizontal is not None:
+            is_vertical = not horizontal
+        else:
+            is_vertical = abs(delta[1]) >= max(abs(delta[0]), abs(delta[2]))
         if is_vertical:
             # Longitudinal bone axis (cranial: pointing up along the body)
             if length < 1e-4:
@@ -79,18 +85,17 @@ class Bone:
             y = _unit(np.cross(z, x))
         else:
             # Horizontal bone (foot ankle -> toe):
+            # axis_y is always along foot towards toes, axis_z is instep normal (up),
+            # axis_x is lateral right (axis_y x axis_z). Using lateral_hint continuously
+            # prevents 90/180 deg flips when lifting the foot or pointing toes.
             fwd_foot = _unit(delta) if length > 1e-4 else np.array([0.0, 0.0, -1.0])
             lat = _unit(np.asarray(lateral_hint, dtype=float)) if lateral_hint is not None else np.array([-1.0, 0.0, 0.0])
-            instep_up = _unit(np.cross(fwd_foot, lat))
-            if instep_up[1] < 0:
-                instep_up = -instep_up
-            x = _unit(np.cross(instep_up, fwd_foot))
-            if lateral_hint is not None and x @ lat < 0:
-                x = -x
-                fwd_foot = -fwd_foot
-            # axis_y is along foot towards toes, axis_z is instep normal (up)
+            instep_up = np.cross(fwd_foot, lat)
+            if float(np.linalg.norm(instep_up)) < 1e-4:
+                instep_up = np.array([0.0, 1.0, 0.0])
+                instep_up = instep_up - (instep_up @ fwd_foot) * fwd_foot
+            z = _unit(instep_up)
             y = fwd_foot
-            z = instep_up
             x = _unit(np.cross(y, z))
 
         return cls(name=name, start=start, end=end, axis_x=x, axis_y=y, axis_z=z, length=length)
@@ -413,9 +418,10 @@ def build_skeleton_from_world(world: np.ndarray) -> Skeleton3D:
         bones[f"{side}_shin"] = Bone.from_endpoints(
             f"{side}_shin", knee_pt, ankle_pt, preferred_forward=knee_fwd, lateral_hint=lateral_right)
 
-        # Foot: Ankle -> Toe
+        # Foot: Ankle -> Toe (always horizontal anatomical basis)
         bones[f"{side}_foot"] = Bone.from_endpoints(
-            f"{side}_foot", ankle_pt, toe_pt, preferred_forward=body_fwd, lateral_hint=lateral_right)
+            f"{side}_foot", ankle_pt, toe_pt, preferred_forward=body_fwd,
+            lateral_hint=lateral_right, horizontal=True)
 
     # 3. Arms
     for side in ("r", "l"):

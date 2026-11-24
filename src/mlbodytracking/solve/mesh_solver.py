@@ -285,15 +285,24 @@ class MeshSolver(SolverStrategy):
                              _rot_from_triad(_norm(pts["r_shoulder"]
                                                    - pts["l_shoulder"]),
                                              torso_vec)))
+            hip_lat = _norm(hip_line)
             for side, ank, knee, hp in (("r", "r_ankle", "r_knee", "r_hip"),
                                         ("l", "l_ankle", "l_knee", "l_hip")):
                 ankle_pt, knee_pt, hip_pt = pts[ank], pts[knee], pts[hp]
                 y_shin = _norm(knee_pt - ankle_pt)
                 leg_vec = _norm(hip_pt - ankle_pt)
                 z_lat = np.cross(leg_vec, y_shin)
-                if float(np.linalg.norm(z_lat)) < 1e-6:
-                    z_lat = _norm(hip_line)
-                z_lat = _norm(z_lat)
+                bend_mag = float(np.linalg.norm(z_lat))
+                if bend_mag > 1e-4:
+                    z_lat = z_lat / bend_mag
+                    if float(np.dot(z_lat, hip_lat)) < 0.0:
+                        z_lat = -z_lat
+                else:
+                    z_lat = hip_lat
+                if bend_mag < 0.15:
+                    w_bend = bend_mag / 0.15
+                    z_lat = _norm(w_bend * z_lat + (1.0 - w_bend) * hip_lat)
+                z_lat = _norm(z_lat - (z_lat @ y_shin) * y_shin)
                 x_fwd = _norm(np.cross(y_shin, z_lat))
                 rot = _rot_from_triad(x_fwd, y_shin)
                 out.append(place(f"{side}_foot", ankle_pt, rot))

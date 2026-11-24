@@ -86,3 +86,15 @@ def test_release_on_slow_drift():
         out = trs[0]
     # after release the position follows the raw reading (no anchor lag)
     assert abs(out.position[0] - (0.1 + 0.04 * 30)) < 0.03, out.position
+
+
+def test_in_air_foot_yaw_clamped_in_degrees():
+    """In-air foot yaw must be clamped in degrees (e.g. 45 deg), not radians."""
+    c = FootGroundConstraint(yaw_clamp_deg=45.0)
+    hip = TrackerPose("hip", np.array([0.0, 0.9, 2.0]),
+                      R.from_euler("y", 0.0, degrees=True).as_quat())
+    # Foot swung 120 deg in yaw while in the air
+    foot = _foot("r_foot", 0.1, 0.5, 2.0, 120.0)
+    c.apply([hip, foot], t=0.0)
+    yaw_deg = float(np.rad2deg(R.from_quat(foot.quat_xyzw).as_euler("yxz")[0]))
+    assert abs(yaw_deg - 45.0) < 1.0, yaw_deg

@@ -468,13 +468,25 @@ class SkeletonSolver:
                     (L_ANKLE, L_KNEE, L_HIP, "l_foot"))
             if self.swap_feet:
                 feet = tuple(reversed(feet))
+            lateral = _unit(pts[R_HIP] - pts[L_HIP])    # body lateral (right)
             for ankle_i, knee_i, hip_i, name in feet:
                 y_shin = _unit(pts[knee_i] - pts[ankle_i])  # shin vector (up)
                 leg_vec = _unit(pts[hip_i] - pts[ankle_i])
                 z_lat = np.cross(leg_vec, y_shin)
-                if np.linalg.norm(z_lat) < 1e-4:
-                    z_lat = _unit(pts[R_HIP] - pts[L_HIP])
-                z_lat = _unit(z_lat)
+                bend_mag = float(np.linalg.norm(z_lat))
+                if bend_mag > 1e-4:
+                    z_lat = z_lat / bend_mag
+                    # A human knee cannot hyperextend 180 deg backward; keep same hemisphere as hips
+                    if float(np.dot(z_lat, lateral)) < 0.0:
+                        z_lat = -z_lat
+                else:
+                    z_lat = lateral
+                # Smoothly blend toward hip lateral axis when the leg is nearly straight
+                # so 1-2 cm knee depth noise cannot spin the foot.
+                if bend_mag < 0.15:
+                    w_bend = bend_mag / 0.15
+                    z_lat = _unit(w_bend * z_lat + (1.0 - w_bend) * lateral)
+                z_lat = _unit(z_lat - (z_lat @ y_shin) * y_shin)
                 x_fwd = _unit(np.cross(y_shin, z_lat))      # forward along knee bend plane
                 foot_rot = np.vstack((x_fwd, y_shin, z_lat)).T
                 out.append(TrackerPose(name, hip_world + off(ankle_i),
