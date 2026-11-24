@@ -46,13 +46,14 @@ async def video_mjpeg(request: Request):
     camera = get_camera(state)
     pose_worker = getattr(state, "pose_worker", None)
     runtime = getattr(state, "runtime", {}) or {}
+    shutdown_event = getattr(state, "shutdown_event", None)
 
     def gen():
         last_ts = None
         last_sent = 0.0
         runtime["preview_clients"] = runtime.get("preview_clients", 0) + 1
         try:
-            while True:
+            while not (shutdown_event is not None and shutdown_event.is_set()):
                 ts = camera.meta()[1]
                 fresh = ts is not None and ts != last_ts
                 if not fresh or (time.monotonic() - last_sent) < min_interval:
@@ -94,10 +95,13 @@ async def websocket_status(websocket: WebSocket):
     pose_worker = getattr(state, "pose_worker", None)
     runtime = getattr(state, "runtime", None)
     started = getattr(state, "started", 0.0)
+    shutdown_event = getattr(state, "shutdown_event", None)
 
     try:
-        while True:
+        while not (shutdown_event is not None and shutdown_event.is_set()):
             await asyncio.sleep(0.05)  # 20Hz update
+            if shutdown_event is not None and shutdown_event.is_set():
+                break
             solver = get_solver(state)
             payload = build_status_payload(
                 camera=camera,
@@ -115,5 +119,5 @@ async def websocket_status(websocket: WebSocket):
                 }
                 last_seq = tel.last_seq
             await websocket.send_json(payload)
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, asyncio.CancelledError):
         pass

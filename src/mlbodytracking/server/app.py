@@ -1,5 +1,7 @@
 """FastAPI application factory and server assembly."""
 
+from contextlib import asynccontextmanager
+import threading
 import time
 from pathlib import Path
 
@@ -26,9 +28,19 @@ def _no_solver() -> JSONResponse:
 def create_app(camera, camera_cfg, pose_worker=None, solver=None,
                runtime=None) -> FastAPI:
     """FastAPI application factory with modular route registration."""
-    app = FastAPI(title="BodyLess", version="0.3.0")
+    shutdown_event = threading.Event()
+    if runtime is not None:
+        runtime["shutdown_event"] = shutdown_event
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        yield
+        shutdown_event.set()
+
+    app = FastAPI(title="BodyLess", version="0.3.0", lifespan=lifespan)
 
     # Store state dependencies on app.state
+    app.state.shutdown_event = shutdown_event
     app.state.camera = camera
     app.state.camera_cfg = camera_cfg
     app.state.pose_worker = pose_worker

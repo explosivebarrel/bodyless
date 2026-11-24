@@ -228,12 +228,21 @@ def main() -> None:
              config.server.port, action)
     try:
         uvicorn.run(app, host=config.server.host, port=config.server.port,
-                    log_level="warning")
+                    log_level="warning", timeout_graceful_shutdown=2)
+    except KeyboardInterrupt:
+        pass
     finally:
+        log.info("shutting down...")
+        if runtime.get("shutdown_event") is not None:
+            runtime["shutdown_event"].set()
         if runtime.get("emitter") is not None:
             runtime["emitter"].stop()
         if pose_worker is not None:
             pose_worker.close()
+        if runtime.get("slimevr") is not None and hasattr(runtime["slimevr"], "close"):
+            runtime["slimevr"].close()
+        if runtime.get("steamvr") is not None and hasattr(runtime["steamvr"], "close"):
+            runtime["steamvr"].close()
         source.close()
 
 
