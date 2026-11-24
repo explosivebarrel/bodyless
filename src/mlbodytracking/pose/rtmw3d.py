@@ -328,6 +328,7 @@ class PoseWorker:
         self.frame_hook = frame_hook
         self.want_draw = want_draw
         self._lock = threading.Lock()
+        self._est_lock = threading.Lock()
         self._stop = threading.Event()
         self._annotated = None
         self._stats: dict = {}
@@ -346,7 +347,8 @@ class PoseWorker:
             queue_ms = (now_t - ts) * 1000.0 if ts > 0 else 0.0
             try:
                 draw = self.want_draw() if self.want_draw else True
-                annotated, stats, raw = self.estimator.process(frame, draw=draw)
+                with self._est_lock:
+                    annotated, stats, raw = self.estimator.process(frame, draw=draw)
                 stats["queue_ms"] = round(max(queue_ms, 0.0), 1)
                 # frame_ts = when the source decoded this frame (wall clock):
                 # the frame hook measures end-to-end latency against it
@@ -368,6 +370,13 @@ class PoseWorker:
     def stats(self) -> dict:
         with self._lock:
             return dict(self._stats)
+
+    def swap_estimator(self, new_est: PoseEstimator) -> PoseEstimator:
+        """Atomically replace estimator so any in-flight process() finishes first."""
+        with self._est_lock:
+            old = self.estimator
+            self.estimator = new_est
+            return old
 
     def close(self) -> None:
         self._stop.set()

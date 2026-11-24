@@ -101,6 +101,62 @@ def _release_memory(old_est: Any = None) -> None:
             pass
 
 
+def _swap_pose_estimator(pose_worker: Any, new_est: Any) -> None:
+    """Thread-safely swap pose_worker's estimator and release the old instance."""
+    if hasattr(pose_worker, "swap_estimator"):
+        old_est = pose_worker.swap_estimator(new_est)
+    else:
+        old_est = pose_worker.estimator
+        pose_worker.estimator = new_est
+    _release_memory(old_est)
+
+
+def _build_estimator(cfg: Any, baked_decoder: bool | None = None) -> Any:
+    """Instantiate the configured pose/mesh estimator (blocking; call via asyncio.to_thread)."""
+    detector = cfg.pose.detector
+    device = cfg.pose.device
+    if detector == "multihmr":
+        from mlbodytracking.pose.multihmr import MultiHMRDetector
+        return MultiHMRDetector(
+            engine=cfg.pose.detector_engine,
+            variant=cfg.pose.mhmr_variant,
+            fov_deg=cfg.solve.fov_deg,
+            device=device,
+            overlay=vars(cfg.overlay),
+        )
+    if detector == "instanthmr":
+        from mlbodytracking.pose.instanthmr import InstantHMRDetector
+        return InstantHMRDetector(
+            device=device if device.startswith("cuda") else "cuda:0",
+            fov_deg=cfg.solve.fov_deg,
+            fit=cfg.pose.ihmr_fit,
+            det_model_path=cfg.pose.det_model_path,
+            det_frequency=cfg.pose.det_frequency,
+            det_precision=cfg.pose.det_precision,
+            det_cadence_mode=cfg.pose.det_cadence_mode,
+            det_interval_s=cfg.pose.det_interval_s,
+            det_score_thr=cfg.pose.det_score_thr,
+            overlay=vars(cfg.overlay),
+        )
+    from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
+    pose_path, used = resolve_precision(cfg.pose.model_path, cfg.pose.model_precision)
+    trt_path = cfg.pose.model_path if os.path.exists(cfg.pose.model_path) else pose_path
+    return RTMW3D(
+        model_path=pose_path,
+        det_model_path=cfg.pose.det_model_path or None,
+        det_frequency=cfg.pose.det_frequency,
+        device=device,
+        kpt_thr=cfg.pose.kpt_thr,
+        motion_gate_enabled=cfg.pose.motion_gate_enabled,
+        motion_gate_frac=cfg.pose.motion_gate_frac,
+        motion_gate_force=cfg.pose.motion_gate_force,
+        precision=used,
+        engine=cfg.pose.engine,
+        trt_model_path=trt_path,
+        baked_decoder=cfg.pose.baked_decoder if baked_decoder is None else baked_decoder,
+    )
+
+
 @router.post("/api/config/device")
 async def config_device(request: Request):
     """Hot-swap the active inference device (e.g. cuda:0 vs cuda:1)."""
@@ -152,59 +208,9 @@ async def config_device(request: Request):
         }
 
     # Hot-swap active estimator to the new device
-    detector = cfg.pose.detector
     try:
-        if detector == "multihmr":
-            from mlbodytracking.pose.multihmr import MultiHMRDetector
-            est = await asyncio.to_thread(
-                MultiHMRDetector,
-                engine=cfg.pose.detector_engine,
-                variant=cfg.pose.mhmr_variant,
-                fov_deg=cfg.solve.fov_deg,
-                device=device,
-                overlay=vars(cfg.overlay),
-            )
-        elif detector == "instanthmr":
-            from mlbodytracking.pose.instanthmr import InstantHMRDetector
-
-            def build_ihmr():
-                return InstantHMRDetector(
-                    device=device if device.startswith("cuda") else "cuda:0",
-                    fov_deg=cfg.solve.fov_deg,
-                    fit=cfg.pose.ihmr_fit,
-                    det_model_path=cfg.pose.det_model_path,
-                    det_frequency=cfg.pose.det_frequency,
-                    det_precision=cfg.pose.det_precision,
-                    det_cadence_mode=cfg.pose.det_cadence_mode,
-                    det_interval_s=cfg.pose.det_interval_s,
-                    det_score_thr=cfg.pose.det_score_thr,
-                    overlay=vars(cfg.overlay),
-                )
-            est = await asyncio.to_thread(build_ihmr)
-        else:
-            from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
-            pose_path, used = resolve_precision(cfg.pose.model_path, cfg.pose.model_precision)
-
-            def build_rtmw3d():
-                return RTMW3D(
-                    model_path=pose_path,
-                    det_model_path=cfg.pose.det_model_path or None,
-                    det_frequency=cfg.pose.det_frequency,
-                    device=device,
-                    kpt_thr=cfg.pose.kpt_thr,
-                    motion_gate_enabled=cfg.pose.motion_gate_enabled,
-                    motion_gate_frac=cfg.pose.motion_gate_frac,
-                    motion_gate_force=cfg.pose.motion_gate_force,
-                    precision=used,
-                    engine=cfg.pose.engine,
-                    trt_model_path=cfg.pose.model_path,
-                    baked_decoder=cfg.pose.baked_decoder,
-                )
-            est = await asyncio.to_thread(build_rtmw3d)
-
-        old_est = pose_worker.estimator
-        pose_worker.estimator = est
-        _release_memory(old_est)
+        est = await asyncio.to_thread(_build_estimator, cfg)
+        _swap_pose_estimator(pose_worker, est)
     except Exception as e:
         log.exception("Failed to hot-swap inference device to %s", device)
         return JSONResponse({"error": f"Failed to switch device to {device}: {e}"}, status_code=502)
@@ -225,7 +231,7 @@ async def config_device(request: Request):
 async def config_detector(request: Request):
     """Switch the frame detector live (rtmw3d | multihmr | instanthmr)."""
     from mlbodytracking.capabilities import DETECTOR_ENGINES, MESH_DETECTORS
-    from mlbodytracking.pose.multihmr import MHMR_VARIANTS, MultiHMRDetector
+    from mlbodytracking.pose.multihmr import MHMR_VARIANTS
     from mlbodytracking.solve.strategies import build_solver
 
     body = await request.json()
@@ -299,51 +305,11 @@ async def config_detector(request: Request):
         }
 
     try:
-        if detector == "multihmr":
-            est = await asyncio.to_thread(MultiHMRDetector, engine=engine,
-                                          variant=variant,
-                                          fov_deg=cfg.solve.fov_deg,
-                                          device=cfg.pose.device)
-        elif detector == "instanthmr":
-            from mlbodytracking.pose.instanthmr import InstantHMRDetector
-
-            def build_ihmr():
-                return InstantHMRDetector(
-                    device=cfg.pose.device if cfg.pose.device.startswith("cuda") else "cuda:0",
-                    fov_deg=cfg.solve.fov_deg,
-                    fit=cfg.pose.ihmr_fit,
-                    det_model_path=cfg.pose.det_model_path,
-                    det_frequency=cfg.pose.det_frequency,
-                    det_precision=cfg.pose.det_precision,
-                    det_cadence_mode=cfg.pose.det_cadence_mode,
-                    det_interval_s=cfg.pose.det_interval_s,
-                    det_score_thr=cfg.pose.det_score_thr,
-                    overlay=vars(cfg.overlay))
-            est = await asyncio.to_thread(build_ihmr)
-        else:
-            from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
-            pose_path, used = resolve_precision(cfg.pose.model_path,
-                                                cfg.pose.model_precision)
-
-            def build_det():
-                return RTMW3D(
-                    model_path=pose_path,
-                    det_model_path=cfg.pose.det_model_path or None,
-                    det_frequency=cfg.pose.det_frequency,
-                    device=cfg.pose.device, kpt_thr=cfg.pose.kpt_thr,
-                    motion_gate_enabled=cfg.pose.motion_gate_enabled,
-                    motion_gate_frac=cfg.pose.motion_gate_frac,
-                    motion_gate_force=cfg.pose.motion_gate_force,
-                    precision=used, engine=cfg.pose.engine,
-                    trt_model_path=cfg.pose.model_path,
-                    baked_decoder=cfg.pose.baked_decoder)
-            est = await asyncio.to_thread(build_det)
+        est = await asyncio.to_thread(_build_estimator, cfg)
     except Exception as e:
         return JSONResponse({"error": str(e)[:300]}, status_code=502)
 
-    old_est = pose_worker.estimator
-    pose_worker.estimator = est
-    _release_memory(old_est)
+    _swap_pose_estimator(pose_worker, est)
 
     need = "mesh" if detector in MESH_DETECTORS else None
     active_solver = get_solver(request.app.state)
@@ -459,7 +425,7 @@ async def config_model(request: Request):
                 status_code=400)
         cfg.pose.engine = engine
 
-    from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
+    from mlbodytracking.pose.rtmw3d import resolve_precision
     pose_path, used = resolve_precision(cfg.pose.model_path, cfg.pose.model_precision)
     det_path = cfg.pose.det_model_path or None
     trt_path = cfg.pose.model_path if os.path.exists(cfg.pose.model_path) else pose_path
@@ -481,26 +447,13 @@ async def config_model(request: Request):
                      "model applies when you switch back to rtmw3d")
         }
 
-    def build():
-        return RTMW3D(
-            model_path=pose_path, det_model_path=det_path,
-            det_frequency=cfg.pose.det_frequency, device=cfg.pose.device,
-            kpt_thr=cfg.pose.kpt_thr,
-            motion_gate_enabled=cfg.pose.motion_gate_enabled,
-            motion_gate_frac=cfg.pose.motion_gate_frac,
-            motion_gate_force=cfg.pose.motion_gate_force,
-            precision=used, engine=cfg.pose.engine,
-            trt_model_path=trt_path,
-            baked_decoder=bool((body or {}).get("baked_decoder", cfg.pose.baked_decoder)))
-
+    baked_arg = bool((body or {}).get("baked_decoder", cfg.pose.baked_decoder))
     try:
-        est = await asyncio.to_thread(build)
+        est = await asyncio.to_thread(_build_estimator, cfg, baked_decoder=baked_arg)
     except Exception as e:
         return JSONResponse({"error": str(e)[:300]}, status_code=502)
 
-    old_est = pose_worker.estimator
-    pose_worker.estimator = est
-    _release_memory(old_est)
+    _swap_pose_estimator(pose_worker, est)
     cfg.save()
     return {
         "saved": True, "precision": used, "engine": est.engine,

@@ -123,3 +123,13 @@ def test_high_rate_emitter_lifecycle():
     time.sleep(0.08)  # at 100 Hz, ~6-8 packets
     emitter.stop()
     assert sender.sent_count >= 3
+
+
+def test_motion_engine_resets_after_long_gap():
+    engine = MotionEngine(predict_method="linear_ema", interp_method="hermite_slerp", predict_ms=50.0)
+    engine.update_observation([_make_pose("hip", 0.0, 1.0, 0.0)], t=10.0)
+    engine.update_observation([_make_pose("hip", 0.2, 1.0, 0.0)], t=10.1)
+    # Gap > 1.0s: person re-acquired at x=1.5 should not extrapolate from old x=0.2 velocity
+    engine.update_observation([_make_pose("hip", 1.5, 1.0, 0.0)], t=12.0)
+    sampled = engine.sample(t=12.01)
+    assert abs(sampled[0].position[0] - 1.5) < 1e-6
