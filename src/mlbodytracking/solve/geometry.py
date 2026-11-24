@@ -112,9 +112,13 @@ def draw_floor_geometry(img: np.ndarray | None, solver,
     size_m = float(ov["cam_anchor_size_cm"]) / 100.0
 
     if ov["cam_anchor_style"] == "axes":
-        # floor axes at the anchor: forward (long, arrowed), right, up
-        vf = floor_pt(anchor + size_m * 2)
-        vr = floor_pt(anchor, x=size_m)
+        # floor axes at the anchor: forward (long, arrowed), right, up — rotated
+        # by -yaw_offset_deg so forward reflects the calibrated person heading
+        yaw_rad = math.radians(float(getattr(solver, "yaw_offset_deg", 0.0) or 0.0))
+        c_y, s_y = math.cos(yaw_rad), math.sin(yaw_rad)
+        f_len = size_m * 2
+        vf = floor_pt(anchor + c_y * f_len, x=-s_y * f_len)
+        vr = floor_pt(anchor + s_y * size_m, x=c_y * size_m)
         up = world_to_pixel(0, -h_cam + size_m, anchor, fw, fh, fx, fx, pitch, roll)
         w = f_w + 1
         if vf:

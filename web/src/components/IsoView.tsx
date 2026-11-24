@@ -263,11 +263,13 @@ export function IsoView({
     ctx.beginPath(); ctx.moveTo(fg[0], fg[1]); ctx.lineTo(fa[0], fa[1]); ctx.stroke();
     ctx.setLineDash([]);
     if (anchorStyle === "axes") {
-      // right / forward / up axes at the anchor (forward is longest)
+      // right / forward / up axes at the anchor, rotated into the camera frame
+      // by -YAW so forward reflects the calibrated "person forward" direction.
       const aLen = ((overlay?.iso_anchor_size_cm ?? 15) / 100) * 2.2;
-      const dir = proj(0, 0, ANCHOR_M + aLen);
-      const rgt = proj(aLen / 2.2, 0, ANCHOR_M);
-      const up = proj(0, aLen / 2.2, ANCHOR_M);
+      const rLen = aLen / 2.2;
+      const dir = proj(-s * aLen, 0, ANCHOR_M + c * aLen);
+      const rgt = proj(c * rLen, 0, ANCHOR_M + s * rLen);
+      const up = proj(0, rLen, ANCHOR_M);
       ctx.strokeStyle = anchorColor;
       ctx.lineWidth = floorW + 1;
       ctx.beginPath(); ctx.moveTo(fa[0], fa[1]); ctx.lineTo(dir[0], dir[1]); ctx.stroke();
