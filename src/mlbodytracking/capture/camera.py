@@ -26,11 +26,18 @@ class Camera:
 
     def __init__(self, index: int = 0, width: int = 1280, height: int = 720,
                  dshow: bool = True, reconnect_s: float = 2.0,
-                 mirror_input: bool = False):
+                 mirror_input: bool = False, rotate_deg: int = 0,
+                 autofocus: bool = True, focus: float | None = None,
+                 fourcc: str = "MJPG", target_fps: int = 30):
         self.index = index
         self.width = width
         self.height = height
         self.mirror_input = mirror_input   # horizontal flip, toggles live
+        self.rotate_deg = int(rotate_deg) % 360
+        self.autofocus = bool(autofocus)
+        self.focus = focus
+        self.fourcc = (fourcc or "").strip().upper()
+        self.target_fps = int(target_fps) if target_fps else 0
         self._backend = cv2.CAP_DSHOW if (dshow and os.name == "nt") else cv2.CAP_ANY
         self._reconnect_s = reconnect_s
         self._reopen = False
@@ -42,7 +49,7 @@ class Camera:
         self._frame = None
         self._ts = 0.0
         self._grab_ts: deque[float] = deque(maxlen=60)
-        self._thread = threading.Thread(target=self._loop, name="camera", daemon=True)
+        self._thread = threading.Thread(target=self._loop, name=f"camera-{index}", daemon=True)
         self._thread.start()
 
     def _open(self) -> bool:
@@ -50,14 +57,41 @@ class Camera:
         if not cap.isOpened():
             cap.release()
             return False
+        if len(self.fourcc) == 4:
+            try:
+                cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*self.fourcc))
+            except Exception:
+                pass
         if self.width:
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
         if self.height:
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+        if self.target_fps > 0:
+            cap.set(cv2.CAP_PROP_FPS, self.target_fps)
         if self._backend == cv2.CAP_DSHOW:
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        try:
+            cap.set(cv2.CAP_PROP_AUTOFOCUS, 1.0 if self.autofocus else 0.0)
+            if not self.autofocus and self.focus is not None:
+                cap.set(cv2.CAP_PROP_FOCUS, float(self.focus))
+        except Exception:
+            pass
         self._cap = cap
         return True
+
+    def set_autofocus(self, enabled: bool, focus: float | None = None) -> None:
+        """Toggle webcam autofocus (or lock manual focus) live."""
+        self.autofocus = bool(enabled)
+        if focus is not None:
+            self.focus = float(focus)
+        cap = self._cap
+        if cap is not None:
+            try:
+                cap.set(cv2.CAP_PROP_AUTOFOCUS, 1.0 if self.autofocus else 0.0)
+                if not self.autofocus and self.focus is not None:
+                    cap.set(cv2.CAP_PROP_FOCUS, float(self.focus))
+            except Exception:
+                pass
 
     def apply_resolution(self, width: int, height: int) -> None:
         """Request a new capture size; the capture is reopened live. The
@@ -90,6 +124,13 @@ class Camera:
                 self._cap.release()
                 self._cap = None
                 continue
+            rot = self.rotate_deg
+            if rot == 90:
+                frame = cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
+            elif rot == 180:
+                frame = cv2.rotate(frame, cv2.ROTATE_180)
+            elif rot == 270:
+                frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
             if self.mirror_input:
                 frame = cv2.flip(frame, 1)
             self._actual = (frame.shape[1], frame.shape[0])

@@ -29,6 +29,35 @@ class CameraConfig:
     # force CAP_DSHOW on Windows: MSMF gets no frames from OBS Virtual Camera
     dshow: bool = True
     mirror_input: bool = False     # horizontal flip, fixes mirrored video feeds
+    rotate_deg: int = 0            # 0 | 90 | 180 | 270 (for vertical portrait mounting)
+    autofocus: bool = True         # False locks focus via CAP_PROP_AUTOFOCUS=0
+    focus: float | None = None     # manual focus value when autofocus=False
+    fourcc: str = "MJPG"           # MJPG keeps USB 2.0 bandwidth low for dual cameras
+    fps: int = 30
+
+
+@dataclass
+class SecondaryCameraConfig:
+    """Optional second camera for dual-camera 3D triangulation."""
+    enabled: bool = False
+    type: str = "opencv"           # opencv | scrcpy
+    index: int = 1
+    width: int = 1280
+    height: int = 720
+    dshow: bool = True
+    mirror_input: bool = False
+    rotate_deg: int = 0
+    autofocus: bool = False
+    focus: float | None = None
+    fourcc: str = "MJPG"
+    fps: int = 30
+    fov_deg: float = 80.0
+    pitch_deg: float = 0.0
+    roll_deg: float = 0.0
+    height_m: float = 2.5
+    # Camera-to-floor-marker extrinsics (from ArUco multi-cam calibration)
+    rvec: list[float] = field(default_factory=list)
+    tvec: list[float] = field(default_factory=list)
 
 
 @dataclass
@@ -260,6 +289,7 @@ class OverlayConfig:
 @dataclass
 class AppConfig:
     camera: CameraConfig = field(default_factory=CameraConfig)
+    secondary_camera: SecondaryCameraConfig = field(default_factory=SecondaryCameraConfig)
     source: SourceConfig = field(default_factory=SourceConfig)
     pose: PoseConfig = field(default_factory=PoseConfig)
     solve: SolveConfig = field(default_factory=SolveConfig)
@@ -300,6 +330,7 @@ class AppConfig:
                 return type(obj)(**{**asdict(obj), **saved})
 
             cfg.camera = merge("camera", cfg.camera)
+            cfg.secondary_camera = merge("secondary_camera", cfg.secondary_camera)
             cfg.source = merge("source", cfg.source)
             cfg.pose = merge("pose", cfg.pose)
             cfg.solve = merge("solve", cfg.solve)

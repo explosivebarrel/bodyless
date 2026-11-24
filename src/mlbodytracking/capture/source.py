@@ -32,7 +32,12 @@ def build_source(config) -> object:
                   width=config.camera.width,
                   height=config.camera.height,
                   dshow=config.camera.dshow,
-                  mirror_input=config.camera.mirror_input)
+                  mirror_input=config.camera.mirror_input,
+                  rotate_deg=getattr(config.camera, "rotate_deg", 0),
+                  autofocus=getattr(config.camera, "autofocus", True),
+                  focus=getattr(config.camera, "focus", None),
+                  fourcc=getattr(config.camera, "fourcc", "MJPG"),
+                  target_fps=getattr(config.camera, "fps", 30))
 
 
 class SourceHub:
@@ -100,6 +105,19 @@ class SourceHub:
     @mirror_input.setter
     def mirror_input(self, v: bool) -> None:
         self._source.mirror_input = v
+
+    @property
+    def rotate_deg(self) -> int:
+        return int(getattr(self._source, "rotate_deg", 0))
+
+    @rotate_deg.setter
+    def rotate_deg(self, v: int) -> None:
+        if hasattr(self._source, "rotate_deg"):
+            self._source.rotate_deg = int(v) % 360
+
+    def set_autofocus(self, enabled: bool, focus: float | None = None) -> None:
+        if hasattr(self._source, "set_autofocus"):
+            self._source.set_autofocus(enabled, focus)
 
     @property
     def index(self):
