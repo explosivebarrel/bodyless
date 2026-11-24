@@ -180,6 +180,10 @@ class Pipeline:
                     osc_ms = e_stats.get("osc_ms")
                 if e_stats.get("slimevr_ms") is not None:
                     slimevr_ms = e_stats.get("slimevr_ms")
+                if motion_engine is not None and predict_ms > 0:
+                    preview_trackers = motion_engine.sample(time.time())
+                    if preview_trackers:
+                        trackers = preview_trackers
             else:
                 if self.predictor is not None and predict_ms > 0:
                     trackers = self.predictor.apply(trackers, now, predict_ms)

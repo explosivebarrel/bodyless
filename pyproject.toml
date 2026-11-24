@@ -35,3 +35,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 pythonpath = [".", "src"]
+filterwarnings = [
+    "ignore:.*Gimbal lock detected.*:UserWarning",
+    "ignore:.*Using `httpx` with `starlette.testclient`.*:DeprecationWarning",
+]
