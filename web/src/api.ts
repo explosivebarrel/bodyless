@@ -453,6 +453,15 @@ export const api = {
   calibScale: () => post<{ error?: string; scale?: number }>("/api/calib/scale"),
   calibYaw: () => post<{ error?: string; yaw_deg?: number }>("/api/calib/yaw"),
   calibReset: () => post<{ error?: string }>("/api/calib/reset"),
+  calibCameraAuto: (body?: { mode?: "auto" | "aruco" | "verticals"; marker_size_cm?: number; apply?: boolean }) =>
+    postJson<{
+      method?: string;
+      pitch_deg?: number;
+      roll_deg?: number;
+      camera_height_m?: number;
+      marker_dist_m?: number;
+      error?: string;
+    }>("/api/calib/camera_auto", body ?? {}),
   filterApply: (patch: Record<string, unknown>) =>
     postJson<{ applied: Record<string, unknown> }>("/api/config/filter", patch),
   detectorApply: (

@@ -102,7 +102,7 @@ export function CameraPanel({
         <button onClick={switchSource} disabled={busy || picked === null}>
           {busy ? "…" : "Switch"}
         </button>
-        {active === "scrcpy" && (
+        {active === "scrcpy" ? (
           <>
             <button onClick={() => setShowPhone(true)}>Configure phone…</button>
             <button onClick={readTilt} disabled={tiltBusy}
@@ -110,6 +110,29 @@ export function CameraPanel({
               {tiltBusy ? "…" : "📐 Read tilt"}
             </button>
           </>
+        ) : (
+          <button
+            disabled={tiltBusy}
+            onClick={async () => {
+              setTiltBusy(true);
+              try {
+                const r = await api.calibCameraAuto({ mode: "auto", marker_size_cm: 16, apply: true });
+                if (r.error) toast(r.error, "error");
+                else toast(
+                  `CV (${r.method}): pitch ${r.pitch_deg}°, roll ${r.roll_deg}°`
+                  + (r.camera_height_m != null ? `, height ${r.camera_height_m}m` : ""),
+                  "ok"
+                );
+              } catch (e) {
+                toast(String(e), "error");
+              } finally {
+                setTiltBusy(false);
+              }
+            }}
+            title="Автоматически определить pitch/roll вебкамеры (по ArUco-маркеру на полу или вертикалям комнаты)"
+          >
+            {tiltBusy ? "…" : "📐 Auto-tilt (CV)"}
+          </button>
         )}
       </div>
 

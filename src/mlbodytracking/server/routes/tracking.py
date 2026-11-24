@@ -99,6 +99,73 @@ async def calib_fov(request: Request, distance_m: float = 0.0):
     return res
 
 
+@router.get("/api/calib/aruco_marker.png")
+async def calib_aruco_marker(marker_id: int = 0):
+    """Printable ArUco floor marker (DICT_4X4_50) for optical camera calibration."""
+    from fastapi.responses import Response
+    from mlbodytracking.solve.cam_calib import generate_aruco_sheet_png
+    png = generate_aruco_sheet_png(marker_id=max(0, min(49, int(marker_id))))
+    return Response(content=png, media_type="image/png")
+
+
+@router.post("/api/calib/camera_auto")
+async def calib_camera_auto(request: Request):
+    """Auto-calibrate webcam pitch, roll (and height via ArUco) from the current frame."""
+    from mlbodytracking.solve.cam_calib import (
+        calibrate_from_aruco_floor,
+        calibrate_from_verticals,
+    )
+    camera = get_camera(request.app.state)
+    solver = get_solver(request.app.state)
+    cfg_app = get_config(request.app.state)
+    if camera is None:
+        return JSONResponse({"error": "no camera"}, status_code=503)
+
+    frame, _ = camera.latest()
+    if frame is None:
+        return JSONResponse({"error": "no camera frame yet"}, status_code=409)
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body = body or {}
+    mode = str(body.get("mode", "auto")).strip().lower()
+    marker_size_cm = float(body.get("marker_size_cm", 16.0))
+    apply_res = bool(body.get("apply", True))
+
+    fov_deg = float(getattr(solver, "fov_deg", None) or (cfg_app.solve.fov_deg if cfg_app else 100.0))
+    hint_roll = float(getattr(solver, "camera_roll_deg", 0.0) or (cfg_app.solve.camera_roll_deg if cfg_app else 0.0))
+
+    res: dict = {"error": "unknown mode"}
+    if mode in ("aruco", "auto"):
+        res = calibrate_from_aruco_floor(frame, fov_deg=fov_deg, marker_size_m=marker_size_cm / 100.0)
+        if "error" in res and mode == "auto":
+            res_v = calibrate_from_verticals(frame, fov_deg=fov_deg, hint_roll_deg=hint_roll)
+            if "error" not in res_v:
+                res = res_v
+    elif mode == "verticals":
+        res = calibrate_from_verticals(frame, fov_deg=fov_deg, hint_roll_deg=hint_roll)
+
+    if "error" in res:
+        return JSONResponse(res, status_code=409)
+
+    if apply_res:
+        if cfg_app is not None:
+            cfg_app.solve.camera_pitch_deg = float(res["pitch_deg"])
+            cfg_app.solve.camera_roll_deg = float(res["roll_deg"])
+            if "camera_height_m" in res:
+                cfg_app.solve.camera_height_m = float(res["camera_height_m"])
+            cfg_app.save()
+        if solver is not None:
+            solver.camera_pitch_deg = float(res["pitch_deg"])
+            solver.camera_roll_deg = float(res["roll_deg"])
+            if "camera_height_m" in res:
+                solver.camera_height_m = float(res["camera_height_m"])
+        res["applied"] = True
+    return res
+
+
 @router.post("/api/anthro/measure")
 async def anthro_measure(request: Request):
     solver = get_solver(request.app.state)

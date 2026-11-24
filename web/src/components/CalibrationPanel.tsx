@@ -58,6 +58,7 @@ export function CalibrationPanel({
   const [kinZPriorIn, setKinZPriorIn] = useState("");
   const [kinFlipIn, setKinFlipIn] = useState("");
   const [fovDist, setFovDist] = useState("");
+  const [markerCm, setMarkerCm] = useState("16");
 
   const act = (fn: () => Promise<unknown>, okMsg?: (r: unknown) => string) =>
     fn()
@@ -230,6 +231,36 @@ export function CalibrationPanel({
         <input className="num" value={roll}
                placeholder={rollDeg != null ? String(rollDeg) : "0"}
                onChange={(e) => setRoll(e.target.value)} />
+      </div>
+      <div className="row">
+        <button
+          onClick={() => {
+            const cm = parseFloat(markerCm) || 16;
+            act(
+              () => api.calibCameraAuto({ mode: "auto", marker_size_cm: cm, apply: true }),
+              (r) => {
+                const res = r as { method?: string; pitch_deg?: number; roll_deg?: number; camera_height_m?: number };
+                return `Auto-Calib (${res.method}): pitch ${res.pitch_deg}°, roll ${res.roll_deg}°`
+                  + (res.camera_height_m != null ? `, height ${res.camera_height_m}m` : "");
+              },
+            );
+          }}
+          title="Определить pitch, roll (и высоту по ArUco-маркеру) по картинке с камеры без IMU"
+        >
+          📐 Auto-Calibrate (ArUco / Room)
+        </button>
+        <span className="hint">marker cm</span>
+        <input className="num" value={markerCm} onChange={(e) => setMarkerCm(e.target.value)} style={{ width: "3.2rem" }} />
+        <a
+          href="/api/calib/aruco_marker.png"
+          target="_blank"
+          rel="noreferrer"
+          className="chip"
+          style={{ textDecoration: "none" }}
+          title="Открыть/скачать лист с ArUco-маркером (ID 0, 4x4) — положите на пол перед камерой"
+        >
+          ArUco Marker PNG
+        </a>
       </div>
       <div className="row">
         <span className="hint">hip height</span>
