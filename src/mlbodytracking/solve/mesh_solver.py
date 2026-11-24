@@ -262,7 +262,7 @@ class MeshSolver(SolverStrategy):
             if quat is not None:
                 q = R.from_quat(quat) if len(quat) == 4 else R.from_matrix(np.asarray(quat))
                 if self.yaw_offset_deg != 0.0:
-                    q = R.from_euler("y", self.yaw_offset_deg) * q
+                    q = R.from_euler("y", self.yaw_offset_deg, degrees=True) * q
                 quat = q.as_quat()
             return TrackerPose(name, pos, quat)
 

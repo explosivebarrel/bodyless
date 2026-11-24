@@ -286,7 +286,8 @@ class KinematicSolver(SolverStrategy):
             pos = np.array([c * pos[0] + s * pos[2], pos[1],
                             -s * pos[0] + c * pos[2]])
             q = R.from_quat(quat) if len(quat) == 4 else R.from_matrix(np.asarray(quat))
-            q = R.from_euler("y", self.yaw_offset_deg) * q
+            if self.yaw_offset_deg != 0.0:
+                q = R.from_euler("y", self.yaw_offset_deg, degrees=True) * q
             return TrackerPose(name, pos, q.as_quat())
 
         if self.rig_config is not None and self.last_skeleton is not None:

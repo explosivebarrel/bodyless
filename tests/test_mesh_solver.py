@@ -212,3 +212,32 @@ def test_anthro_tpose_zero_slots_fall_back_to_priors():
     assert seg["foot_len"] == round(round(0.152 * 1.80, 4) * scale, 4)
     assert seg["upper_arm"] == round(round(0.186 * 1.80, 4) * scale, 4)
     assert 0.3 < seg["torso_len"] < 0.7
+
+
+def test_yaw_offset_rotates_quats_in_degrees():
+    """Regression: R.from_euler('y', yaw_offset_deg) must use degrees=True, not radians."""
+    from scipy.spatial.transform import Rotation as R
+    from mlbodytracking.solve.contracts import Observation
+    from mlbodytracking.solve.mesh_solver import MeshSolver
+    from mlbodytracking.solve.pipeline import undo_yaw
+
+    wp = np.zeros((133, 3), dtype=float)
+    wp[5] = [0.2, -0.4, 2.5]; wp[6] = [-0.2, -0.4, 2.5]
+    wp[11] = [0.1, 0.1, 2.5]; wp[12] = [-0.1, 0.1, 2.5]
+    wp[13] = [0.1, 0.5, 2.5]; wp[14] = [-0.1, 0.5, 2.5]
+    wp[15] = [0.1, 0.9, 2.5]; wp[16] = [-0.1, 0.9, 2.5]
+    obs = Observation(world_pts=wp, frame_w=1280, frame_h=720)
+
+    s0 = MeshSolver(yaw_offset_deg=0.0, ground_constraint=False)
+    s45 = MeshSolver(yaw_offset_deg=45.0, ground_constraint=False)
+    t0 = {t.name: t for t in s0.solve_obs(obs)}
+    t45 = {t.name: t for t in s45.solve_obs(obs)}
+
+    rel = R.from_quat(t45["hip"].quat_xyzw) * R.from_quat(t0["hip"].quat_xyzw).inv()
+    ang_deg = float(np.degrees(np.linalg.norm(rel.as_rotvec())))
+    assert abs(ang_deg - 45.0) < 1e-3, ang_deg
+
+    # undo_yaw must invert the 45 deg rotation back to t0
+    restored = {t.name: t for t in undo_yaw(list(t45.values()), 45.0, True, True)}
+    diff = R.from_quat(restored["hip"].quat_xyzw) * R.from_quat(t0["hip"].quat_xyzw).inv()
+    assert np.linalg.norm(diff.as_rotvec()) < 1e-5

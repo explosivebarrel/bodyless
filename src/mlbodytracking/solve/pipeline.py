@@ -47,7 +47,7 @@ def undo_yaw(trackers: list, yaw_deg: float,
     """Undo the solver's yaw calibration in a single vectorized pass."""
     if not trackers or yaw_deg == 0.0:
         return trackers
-    inv = Rot.from_euler("y", -yaw_deg)
+    inv = Rot.from_euler("y", -yaw_deg, degrees=True)
     if rotates_quats is None:
         rotates_quats = rotates_position
 

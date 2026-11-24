@@ -301,7 +301,7 @@ def test_undo_yaw_roundtrip():
     foot = TrackerPose("r_foot", np.array([0.3, 0.1, 1.7]),
                        Rot.from_euler("xyz", [10, 20, 30],
                                       degrees=True).as_quat())
-    fwd = Rot.from_euler("y", yaw)
+    fwd = Rot.from_euler("y", yaw, degrees=True)
     mesh = [TrackerPose(hip.name, fwd.apply(hip.position),
                         (fwd * Rot.from_quat(hip.quat_xyzw)).as_quat()),
             TrackerPose(foot.name, fwd.apply(foot.position),

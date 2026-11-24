@@ -445,7 +445,8 @@ class SkeletonSolver:
                         v = v / n * self.max_offset_m
                     p = hip_world + _yaw_rot(v)
                 q = R.from_quat(t.quat_xyzw)
-                q = R.from_euler("y", self.yaw_offset_deg) * q
+                if self.yaw_offset_deg != 0.0:
+                    q = R.from_euler("y", self.yaw_offset_deg, degrees=True) * q
                 out.append(TrackerPose(t.name, p, q.as_quat()))
         else:
             # hips
