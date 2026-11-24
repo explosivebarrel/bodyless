@@ -147,6 +147,9 @@ class Pipeline:
             trackers = self.filters.apply(trackers, now)
         stats["filt_ms"] = round((time.perf_counter() - t_f) * 1000, 2)
 
+        if cfg.solve.mirror_trackers:
+            trackers = [mirror_tracker(t) for t in trackers]
+
         # predictive compensation and motion engine observation feed
         predict_ms = cfg.filt.predict_ms
         t_p = time.perf_counter()
@@ -157,21 +160,6 @@ class Pipeline:
             emitter and getattr(cfg.filt, "interp_enabled", True) and getattr(cfg.filt, "interp_rate_hz", 0) > 0
         )
 
-        if motion_engine is not None:
-            motion_engine.update_observation(trackers, time.time())
-
-        # When high-rate emitter is off, apply predictor synchronously
-        if not is_high_rate and self.predictor is not None:
-            trackers = self.predictor.apply(trackers, now, predict_ms)
-
-        pred_dur = time.perf_counter() - t_p
-        stats["predict_ms"] = predict_ms
-        stats["pred_us"] = round(pred_dur * 1e6, 1)
-        stats["pred_ms"] = round(pred_dur * 1000.0, 2)
-
-        if cfg.solve.mirror_trackers:
-            trackers = [mirror_tracker(t) for t in trackers]
-
         # hard floor only: really garbage frames are not sent; gating on the
         # 133-landmark mean froze the trackers, the body_score floor (14
         # body joints) is the proven variant
@@ -180,6 +168,9 @@ class Pipeline:
         if (stats.get("body_score") or 0.0) < cfg.solve.min_mean_score:
             gate = "low_score"
         else:
+            if motion_engine is not None:
+                motion_engine.update_observation(trackers, time.time())
+
             # If high-rate emitter is active, it handles OSC / SlimeVR at 60-144 Hz
             if is_high_rate and emitter is not None:
                 e_stats = emitter.stats() if hasattr(emitter, "stats") else {}
@@ -190,6 +181,8 @@ class Pipeline:
                 if e_stats.get("slimevr_ms") is not None:
                     slimevr_ms = e_stats.get("slimevr_ms")
             else:
+                if self.predictor is not None and predict_ms > 0:
+                    trackers = self.predictor.apply(trackers, now, predict_ms)
                 if self.sender:
                     # VRChat OSC/legacy calibration has no ankle role: keep the
                     # classic 6-tracker set on this path
@@ -215,6 +208,11 @@ class Pipeline:
                     self.solver.last_metric,
                     cfg.steamvr.hmd_to_neck_offset)
                 steamvr_ms = (time.perf_counter() - t_sv) * 1000
+
+        pred_dur = time.perf_counter() - t_p
+        stats["predict_ms"] = predict_ms
+        stats["pred_us"] = round(pred_dur * 1e6, 1)
+        stats["pred_ms"] = round(pred_dur * 1000.0, 2)
 
         stats["gate"] = gate
         stats["trackers_sent"] = len(trackers) if gate == "sent" else 0

@@ -392,27 +392,36 @@ async def config_outputs(request: Request, osc: bool | None = None, slimevr: boo
         changed["slimevr"] = slimevr
     if not changed:
         return {"osc": cfg_app.osc.enabled, "slimevr": cfg_app.slimevr.enabled, "saved": False}
+    emitter = runtime.get("emitter") if runtime else None
     if "osc" in changed:
         if osc:
             from mlbodytracking.output.osc import OSCTrackerSender
             sender = OSCTrackerSender(cfg_app.osc.ip, cfg_app.osc.port, send_head=cfg_app.osc.send_head)
             runtime["sender"] = sender
             pipe.sender = sender
+            if emitter is not None:
+                emitter.sender = sender
         else:
             pipe.sender = None
             runtime["sender"] = None
+            if emitter is not None:
+                emitter.sender = None
     if "slimevr" in changed:
         if slimevr:
             from mlbodytracking.output.slimevr import SlimeVRFeeder
             feeder = SlimeVRFeeder(host=cfg_app.slimevr.host, port=cfg_app.slimevr.port, mac=cfg_app.slimevr.mac)
             runtime["slimevr"] = feeder
             pipe.slimevr = feeder
+            if emitter is not None:
+                emitter.slimevr = feeder
         else:
             old = runtime.get("slimevr")
             if old is not None and hasattr(old, "close"):
                 old.close()
             pipe.slimevr = None
             runtime["slimevr"] = None
+            if emitter is not None:
+                emitter.slimevr = None
     cfg_app.save()
     return {"osc": cfg_app.osc.enabled, "slimevr": cfg_app.slimevr.enabled, "saved": True}
 

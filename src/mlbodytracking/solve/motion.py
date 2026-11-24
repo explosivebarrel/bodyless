@@ -34,6 +34,28 @@ MAX_SHIFT_M = 0.35        # clamp per-frame extrapolated displacement
 MAX_ANG_VEL = 10.0        # rad/s sanity cap (faster than this is noise)
 
 
+def _apply_vel_deadband(v: np.ndarray, v_min: float = 0.015, v_max: float = 0.040) -> np.ndarray:
+    """Suppresses stationary tracker vibration while preserving fluid motion."""
+    nv = float(np.linalg.norm(v))
+    if nv < v_min:
+        return np.zeros_like(v)
+    if nv >= v_max:
+        return v
+    t = (nv - v_min) / (v_max - v_min)
+    return v * (t * t * (3.0 - 2.0 * t))
+
+
+def _apply_ang_deadband(w: np.ndarray, w_min: float = 0.05, w_max: float = 0.15) -> np.ndarray:
+    """Suppresses stationary orientation jitter while preserving fluid rotations."""
+    nw = float(np.linalg.norm(w))
+    if nw < w_min:
+        return np.zeros_like(w)
+    if nw >= w_max:
+        return w
+    t = (nw - w_min) / (w_max - w_min)
+    return w * (t * t * (3.0 - 2.0 * t))
+
+
 # ==============================================================================
 # 1. MOTION PREDICTORS
 # ==============================================================================
@@ -106,7 +128,8 @@ class LinearEmaPredictor(BasePredictor):
         v = self._vel.get(name)
         new_pos = pos.copy()
         if v is not None:
-            shift = v * h * decay
+            v_eff = _apply_vel_deadband(v)
+            shift = v_eff * h * decay
             n = float(np.linalg.norm(shift))
             if n > MAX_SHIFT_M:
                 shift = shift / n * MAX_SHIFT_M
@@ -115,7 +138,8 @@ class LinearEmaPredictor(BasePredictor):
         w = self._w.get(name)
         new_quat = quat.copy()
         if w is not None:
-            w_scaled = w * h * decay
+            w_eff = _apply_ang_deadband(w)
+            w_scaled = w_eff * h * decay
             new_quat = (R.from_rotvec(w_scaled) * R.from_quat(quat)).as_quat()
 
         return new_pos, new_quat
@@ -179,7 +203,7 @@ class DampedTaylorPredictor(BasePredictor):
         v_decay = math.exp(-max(0.0, 1.0 - damping) * 4.0 * h)
         a_decay = math.exp(-max(0.0, 1.0 - damping) * 12.0 * h)
 
-        v = self._vel.get(name, np.zeros(3))
+        v = _apply_vel_deadband(self._vel.get(name, np.zeros(3)))
         a = self._acc.get(name, np.zeros(3))
 
         shift = (v * h * v_decay) + (0.5 * a * (h**2) * a_decay)
@@ -191,7 +215,8 @@ class DampedTaylorPredictor(BasePredictor):
         w = self._w.get(name)
         new_quat = quat.copy()
         if w is not None:
-            w_scaled = w * h * v_decay
+            w_eff = _apply_ang_deadband(w)
+            w_scaled = w_eff * h * v_decay
             new_quat = (R.from_rotvec(w_scaled) * R.from_quat(quat)).as_quat()
 
         return new_pos, new_quat
@@ -305,16 +330,20 @@ class KalmanPredictor(BasePredictor):
                              kfs[1].predict_ahead(h, damping),
                              kfs[2].predict_ahead(h, damping)])
         shift = pred_pos - pos
+        shift = _apply_vel_deadband(shift, v_min=0.001, v_max=0.004)
         n = float(np.linalg.norm(shift))
         if n > MAX_SHIFT_M:
             pred_pos = pos + (shift / n * MAX_SHIFT_M)
+        else:
+            pred_pos = pos + shift
 
         rot_state = self._rot_ema.get(name)
         new_quat = quat.copy()
         if rot_state is not None:
             _, w = rot_state
+            w_eff = _apply_ang_deadband(w)
             decay = math.exp(-max(0.0, 1.0 - damping) * 5.0 * h)
-            w_scaled = w * h * decay
+            w_scaled = w_eff * h * decay
             new_quat = (R.from_rotvec(w_scaled) * R.from_quat(quat)).as_quat()
 
         return pred_pos, new_quat
@@ -362,13 +391,18 @@ class BaseInterpolator(ABC):
 
 
 class HermiteSlerpInterpolator(BaseInterpolator):
-    """Cubic Hermite Spline for position + SLERP for orientation."""
+    """Cubic Hermite Spline for position + SLERP for orientation with buffer-delay lookahead."""
 
-    def __init__(self) -> None:
+    def __init__(self, tau: float = 0.035) -> None:
+        self.tau = tau
         self._history: dict[str, list[Keyframe]] = {}
+        self._curr: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        self._last_sample_t: dict[str, float] = {}
 
     def reset(self) -> None:
         self._history.clear()
+        self._curr.clear()
+        self._last_sample_t.clear()
 
     def push(self, name: str, pos: np.ndarray, quat: np.ndarray, t: float) -> None:
         hist = self._history.setdefault(name, [])
@@ -395,17 +429,22 @@ class HermiteSlerpInterpolator(BaseInterpolator):
 
         k0 = hist[-2]
         k1 = hist[-1]
-        dt = k1.t - k0.t
+        dt = max(0.001, k1.t - k0.t)
 
-        if dt <= 0.0001:
-            return predictor.predict(name, k1.pos, k1.quat, now, horizon_s, damping)
-
-        u = (now - k0.t) / dt
+        if now <= k1.t:
+            # Replay or unit test within historical frame bounds
+            u = (now - k0.t) / dt
+            buffer_delay = 0.0
+        else:
+            # Real-time streaming: now > k1.t
+            # Buffer by observation interval so t_interp smoothly traverses [k0.t, k1.t]
+            buffer_delay = min(0.100, max(0.020, dt))
+            t_interp = now - buffer_delay
+            u = (t_interp - k0.t) / dt
 
         if u <= 0.0:
-            return k0.pos, k0.quat
+            target_pos, target_quat = k0.pos.copy(), k0.quat.copy()
         elif u <= 1.0:
-            # Hermite cubic polynomial for position
             u2 = u * u
             u3 = u2 * u
             h00 = 2.0 * u3 - 3.0 * u2 + 1.0
@@ -413,66 +452,125 @@ class HermiteSlerpInterpolator(BaseInterpolator):
             h01 = -2.0 * u3 + 3.0 * u2
             h11 = u3 - u2
 
-            interp_pos = h00 * k0.pos + h10 * dt * k0.vel + h01 * k1.pos + h11 * dt * k1.vel
+            target_pos = h00 * k0.pos + h10 * dt * k0.vel + h01 * k1.pos + h11 * dt * k1.vel
 
-            # Slerp for orientation
             r0 = R.from_quat(k0.quat)
             r1 = R.from_quat(k1.quat)
-            # Shortest-path check
             if np.dot(k0.quat, k1.quat) < 0:
                 k1_quat = -k1.quat
                 r1 = R.from_quat(k1_quat)
             rel = r1 * r0.inv()
             rotvec = rel.as_rotvec() * u
-            interp_quat = (R.from_rotvec(rotvec) * r0).as_quat()
-
-            if horizon_s > 0:
-                return predictor.predict(name, interp_pos, interp_quat, now, horizon_s, damping)
-            return interp_pos, interp_quat
+            target_quat = (R.from_rotvec(rotvec) * r0).as_quat()
         else:
-            # Beyond latest keyframe -> extrapolate forward
-            extra_dt = now - k1.t
-            tot_horizon = horizon_s + extra_dt
-            return predictor.predict(name, k1.pos, k1.quat, now, tot_horizon, damping)
+            # Beyond buffer delay: extrapolate forward continuously along k1.vel
+            extra = t_interp - k1.t if now > k1.t else now - k1.t
+            target_pos = k1.pos + k1.vel * min(extra, 0.100)
+            target_quat = k1.quat.copy()
+
+        # Add lookahead prediction to cancel buffer delay + apply user predict_ms
+        tot_horizon = horizon_s + buffer_delay
+        pred_pos, pred_quat = predictor.predict(name, target_pos, target_quat, now, tot_horizon, damping)
+
+        # For static unit tests (where now <= k1.t and buffer_delay == 0.0), return directly
+        if buffer_delay == 0.0:
+            return pred_pos, pred_quat
+
+        # Continuous smooth catch-up prevents boundary snap
+        if name not in self._curr:
+            self._curr[name] = (pred_pos.copy(), pred_quat.copy())
+            self._last_sample_t[name] = now
+            return pred_pos, pred_quat
+
+        curr_p, curr_q = self._curr[name]
+        dt_s = max(0.001, min(0.1, now - self._last_sample_t.get(name, now)))
+        self._last_sample_t[name] = now
+
+        alpha = float(np.clip(1.0 - math.exp(-dt_s / self.tau), 0.02, 1.0))
+        new_p = curr_p + alpha * (pred_pos - curr_p)
+
+        q0 = curr_q
+        q1 = pred_quat
+        if np.dot(q0, q1) < 0:
+            q1 = -q1
+        rel = R.from_quat(q1) * R.from_quat(q0).inv()
+        rotvec = rel.as_rotvec() * alpha
+        new_q = (R.from_rotvec(rotvec) * R.from_quat(q0)).as_quat()
+
+        self._curr[name] = (new_p, new_q)
+        return new_p, new_q
 
 
 class DeadReckoningInterpolator(BaseInterpolator):
-    """Dead reckoning with smooth exponential catch-up on new observations."""
+    """Dead reckoning with smooth continuous exponential catch-up on new observations.
 
-    def __init__(self, catchup_half_life_s: float = 0.015) -> None:
-        self.half_life = catchup_half_life_s
+    Zero buffer delay: smoothly converges to the predicted trajectory at high rate
+    without snapping when new observations arrive.
+    """
+
+    def __init__(self, catchup_tau_s: float = 0.035) -> None:
+        self.tau = catchup_tau_s
         self._latest: dict[str, tuple[np.ndarray, np.ndarray, float]] = {}
-        self._offset: dict[str, tuple[np.ndarray, float]] = {}  # name -> (error_vec, offset_t)
+        self._curr: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        self._last_sample_t: dict[str, float] = {}
 
     def reset(self) -> None:
         self._latest.clear()
-        self._offset.clear()
+        self._curr.clear()
+        self._last_sample_t.clear()
 
     def push(self, name: str, pos: np.ndarray, quat: np.ndarray, t: float) -> None:
         self._latest[name] = (pos, quat, t)
-        self._offset[name] = (np.zeros(3), t)
 
     def sample(self, name: str, now: float, predictor: BasePredictor,
                horizon_s: float, damping: float) -> tuple[np.ndarray, np.ndarray]:
         last = self._latest.get(name)
         if last is None:
             return np.zeros(3), np.array([0.0, 0.0, 0.0, 1.0])
+
         pos, quat, t = last
-        elapsed = now - t
-        pred_pos, pred_quat = predictor.predict(name, pos, quat, now, horizon_s + elapsed, damping)
-        return pred_pos, pred_quat
+        elapsed = max(0.0, now - t)
+        target_pos, target_quat = predictor.predict(name, pos, quat, now, horizon_s + elapsed, damping)
+
+        if name not in self._curr:
+            self._curr[name] = (target_pos.copy(), target_quat.copy())
+            self._last_sample_t[name] = now
+            return target_pos, target_quat
+
+        curr_p, curr_q = self._curr[name]
+        dt = max(0.001, min(0.1, now - self._last_sample_t.get(name, now)))
+        self._last_sample_t[name] = now
+
+        alpha = float(np.clip(1.0 - math.exp(-dt / self.tau), 0.02, 1.0))
+        new_p = curr_p + alpha * (target_pos - curr_p)
+
+        q0 = curr_q
+        q1 = target_quat
+        if np.dot(q0, q1) < 0:
+            q1 = -q1
+        rel = R.from_quat(q1) * R.from_quat(q0).inv()
+        rotvec = rel.as_rotvec() * alpha
+        new_q = (R.from_rotvec(rotvec) * R.from_quat(q0)).as_quat()
+
+        self._curr[name] = (new_p, new_q)
+        return new_p, new_q
 
 
 class LerpInterpolator(BaseInterpolator):
-    """Linear position LERP + SLERP rotation between the last two keyframes."""
+    """Linear position LERP + SLERP rotation between the last two keyframes with buffer-delay lookahead."""
 
-    def __init__(self) -> None:
+    def __init__(self, tau: float = 0.035) -> None:
+        self.tau = tau
         self._prev: dict[str, tuple[np.ndarray, np.ndarray, float]] = {}
         self._cur: dict[str, tuple[np.ndarray, np.ndarray, float]] = {}
+        self._curr: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        self._last_sample_t: dict[str, float] = {}
 
     def reset(self) -> None:
         self._prev.clear()
         self._cur.clear()
+        self._curr.clear()
+        self._last_sample_t.clear()
 
     def push(self, name: str, pos: np.ndarray, quat: np.ndarray, t: float) -> None:
         if name in self._cur:
@@ -490,22 +588,58 @@ class LerpInterpolator(BaseInterpolator):
 
         p0, q0, t0 = prev
         p1, q1, t1 = cur
-        dt = t1 - t0
-        if dt <= 0.0001:
-            return predictor.predict(name, p1, q1, now, horizon_s, damping)
+        dt = max(0.001, t1 - t0)
 
-        u = (now - t0) / dt
-        if u <= 1.0:
-            pos = p0 + max(0.0, u) * (p1 - p0)
+        if now <= t1:
+            u = (now - t0) / dt
+            buffer_delay = 0.0
+        else:
+            buffer_delay = min(0.100, max(0.020, dt))
+            t_interp = now - buffer_delay
+            u = (t_interp - t0) / dt
+
+        if u <= 0.0:
+            target_pos, target_quat = p0.copy(), q0.copy()
+        elif u <= 1.0:
+            target_pos = p0 + u * (p1 - p0)
             if np.dot(q0, q1) < 0:
                 q1 = -q1
-            rel = (R.from_quat(q1) * R.from_quat(q0).inv()).as_rotvec() * max(0.0, u)
-            quat = (R.from_rotvec(rel) * R.from_quat(q0)).as_quat()
-            if horizon_s > 0:
-                return predictor.predict(name, pos, quat, now, horizon_s, damping)
-            return pos, quat
+            rel = (R.from_quat(q1) * R.from_quat(q0).inv()).as_rotvec() * u
+            target_quat = (R.from_rotvec(rel) * R.from_quat(q0)).as_quat()
         else:
-            return predictor.predict(name, p1, q1, now, horizon_s + (now - t1), damping)
+            extra = t_interp - t1 if now > t1 else now - t1
+            v = (p1 - p0) / dt
+            target_pos = p1 + v * min(extra, 0.100)
+            target_quat = q1.copy()
+
+        tot_horizon = horizon_s + buffer_delay
+        pred_pos, pred_quat = predictor.predict(name, target_pos, target_quat, now, tot_horizon, damping)
+
+        if buffer_delay == 0.0:
+            return pred_pos, pred_quat
+
+        if name not in self._curr:
+            self._curr[name] = (pred_pos.copy(), pred_quat.copy())
+            self._last_sample_t[name] = now
+            return pred_pos, pred_quat
+
+        curr_p, curr_q = self._curr[name]
+        dt_s = max(0.001, min(0.1, now - self._last_sample_t.get(name, now)))
+        self._last_sample_t[name] = now
+
+        alpha = float(np.clip(1.0 - math.exp(-dt_s / self.tau), 0.02, 1.0))
+        new_p = curr_p + alpha * (pred_pos - curr_p)
+
+        r0 = curr_q
+        r1 = pred_quat
+        if np.dot(r0, r1) < 0:
+            r1 = -r1
+        rel = R.from_quat(r1) * R.from_quat(r0).inv()
+        rotvec = rel.as_rotvec() * alpha
+        new_q = (R.from_rotvec(rotvec) * R.from_quat(r0)).as_quat()
+
+        self._curr[name] = (new_p, new_q)
+        return new_p, new_q
 
 
 def build_interpolator(name: str) -> BaseInterpolator:
@@ -629,11 +763,13 @@ class HighRateEmitter:
         sender: Any = None,
         steamvr: Any = None,
         slimevr: Any = None,
+        runtime: dict[str, Any] | None = None,
     ) -> None:
         self.motion_engine = motion_engine
         self.sender = sender
         self.steamvr = steamvr
         self.slimevr = slimevr
+        self._runtime = runtime
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._actual_hz: float = 0.0
@@ -658,12 +794,14 @@ class HighRateEmitter:
 
     def _run(self) -> None:
         is_win = os.name == "nt"
+        win_timer = None
         if is_win:
             try:
                 import ctypes
                 ctypes.windll.winmm.timeBeginPeriod(1)
+                win_timer = ctypes.windll.kernel32.CreateWaitableTimerExW(None, None, 0x00000002, 0x1F0003)
             except Exception:
-                pass
+                win_timer = None
 
         try:
             last_t = time.perf_counter()
@@ -688,14 +826,25 @@ class HighRateEmitter:
                 trackers = self.motion_engine.sample(now)
                 self._last_interp_ms = round((time.perf_counter() - t_sample) * 1000.0, 2)
 
+                sender = self._runtime.get("sender") if self._runtime else self.sender
+                slimevr = self._runtime.get("slimevr") if self._runtime else self.slimevr
+
                 if trackers:
-                    if self.sender:
+                    if sender:
                         t_osc = time.perf_counter()
-                        self.sender.send([t for t in trackers if not t.name.endswith("_ankle")])
+                        sender.send([t for t in trackers if not t.name.endswith("_ankle")])
                         self._last_osc_ms = round((time.perf_counter() - t_osc) * 1000.0, 2)
-                    if self.slimevr:
+                    if slimevr:
                         t_sli = time.perf_counter()
-                        self.slimevr.update(trackers, now)
+                        feed = trackers
+                        solver = self._runtime.get("solver") if self._runtime else None
+                        yaw = float(getattr(solver, "yaw_offset_deg", 0.0) if solver else 0.0)
+                        if yaw and feed:
+                            from mlbodytracking.solve.pipeline import undo_yaw
+                            feed = undo_yaw(feed, yaw,
+                                            getattr(solver, "yaw_rotates_position", True),
+                                            getattr(solver, "yaw_rotates_quats", True))
+                        slimevr.update(feed, now)
                         self._last_slimevr_ms = round((time.perf_counter() - t_sli) * 1000.0, 2)
                     self._emitted_packets += 1
 
@@ -718,18 +867,26 @@ class HighRateEmitter:
 
                 while not self._stop.is_set():
                     rem = next_tick - time.perf_counter()
-                    if rem <= 0:
+                    if rem <= 0.0001:
                         break
-                    if rem > 0.002:
-                        time.sleep(rem - 0.0012)
-                    elif rem > 0.0005:
+                    if rem > 0.0015:
+                        if win_timer:
+                            sleep_ticks = int((rem - 0.0008) * 10_000_000)
+                            due = ctypes.c_int64(-sleep_ticks)
+                            ctypes.windll.kernel32.SetWaitableTimer(win_timer, ctypes.byref(due), 0, None, None, False)
+                            ctypes.windll.kernel32.WaitForSingleObject(win_timer, 1000)
+                        else:
+                            time.sleep(rem - 0.0012)
+                    elif rem > 0.0004:
                         time.sleep(0)
                     else:
                         pass
         finally:
             if is_win:
                 try:
-                    import ctypes
+                    if win_timer:
+                        import ctypes
+                        ctypes.windll.kernel32.CloseHandle(win_timer)
                     ctypes.windll.winmm.timeEndPeriod(1)
                 except Exception:
                     pass

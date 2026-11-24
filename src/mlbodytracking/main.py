@@ -140,7 +140,8 @@ def main() -> None:
                     interp_rate_hz=config.filt.interp_rate_hz if config.filt.interp_enabled else 0,
                 )
                 emitter = HighRateEmitter(motion_engine=motion_engine, sender=sender,
-                                          steamvr=steamvr, slimevr=slimevr)
+                                          steamvr=steamvr, slimevr=slimevr,
+                                          runtime=runtime)
                 if config.filt.interp_enabled and config.filt.interp_rate_hz > 0:
                     emitter.start()
                     log.info("motion: decoupled high-rate emitter active @ %d Hz (%s + %s)",
