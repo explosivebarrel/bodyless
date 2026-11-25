@@ -321,14 +321,34 @@ class InstantHMRDetector:
         body_score = score if detected else 0.0
         t_pose = time.perf_counter()
         if detected:
-            preds = self._hmr.predict(frame_bgr[:, :, ::-1], [box],
-                                      confidences=[score],
-                                      focal=self._focal_px(w, h))
-            if preds:
-                p = preds[0]
-                # camera-centric metric joints (joints_3d_local + cam_trans)
-                j3d_mhr = p.joints_3d_local + p.cam_trans      # (70, 3)
-                j2d_raw = np.asarray(p.joints_2d, dtype=np.float32)
+            rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+            focal = self._focal_px(w, h)
+            j3d_mhr = None
+            j2d_raw = None
+            body_score = float(score)
+            if isinstance(getattr(self._hmr, "n_crops", None), int) and hasattr(self._hmr, "body"):
+                boxes_arg = [np.asarray(box, dtype=np.float32)]
+                outs = (
+                    self._hmr._estimate_fit(rgb, boxes_arg, focal)
+                    if getattr(self._hmr, "n_crops", 0)
+                    else self._hmr._estimate(rgb, boxes_arg, focal)
+                )
+                if getattr(self._hmr, "pose_filter", None) is not None:
+                    outs["mhr_params"] = self._hmr.pose_filter(boxes_arg, outs["mhr_params"], None)
+                joints_3d = self._hmr.body.run(
+                    ["joints_3d"],
+                    {"mhr_params": outs["mhr_params"], "shape_params": outs["shape_params"]},
+                )[0]
+                j3d_mhr = joints_3d[0] + outs["cam_trans"][0]
+                j2d_raw = np.asarray(outs["joints_2d"][0], dtype=np.float32)
+            else:
+                preds = self._hmr.predict(rgb, [box], confidences=[score], focal=focal)
+                if preds:
+                    p = preds[0]
+                    j3d_mhr = p.joints_3d_local + p.cam_trans
+                    j2d_raw = np.asarray(p.joints_2d, dtype=np.float32)
+                    body_score = float(p.confidence)
+            if j3d_mhr is not None and j2d_raw is not None:
                 # names -> COCO slots; pelvis slot stays zero (MeshSolver
                 # derives the hip from the hips midpoint)
                 j3d = np.zeros((133, 3), dtype=np.float32)
@@ -339,10 +359,9 @@ class InstantHMRDetector:
                     j3d[slot] = j3d_mhr[idx]
                     if idx < len(j2d_raw):
                         j2d[slot] = j2d_raw[idx]
-                body_score = float(p.confidence)
 
                 # Smooth keypoint box tracking for subsequent frames
-                if body_score >= self.det_score_thr and j2d_raw is not None and len(j2d_raw) > 0:
+                if body_score >= self.det_score_thr and len(j2d_raw) > 0:
                     self._box_cache = keypoint_box(j2d_raw, w, h)
                     self._consecutive_misses = 0
                 else:
