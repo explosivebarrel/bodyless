@@ -415,6 +415,9 @@ class PoseWorker:
                     elif draw:
                         sec_preview = self.multi_hub.secondary.latest()[0]
                 with self._est_lock:
+                    if self.estimator is None:
+                        time.sleep(0.02)
+                        continue
                     annotated, stats, raw = self.estimator.process(frame, draw=draw, slot=0)
                     ann_sec = None
                     raw1 = None
@@ -489,6 +492,17 @@ class PoseWorker:
             old = self.estimator
             self.estimator = new_est
             return old
+
+    def build_and_swap(self, builder_fn) -> None:
+        """Destroy old estimator and build+install new one under _est_lock
+        so DirectML/CUDA sessions never overlap across threads."""
+        import gc
+        with self._est_lock:
+            old = self.estimator
+            self.estimator = None
+            del old
+            gc.collect()
+            self.estimator = builder_fn()
 
     def close(self) -> None:
         self._stop.set()

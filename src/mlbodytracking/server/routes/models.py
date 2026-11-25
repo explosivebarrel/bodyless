@@ -111,6 +111,15 @@ def _swap_pose_estimator(pose_worker: Any, new_est: Any) -> None:
     _release_memory(old_est)
 
 
+def _build_and_swap(pose_worker: Any, cfg: Any, baked_decoder: bool | None = None) -> None:
+    """Build and swap estimator cleanly (serialized under _est_lock when available)."""
+    if hasattr(pose_worker, "build_and_swap"):
+        pose_worker.build_and_swap(lambda: _build_estimator(cfg, baked_decoder=baked_decoder))
+        _release_memory(None)
+    else:
+        _swap_pose_estimator(pose_worker, _build_estimator(cfg, baked_decoder=baked_decoder))
+
+
 def _build_estimator(cfg: Any, baked_decoder: bool | None = None) -> Any:
     """Instantiate the configured pose/mesh estimator (blocking; call via asyncio.to_thread)."""
     detector = cfg.pose.detector
@@ -209,8 +218,7 @@ async def config_device(request: Request):
 
     # Hot-swap active estimator to the new device
     try:
-        est = await asyncio.to_thread(_build_estimator, cfg)
-        _swap_pose_estimator(pose_worker, est)
+        await asyncio.to_thread(_build_and_swap, pose_worker, cfg)
     except Exception as e:
         log.exception("Failed to hot-swap inference device to %s", device)
         return JSONResponse({"error": f"Failed to switch device to {device}: {e}"}, status_code=502)
@@ -305,11 +313,9 @@ async def config_detector(request: Request):
         }
 
     try:
-        est = await asyncio.to_thread(_build_estimator, cfg)
+        await asyncio.to_thread(_build_and_swap, pose_worker, cfg)
     except Exception as e:
         return JSONResponse({"error": str(e)[:300]}, status_code=502)
-
-    _swap_pose_estimator(pose_worker, est)
 
     need = "mesh" if detector in MESH_DETECTORS else None
     active_solver = get_solver(request.app.state)
@@ -449,17 +455,17 @@ async def config_model(request: Request):
 
     baked_arg = bool((body or {}).get("baked_decoder", cfg.pose.baked_decoder))
     try:
-        est = await asyncio.to_thread(_build_estimator, cfg, baked_decoder=baked_arg)
+        await asyncio.to_thread(_build_and_swap, pose_worker, cfg, baked_arg)
     except Exception as e:
         return JSONResponse({"error": str(e)[:300]}, status_code=502)
 
-    _swap_pose_estimator(pose_worker, est)
+    est = getattr(pose_worker, "estimator", None)
     cfg.save()
     return {
-        "saved": True, "precision": used, "engine": est.engine,
+        "saved": True, "precision": used, "engine": getattr(est, "engine", cfg.pose.engine),
         "pose_file": os.path.basename(pose_path),
         "det_file": os.path.basename(det_path or ""),
-        "applied": True, "providers": est.providers
+        "applied": True, "providers": getattr(est, "providers", {})
     }
 
 
