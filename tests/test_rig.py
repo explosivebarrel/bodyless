@@ -318,32 +318,32 @@ def test_foot_bone_no_90deg_flip_when_lifted():
 
 def test_spine_no_180deg_flip_when_lying_or_all_fours():
     """Lying on back or on all fours with neck slightly below pelvis must not flip spine 180 deg."""
-    # Supine (on back, head at +Z, feet at -Z, chest facing +Y up -> left is -X, right is +X)
+    # Supine (on back, head at +Z, feet at -Z, chest facing +Y up -> left is +X, right is -X)
     world_back = np.zeros((133, 3))
-    world_back[5] = [-0.2, 0.18, 2.8]   # l_shoulder
-    world_back[6] = [0.2, 0.18, 2.8]    # r_shoulder
-    world_back[11] = [-0.1, 0.22, 2.3]  # l_hip
-    world_back[12] = [0.1, 0.22, 2.3]   # r_hip
-    world_back[13] = [-0.1, 0.3, 1.9]
-    world_back[14] = [0.1, 0.3, 1.9]
-    world_back[15] = [-0.1, 0.1, 1.5]
-    world_back[16] = [0.1, 0.1, 1.5]
+    world_back[5] = [0.2, 0.18, 2.8]    # l_shoulder
+    world_back[6] = [-0.2, 0.18, 2.8]   # r_shoulder
+    world_back[11] = [0.1, 0.22, 2.3]   # l_hip
+    world_back[12] = [-0.1, 0.22, 2.3]  # r_hip
+    world_back[13] = [0.1, 0.3, 1.9]
+    world_back[14] = [-0.1, 0.3, 1.9]
+    world_back[15] = [0.1, 0.1, 1.5]
+    world_back[16] = [-0.1, 0.1, 1.5]
 
     skel_back = build_skeleton_from_world(world_back)
     spine_back = skel_back.bones["spine"]
     # Chest anterior (+axis_z) must face UP (+Y), not -Y
     assert spine_back.axis_z[1] > 0.8
 
-    # All fours (head at +Z, chest facing -Y down -> left is +X, right is -X)
+    # All fours (head at +Z, chest facing -Y down -> left is -X, right is +X)
     world_fours = np.zeros((133, 3))
-    world_fours[5] = [0.2, 0.55, 2.8]    # l_shoulder
-    world_fours[6] = [-0.2, 0.55, 2.8]   # r_shoulder
-    world_fours[11] = [0.1, 0.60, 2.3]   # l_hip
-    world_fours[12] = [-0.1, 0.60, 2.3]  # r_hip
-    world_fours[13] = [0.1, 0.25, 2.3]
-    world_fours[14] = [-0.1, 0.25, 2.3]
-    world_fours[15] = [0.1, 0.08, 2.1]
-    world_fours[16] = [-0.1, 0.08, 2.1]
+    world_fours[5] = [-0.2, 0.55, 2.8]   # l_shoulder
+    world_fours[6] = [0.2, 0.55, 2.8]    # r_shoulder
+    world_fours[11] = [-0.1, 0.60, 2.3]  # l_hip
+    world_fours[12] = [0.1, 0.60, 2.3]   # r_hip
+    world_fours[13] = [-0.1, 0.25, 2.3]
+    world_fours[14] = [0.1, 0.25, 2.3]
+    world_fours[15] = [-0.1, 0.08, 2.1]
+    world_fours[16] = [0.1, 0.08, 2.1]
 
     skel_fours = build_skeleton_from_world(world_fours)
     spine_fours = skel_fours.bones["spine"]

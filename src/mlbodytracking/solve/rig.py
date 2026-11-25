@@ -389,9 +389,9 @@ def build_skeleton_from_world(world: np.ndarray) -> Skeleton3D:
 
     bones: Dict[str, Bone] = {}
 
-    # 1. Spine: Pelvis -> Neck (keep_direction=True prevents 180 deg flip when lying down / on all fours)
+    # 1. Spine: Pelvis -> Neck (horizontal=False, keep_direction=True prevents 90/180 deg flips when lying down / on all fours)
     bones["spine"] = Bone.from_endpoints("spine", pelvis, neck, preferred_forward=body_fwd,
-                                         lateral_hint=lateral_right, keep_direction=True)
+                                         lateral_hint=lateral_right, horizontal=False, keep_direction=True)
 
     # 2. Legs
     for side in ("r", "l"):
@@ -413,11 +413,11 @@ def build_skeleton_from_world(world: np.ndarray) -> Skeleton3D:
 
         # Thigh: Hip -> Knee
         bones[f"{side}_thigh"] = Bone.from_endpoints(
-            f"{side}_thigh", hip_pt, knee_pt, preferred_forward=knee_fwd, lateral_hint=lateral_right)
+            f"{side}_thigh", hip_pt, knee_pt, preferred_forward=knee_fwd, lateral_hint=lateral_right, horizontal=False)
 
         # Shin: Knee -> Ankle
         bones[f"{side}_shin"] = Bone.from_endpoints(
-            f"{side}_shin", knee_pt, ankle_pt, preferred_forward=knee_fwd, lateral_hint=lateral_right)
+            f"{side}_shin", knee_pt, ankle_pt, preferred_forward=knee_fwd, lateral_hint=lateral_right, horizontal=False)
 
         # Foot: Ankle -> Toe (always horizontal anatomical basis)
         bones[f"{side}_foot"] = Bone.from_endpoints(
