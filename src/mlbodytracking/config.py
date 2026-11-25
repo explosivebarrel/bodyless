@@ -32,6 +32,9 @@ class CameraConfig:
     rotate_deg: int = 0            # 0 | 90 | 180 | 270 (for vertical portrait mounting)
     autofocus: bool = True         # False locks focus via CAP_PROP_AUTOFOCUS=0
     focus: float | None = None     # manual focus value when autofocus=False
+    manual_exposure: bool = False  # True disables UVC auto-exposure low-light FPS drop
+    exposure: float = -5.0         # log2(sec) in DSHOW (-5 = 1/32s -> 30fps, -6 = 1/64s)
+    gain: float = 64.0             # camera gain boost when manual_exposure=True
     fourcc: str = "MJPG"           # MJPG keeps USB 2.0 bandwidth low for dual cameras
     fps: int = 30
 
@@ -49,6 +52,9 @@ class SecondaryCameraConfig:
     rotate_deg: int = 0
     autofocus: bool = False
     focus: float | None = None
+    manual_exposure: bool = False
+    exposure: float = -5.0
+    gain: float = 64.0
     fourcc: str = "MJPG"
     fps: int = 30
     fov_deg: float = 80.0

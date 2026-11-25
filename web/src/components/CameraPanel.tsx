@@ -462,15 +462,70 @@ export function CameraPanel({
           </div>
 
           {activeType !== "scrcpy" && (
-            <div className="row" style={{ marginTop: 6, gap: 6 }}>
-              <span className="hint">size</span>
-              <input className="num" value={w} onChange={(e) => setW(e.target.value)} placeholder="1280" />
-              <span>×</span>
-              <input className="num" value={h} onChange={(e) => setH(e.target.value)} placeholder="720" />
-              <button onClick={applyRes}>Apply</button>
-              <button className="chip" onClick={() => isPrimary ? onResolution(1280, 720) : void updateSlot(slotId, { width: 1280, height: 720 })}>720p</button>
-              <button className="chip" onClick={() => isPrimary ? onResolution(640, 480) : void updateSlot(slotId, { width: 640, height: 480 })}>480p</button>
-            </div>
+            <>
+              <div className="row" style={{ marginTop: 6, gap: 6 }}>
+                <span className="hint">size</span>
+                <input className="num" value={w} onChange={(e) => setW(e.target.value)} placeholder="1280" />
+                <span>×</span>
+                <input className="num" value={h} onChange={(e) => setH(e.target.value)} placeholder="720" />
+                <button onClick={applyRes}>Apply</button>
+                <button className="chip" onClick={() => isPrimary ? onResolution(1280, 720) : void updateSlot(slotId, { width: 1280, height: 720 })}>720p</button>
+                <button className="chip" onClick={() => isPrimary ? onResolution(640, 480) : void updateSlot(slotId, { width: 640, height: 480 })}>480p</button>
+              </div>
+              <div className="row" style={{ marginTop: 6, gap: 6, flexWrap: "wrap" }}>
+                <button
+                  className={currentSlot.manual_exposure ? "chip on" : "chip"}
+                  onClick={() =>
+                    void updateSlot(
+                      slotId,
+                      {
+                        manual_exposure: !currentSlot.manual_exposure,
+                        exposure: currentSlot.exposure ?? -5,
+                        gain: currentSlot.gain ?? 64,
+                      },
+                      `Cam #${slotId} ${!currentSlot.manual_exposure ? "manual exp (30fps)" : "auto exposure"}`,
+                    )
+                  }
+                  title="Отключить автоэкспозицию UVC (которая режет FPS до ~13 в помещении) и зафиксировать короткую выдержку для 30 FPS"
+                >
+                  {currentSlot.manual_exposure ? "⚡ 30fps (manual exp)" : "Auto exp (unlock 30fps)"}
+                </button>
+                {currentSlot.manual_exposure && (
+                  <>
+                    <span className="hint">exp</span>
+                    <input
+                      type="number"
+                      className="num"
+                      style={{ width: "3.2rem" }}
+                      min={-10}
+                      max={-1}
+                      step={1}
+                      value={currentSlot.exposure ?? -5}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        if (!isNaN(v)) void updateSlot(slotId, { manual_exposure: true, exposure: v });
+                      }}
+                      title="Выдержка (log2 сек: -5 ≈ 1/32с -> 30fps, -6 ≈ 1/64с -> светлее/темнее)"
+                    />
+                    <span className="hint">gain</span>
+                    <input
+                      type="number"
+                      className="num"
+                      style={{ width: "3.5rem" }}
+                      min={0}
+                      max={255}
+                      step={8}
+                      value={currentSlot.gain ?? 64}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        if (!isNaN(v)) void updateSlot(slotId, { manual_exposure: true, gain: v });
+                      }}
+                      title="Усиление яркости (gain 0..255) при короткой выдержке"
+                    />
+                  </>
+                )}
+              </div>
+            </>
           )}
         </div>
       )}

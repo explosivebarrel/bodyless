@@ -276,6 +276,9 @@ export interface CameraSlotStatus {
   size: [number, number] | null;
   rotate_deg: number;
   autofocus: boolean;
+  manual_exposure?: boolean;
+  exposure?: number;
+  gain?: number;
   mirror_input: boolean;
   fov_deg: number;
   pitch_deg: number;

@@ -426,6 +426,19 @@ async def config_cameras(request: Request):
             cfg_app.camera.autofocus = af
             if hasattr(camera, "set_autofocus"):
                 camera.set_autofocus(af, body.get("focus"))
+        if "manual_exposure" in body or "exposure" in body or "gain" in body:
+            if "manual_exposure" in body:
+                cfg_app.camera.manual_exposure = bool(body["manual_exposure"])
+            if "exposure" in body:
+                cfg_app.camera.exposure = float(body["exposure"])
+            if "gain" in body:
+                cfg_app.camera.gain = float(body["gain"])
+            if hasattr(camera, "set_exposure"):
+                camera.set_exposure(
+                    bool(getattr(cfg_app.camera, "manual_exposure", False)),
+                    float(getattr(cfg_app.camera, "exposure", -5.0)),
+                    float(getattr(cfg_app.camera, "gain", 64.0)),
+                )
         if "mirror_input" in body:
             mi = bool(body["mirror_input"])
             cfg_app.camera.mirror_input = mi
@@ -449,7 +462,8 @@ async def config_cameras(request: Request):
         return JSONResponse({"error": f"camera slot {slot} not found"}, status_code=404)
     reopen = False
     for k in ("enabled", "index", "width", "height", "dshow", "mirror_input",
-              "rotate_deg", "autofocus", "focus", "fourcc", "fps", "fov_deg"):
+              "rotate_deg", "autofocus", "focus", "manual_exposure", "exposure",
+              "gain", "fourcc", "fps", "fov_deg"):
         if k in body:
             if k in ("index", "width", "height", "fps", "fourcc"):
                 reopen = True
@@ -466,6 +480,12 @@ async def config_cameras(request: Request):
                 src.mirror_input = bool(sc.mirror_input)
             if "autofocus" in body and hasattr(src, "set_autofocus"):
                 src.set_autofocus(bool(sc.autofocus), sc.focus)
+            if ("manual_exposure" in body or "exposure" in body or "gain" in body) and hasattr(src, "set_exposure"):
+                src.set_exposure(
+                    bool(getattr(sc, "manual_exposure", False)),
+                    float(getattr(sc, "exposure", -5.0)),
+                    float(getattr(sc, "gain", 64.0)),
+                )
     return {"saved": True, "slot": slot}
 
 

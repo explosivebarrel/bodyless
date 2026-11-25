@@ -31,6 +31,8 @@ class Camera:
                  dshow: bool = True, reconnect_s: float = 2.0,
                  mirror_input: bool = False, rotate_deg: int = 0,
                  autofocus: bool = True, focus: float | None = None,
+                 manual_exposure: bool = False, exposure: float = -5.0,
+                 gain: float = 64.0,
                  fourcc: str = "MJPG", target_fps: int = 30):
         self.index = index
         self.width = width
@@ -39,6 +41,9 @@ class Camera:
         self.rotate_deg = int(rotate_deg) % 360
         self.autofocus = bool(autofocus)
         self.focus = focus
+        self.manual_exposure = bool(manual_exposure)
+        self.exposure = float(exposure)
+        self.gain = float(gain)
         self.fourcc = (fourcc or "").strip().upper()
         self.target_fps = int(target_fps) if target_fps else 0
         self._backend = cv2.CAP_DSHOW if (dshow and os.name == "nt") else cv2.CAP_ANY
@@ -89,12 +94,36 @@ class Camera:
                 cap.set(cv2.CAP_PROP_FOCUS, float(self.focus))
         except Exception:
             pass
+        self._apply_exposure(cap)
         actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         log.info("camera #%d: opened %dx%d (requested %dx%d, fourcc=%s)",
                  self.index, actual_w, actual_h, self.width, self.height, self.fourcc or "auto")
         self._cap = cap
         return True
+
+    def _apply_exposure(self, cap: cv2.VideoCapture) -> None:
+        try:
+            if self.manual_exposure:
+                # DSHOW uses 0.25 for manual exposure, MSMF/V4L2 use 1.0
+                cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25 if self._backend == cv2.CAP_DSHOW else 1.0)
+                cap.set(cv2.CAP_PROP_EXPOSURE, float(self.exposure))
+                cap.set(cv2.CAP_PROP_GAIN, float(self.gain))
+            else:
+                cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.75 if self._backend == cv2.CAP_DSHOW else 3.0)
+        except Exception:
+            pass
+
+    def set_exposure(self, manual: bool, exposure: float | None = None, gain: float | None = None) -> None:
+        """Toggle manual exposure (to unlock 30fps in dim rooms) live."""
+        self.manual_exposure = bool(manual)
+        if exposure is not None:
+            self.exposure = float(exposure)
+        if gain is not None:
+            self.gain = float(gain)
+        cap = self._cap
+        if cap is not None:
+            self._apply_exposure(cap)
 
     def set_autofocus(self, enabled: bool, focus: float | None = None) -> None:
         """Toggle webcam autofocus (or lock manual focus) live."""

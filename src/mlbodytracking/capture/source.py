@@ -36,6 +36,9 @@ def build_source(config) -> object:
                   rotate_deg=getattr(config.camera, "rotate_deg", 0),
                   autofocus=getattr(config.camera, "autofocus", True),
                   focus=getattr(config.camera, "focus", None),
+                  manual_exposure=getattr(config.camera, "manual_exposure", False),
+                  exposure=getattr(config.camera, "exposure", -5.0),
+                  gain=getattr(config.camera, "gain", 64.0),
                   fourcc=getattr(config.camera, "fourcc", "MJPG"),
                   target_fps=getattr(config.camera, "fps", 30))
 
@@ -120,6 +123,10 @@ class SourceHub:
     def set_autofocus(self, enabled: bool, focus: float | None = None) -> None:
         if hasattr(self._source, "set_autofocus"):
             self._source.set_autofocus(enabled, focus)
+
+    def set_exposure(self, manual: bool, exposure: float | None = None, gain: float | None = None) -> None:
+        if hasattr(self._source, "set_exposure"):
+            self._source.set_exposure(manual, exposure, gain)
 
     @property
     def index(self):

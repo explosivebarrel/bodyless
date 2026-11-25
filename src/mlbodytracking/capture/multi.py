@@ -22,6 +22,9 @@ def build_secondary_source(cfg: SecondaryCameraConfig) -> Camera | None:
         rotate_deg=cfg.rotate_deg,
         autofocus=cfg.autofocus,
         focus=cfg.focus,
+        manual_exposure=getattr(cfg, "manual_exposure", False),
+        exposure=getattr(cfg, "exposure", -5.0),
+        gain=getattr(cfg, "gain", 64.0),
         fourcc=cfg.fourcc,
         target_fps=cfg.fps,
     )
