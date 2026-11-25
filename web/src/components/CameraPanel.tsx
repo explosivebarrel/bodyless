@@ -694,14 +694,15 @@ export function CameraPanel({
               onClick={async () => {
                 setMultiBusy(true);
                 try {
-                  const r = await api.calibMulticamAruco({ marker_size_cm: getMarkerCm(), marker_id: 0 });
+                  const r = await api.calibMulticamAruco({ marker_size_cm: getMarkerCm() });
                   if (r.error) {
                     toast(r.error, "error");
                   } else {
                     const cSlots = r.calibrated_slots?.map((s) => `#${s}`).join(", ") ?? "all";
+                    const mkStr = r.markers_used?.length ? ` · markers [${r.markers_used.join(",")}]` : "";
                     const errCount = r.errors ? Object.keys(r.errors).length : 0;
                     toast(
-                      `Multi-Cam (${cSlots}): baseline ${r.baseline_m ?? "?"}m, angle ${r.convergence_deg ?? "?"}°`
+                      `Multi-Cam (${cSlots}${mkStr}): baseline ${r.baseline_m ?? "?"}m, angle ${r.convergence_deg ?? "?"}°`
                       + (errCount > 0 ? ` (${errCount} slot(s) missed marker)` : ""),
                       errCount > 0 ? "info" : "ok",
                     );

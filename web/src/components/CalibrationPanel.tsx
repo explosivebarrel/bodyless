@@ -388,16 +388,19 @@ export function CalibrationPanel({
           }}
           style={{ width: "3.2rem" }}
         />
-        <a
-          href="/api/calib/aruco_marker.png"
-          target="_blank"
-          rel="noreferrer"
-          className="chip"
-          style={{ textDecoration: "none" }}
-          title="Открыть/скачать лист с ArUco-маркером (ID 0, 4x4) — положите на пол перед камерой"
-        >
-          ArUco Marker PNG
-        </a>
+        {[0, 1, 2, 3].map((mid) => (
+          <a
+            key={mid}
+            href={`/api/calib/aruco_marker.png?marker_id=${mid}`}
+            target="_blank"
+            rel="noreferrer"
+            className="chip"
+            style={{ textDecoration: "none" }}
+            title={`Открыть/скачать лист с ArUco-маркером ID ${mid} (4x4) — можно положить 1–4 разных маркера на пол`}
+          >
+            ArUco #{mid}
+          </a>
+        ))}
       </div>
       {cameras && cameras.length > 1 && (
         <div className="row" style={{ flexWrap: "wrap", gap: "6px 10px", margin: "4px 0 6px" }}>
@@ -406,11 +409,12 @@ export function CalibrationPanel({
             onClick={() => {
               const cm = parseFloat(markerCm) || 16;
               act(
-                () => api.calibMulticamAruco({ marker_size_cm: cm, marker_id: 0 }),
+                () => api.calibMulticamAruco({ marker_size_cm: cm }),
                 (raw) => {
-                  const r = raw as { calibrated_slots?: number[]; baseline_m?: number; convergence_deg?: number };
+                  const r = raw as { calibrated_slots?: number[]; markers_used?: number[]; baseline_m?: number; convergence_deg?: number };
                   const cSlots = r.calibrated_slots?.map((s) => `#${s}`).join(", ") ?? "all";
-                  return `Multi-Cam (${cSlots}): baseline ${r.baseline_m ?? "?"}m, angle ${r.convergence_deg ?? "?"}°`;
+                  const mkStr = r.markers_used?.length ? ` · markers [${r.markers_used.join(",")}]` : "";
+                  return `Multi-Cam (${cSlots}${mkStr}): baseline ${r.baseline_m ?? "?"}m, angle ${r.convergence_deg ?? "?"}°`;
                 },
               );
             }}

@@ -392,9 +392,8 @@ async def calib_camera_auto(request: Request):
 
 @router.post("/api/calib/multicam_aruco")
 async def calib_multicam_aruco(request: Request):
-    """Calibrate all active cameras (0..N-1) from a shared floor ArUco marker."""
-    from mlbodytracking.solve.cam_calib import calibrate_from_aruco_floor
-    from mlbodytracking.solve.triangulate import relative_extrinsics
+    """Calibrate all active cameras (0..N-1) from 1..4 shared floor ArUco markers (ID 0..3)."""
+    from mlbodytracking.solve.cam_calib import calibrate_multiview_aruco
 
     runtime = getattr(request.app.state, "runtime", None)
     cfg_app = get_config(request.app.state)
@@ -418,13 +417,39 @@ async def calib_multicam_aruco(request: Request):
         body = {}
     body = body or {}
     marker_size_cm = float(body.get("marker_size_cm", 16.0))
-    marker_id = int(body.get("marker_id", 0))
+    marker_ids_raw = body.get("marker_ids")
+    if isinstance(marker_ids_raw, list) and marker_ids_raw:
+        marker_ids = tuple(int(m) for m in marker_ids_raw)
+    else:
+        marker_ids = (0, 1, 2, 3)
     marker_m = marker_size_cm / 100.0
 
     fov0 = float(getattr(solver, "fov_deg", None) or (cfg_app.solve.fov_deg if cfg_app else 100.0))
-    c0 = calibrate_from_aruco_floor(f0, fov_deg=fov0, marker_size_m=marker_m, marker_id=marker_id)
-    if "error" in c0:
-        return JSONResponse({"error": f"camera 0: {c0['error']}"}, status_code=409)
+    frames_by_slot: dict[int, object] = {}
+    fovs_by_slot: dict[int, float] = {0: fov0}
+    for s in sorted(all_frames.keys()):
+        frames_by_slot[s] = all_frames[s][0]
+        if s >= 1:
+            sc_cfg = (
+                cfg_app.secondary_camera
+                if (cfg_app is not None and s == 1)
+                else (cfg_app.extra_cameras[s - 2] if (cfg_app is not None and 0 <= s - 2 < len(cfg_app.extra_cameras)) else None)
+            )
+            fovs_by_slot[s] = float(sc_cfg.fov_deg if sc_cfg is not None else 80.0)
+
+    mv = calibrate_multiview_aruco(
+        frames_by_slot=frames_by_slot,  # type: ignore[arg-type]
+        fovs_by_slot=fovs_by_slot,
+        marker_size_m=marker_m,
+        marker_ids=marker_ids,
+    )
+    if "error" in mv:
+        return JSONResponse({"error": mv["error"]}, status_code=409)
+
+    calibrated_slots: dict[int, dict] = mv["calibrated"]
+    c0 = calibrated_slots[0]
+    ext_map: dict[int, tuple] = mv["extrinsics"]
+    errors: dict[int, str] = mv["errors"]
 
     if cfg_app is not None:
         cfg_app.solve.camera_pitch_deg = float(c0["pitch_deg"])
@@ -435,33 +460,14 @@ async def calib_multicam_aruco(request: Request):
         solver.camera_roll_deg = float(c0["roll_deg"])
         solver.camera_height_m = float(c0["camera_height_m"])
 
-    ext_map: dict[int, tuple] = {}
-    calibrated_slots: dict[int, dict] = {0: c0}
-    errors: dict[int, str] = {}
-    first_baseline = None
-    first_conv = None
-
-    for s in sorted(all_frames.keys()):
+    for s, cs in calibrated_slots.items():
         if s == 0:
             continue
-        fs = all_frames[s][0]
         sc_cfg = (
             cfg_app.secondary_camera
             if (cfg_app is not None and s == 1)
             else (cfg_app.extra_cameras[s - 2] if (cfg_app is not None and 0 <= s - 2 < len(cfg_app.extra_cameras)) else None)
         )
-        fovs = float(sc_cfg.fov_deg if sc_cfg is not None else 80.0)
-        cs = calibrate_from_aruco_floor(fs, fov_deg=fovs, marker_size_m=marker_m, marker_id=marker_id)
-        if "error" in cs:
-            errors[s] = str(cs["error"])
-            continue
-        R_s0, t_s0, baseline_m, conv_deg = relative_extrinsics(
-            c0["rvec"], c0["tvec"], cs["rvec"], cs["tvec"]
-        )
-        ext_map[s] = (R_s0, t_s0, fov0, fovs)
-        calibrated_slots[s] = cs
-        if first_baseline is None:
-            first_baseline, first_conv = baseline_m, conv_deg
         if sc_cfg is not None:
             sc_cfg.pitch_deg = float(cs["pitch_deg"])
             sc_cfg.roll_deg = float(cs["roll_deg"])
@@ -484,13 +490,14 @@ async def calib_multicam_aruco(request: Request):
 
     return {
         "method": "multicam_aruco",
-        "marker_id": marker_id,
+        "marker_id": mv["ref_marker_id"],
+        "markers_used": mv["markers_used"],
         "cam0": c0,
         "cam1": calibrated_slots.get(1),
         "calibrated_slots": sorted(calibrated_slots.keys()),
         "errors": errors,
-        "baseline_m": first_baseline,
-        "convergence_deg": first_conv,
+        "baseline_m": mv["baseline_m"],
+        "convergence_deg": mv["convergence_deg"],
         "skew_ms": skews.get(1),
         "applied": True,
     }

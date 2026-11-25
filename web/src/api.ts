@@ -535,9 +535,10 @@ export const api = {
       marker_dist_m?: number;
       error?: string;
     }>("/api/calib/camera_auto", body ?? {}),
-  calibMulticamAruco: (body?: { marker_size_cm?: number; marker_id?: number }) =>
+  calibMulticamAruco: (body?: { marker_size_cm?: number; marker_id?: number; marker_ids?: number[] }) =>
     postJson<{
       method?: string;
+      markers_used?: number[];
       calibrated_slots?: number[];
       errors?: Record<string, string>;
       baseline_m?: number;

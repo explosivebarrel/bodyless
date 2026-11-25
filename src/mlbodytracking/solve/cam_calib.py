@@ -276,6 +276,233 @@ def generate_aruco_sheet_png(marker_id: int = 0, size_px: int = 720) -> bytes:
     return buf.tobytes()
 
 
+def detect_aruco_markers(frame_bgr: np.ndarray) -> dict[int, np.ndarray]:
+    """Detect all DICT_4X4_50 ArUco markers in frame_bgr, returning {id: corners_4x2}."""
+    if frame_bgr is None or frame_bgr.size == 0 or not hasattr(cv2, "aruco"):
+        return {}
+    gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY) if frame_bgr.ndim == 3 else frame_bgr
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    params = cv2.aruco.DetectorParameters()
+    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    detector = cv2.aruco.ArucoDetector(dictionary, params)
+    corners, ids, _ = detector.detectMarkers(gray)
+    if ids is None or len(ids) == 0:
+        return {}
+    out: dict[int, np.ndarray] = {}
+    for i, mid in enumerate(ids.ravel()):
+        out[int(mid)] = corners[i].reshape(4, 2).astype(np.float64)
+    return out
+
+
+def _solve_single_marker_pnp(
+    img_pts: np.ndarray, w: int, h: int, fov_deg: float, marker_size_m: float
+) -> tuple[np.ndarray, np.ndarray, dict[str, Any]] | None:
+    half = marker_size_m / 2.0
+    obj_pts = np.array(
+        [[-half, half, 0.0], [half, half, 0.0], [half, -half, 0.0], [-half, -half, 0.0]],
+        dtype=np.float64,
+    )
+    K = _camera_matrix(w, h, fov_deg)
+    dist = np.zeros(5, dtype=np.float64)
+    flag = getattr(cv2, "SOLVEPNP_IPPE_SQUARE", cv2.SOLVEPNP_ITERATIVE)
+    ok, rvec, tvec = cv2.solvePnP(obj_pts, img_pts, K, dist, flags=flag)
+    if not ok:
+        ok, rvec, tvec = cv2.solvePnP(obj_pts, img_pts, K, dist, flags=cv2.SOLVEPNP_ITERATIVE)
+    if not ok:
+        return None
+    R_m2c, _ = cv2.Rodrigues(rvec)
+    t = tvec.ravel()
+    up_cam = R_m2c[:, 2].copy()
+    if float(np.dot(t, up_cam)) > 0:
+        up_cam = -up_cam
+    height_m = float(abs(np.dot(t, up_cam)))
+    dist_m = float(np.linalg.norm(t))
+    pitch_deg, roll_deg = up_vec_to_pitch_roll(float(up_cam[0]), float(up_cam[1]), float(up_cam[2]))
+    info = {
+        "method": "aruco",
+        "pitch_deg": pitch_deg,
+        "roll_deg": roll_deg,
+        "camera_height_m": round(height_m, 3),
+        "marker_dist_m": round(dist_m, 3),
+        "rvec": [round(float(v), 5) for v in rvec.ravel()],
+        "tvec": [round(float(v), 5) for v in t],
+    }
+    return rvec, tvec, info
+
+
+def calibrate_multiview_aruco(
+    frames_by_slot: dict[int, np.ndarray],
+    fovs_by_slot: dict[int, float],
+    marker_size_m: float = 0.16,
+    marker_ids: tuple[int, ...] = (0, 1, 2, 3),
+) -> dict[str, Any]:
+    """Calibrate 2..N cameras simultaneously using 1..4 shared floor ArUco markers (no tape measure needed).
+
+    Cam 0 establishes the floor plane and 3D floor coordinates of every marker it sees.
+    Each Cam s >= 1 then solves PnP against all shared marker corners simultaneously,
+    expanding the effective baseline from 16 cm to 1-2 m when multiple markers are present.
+    """
+    if 0 not in frames_by_slot or frames_by_slot[0] is None:
+        return {"error": "camera 0 frame missing"}
+
+    markers_by_slot = {s: detect_aruco_markers(fr) for s, fr in frames_by_slot.items()}
+    m0 = markers_by_slot[0]
+    seen0 = [mid for mid in marker_ids if mid in m0]
+    if not seen0:
+        return {"error": f"camera 0: no ArUco markers from {list(marker_ids)} found (seen: {sorted(m0.keys())})"}
+
+    # Pick reference marker visible on Cam 0 (preferring one also seen by the most other slots)
+    ref_id = max(
+        seen0,
+        key=lambda mid: (
+            sum(1 for s, ms in markers_by_slot.items() if s != 0 and mid in ms),
+            -seen0.index(mid),
+        ),
+    )
+
+    h0, w0 = frames_by_slot[0].shape[:2]
+    fov0 = float(fovs_by_slot.get(0, 100.0))
+    pnp0 = _solve_single_marker_pnp(m0[ref_id], w0, h0, fov0, marker_size_m)
+    if pnp0 is None:
+        return {"error": "camera 0: solvePnP failed on reference marker"}
+    rvec0, tvec0, c0_info = pnp0
+    c0_info["marker_id"] = ref_id
+
+    # Project all Cam 0 visible markers onto Cam 0's floor plane in ref_id coordinates
+    R_m2c0, _ = cv2.Rodrigues(rvec0)
+    R_c02m = R_m2c0.T
+    t0 = tvec0.ravel()
+    K0 = _camera_matrix(w0, h0, fov0)
+    K0_inv = np.linalg.inv(K0)
+
+    half = marker_size_m / 2.0
+    ref_obj = np.array(
+        [[-half, half, 0.0], [half, half, 0.0], [half, -half, 0.0], [-half, -half, 0.0]],
+        dtype=np.float64,
+    )
+    floor_corners: dict[int, np.ndarray] = {ref_id: ref_obj}
+
+    # Camera 0 center in ref_id marker space: C0 = -R_c02m @ t0
+    cam0_pos_m = -(R_c02m @ t0)
+    for mid in seen0:
+        if mid == ref_id:
+            continue
+        pts_px = m0[mid]
+        pts_3d = np.zeros((4, 3), dtype=np.float64)
+        valid_proj = True
+        for ci in range(4):
+            ray_c0 = K0_inv @ np.array([pts_px[ci, 0], pts_px[ci, 1], 1.0], dtype=np.float64)
+            ray_m = R_c02m @ ray_c0
+            if abs(ray_m[2]) < 1e-5:
+                valid_proj = False
+                break
+            lam = -cam0_pos_m[2] / ray_m[2]
+            if lam <= 0.1 or lam > 20.0:
+                valid_proj = False
+                break
+            pts_3d[ci] = cam0_pos_m + lam * ray_m
+        if valid_proj:
+            floor_corners[mid] = pts_3d
+
+    c0_info["markers_used"] = sorted(floor_corners.keys())
+
+    # Solve each slot >= 1 against all shared floor_corners
+    from mlbodytracking.solve.triangulate import relative_extrinsics
+    calibrated: dict[int, dict[str, Any]] = {0: c0_info}
+    extrinsics: dict[int, tuple[np.ndarray, np.ndarray, float, float]] = {}
+    errors: dict[int, str] = {}
+    first_baseline = None
+    first_conv = None
+
+    for s in sorted(frames_by_slot.keys()):
+        if s == 0:
+            continue
+        ms = markers_by_slot.get(s, {})
+        shared_ids = [mid for mid in seen0 if mid in ms and mid in floor_corners]
+        if not shared_ids:
+            errors[s] = f"no shared ArUco markers with Cam 0 (seen: {sorted(ms.keys())})"
+            continue
+
+        hs, ws = frames_by_slot[s].shape[:2]
+        fovs = float(fovs_by_slot.get(s, 80.0))
+        Ks = _camera_matrix(ws, hs, fovs)
+        dist = np.zeros(5, dtype=np.float64)
+
+        # Initial guess from first shared marker (using its local or floor_corners pose)
+        seed_id = shared_ids[0]
+        pnp_seed = _solve_single_marker_pnp(ms[seed_id], ws, hs, fovs, marker_size_m)
+        if len(shared_ids) == 1 or pnp_seed is None:
+            if pnp_seed is None:
+                errors[s] = "solvePnP failed"
+                continue
+            rvec_s, tvec_s, cs_info = pnp_seed
+            # If seed_id != ref_id, re-solve against floor_corners[seed_id]
+            if seed_id != ref_id:
+                ok_r, rvec_s, tvec_s = cv2.solvePnP(
+                    floor_corners[seed_id], ms[seed_id], Ks, dist, flags=cv2.SOLVEPNP_ITERATIVE
+                )
+                if not ok_r:
+                    errors[s] = "solvePnP failed on non-ref marker"
+                    continue
+        else:
+            obj_all = np.concatenate([floor_corners[mid] for mid in shared_ids], axis=0)
+            img_all = np.concatenate([ms[mid] for mid in shared_ids], axis=0)
+            ok_r, rvec_s, tvec_s, _inliers = cv2.solvePnPRansac(
+                obj_all, img_all, Ks, dist,
+                iterationsCount=150, reprojectionError=6.0,
+                flags=cv2.SOLVEPNP_EPNP,
+            )
+            if not ok_r:
+                ok_r, rvec_s, tvec_s = cv2.solvePnP(
+                    obj_all, img_all, Ks, dist, flags=cv2.SOLVEPNP_ITERATIVE
+                )
+            else:
+                ok_r, rvec_s, tvec_s = cv2.solvePnP(
+                    obj_all, img_all, Ks, dist,
+                    rvec=rvec_s, tvec=tvec_s, useExtrinsicGuess=True,
+                    flags=cv2.SOLVEPNP_ITERATIVE,
+                )
+            if not ok_r:
+                errors[s] = "multi-marker solvePnP failed"
+                continue
+
+        R_m2cs, _ = cv2.Rodrigues(rvec_s)
+        ts = tvec_s.ravel()
+        up_cs = R_m2cs[:, 2].copy()
+        if float(np.dot(ts, up_cs)) > 0:
+            up_cs = -up_cs
+        pitch_s, roll_s = up_vec_to_pitch_roll(float(up_cs[0]), float(up_cs[1]), float(up_cs[2]))
+        cs_info = {
+            "method": "multicam_aruco",
+            "marker_id": seed_id,
+            "markers_used": shared_ids,
+            "pitch_deg": pitch_s,
+            "roll_deg": roll_s,
+            "camera_height_m": round(float(abs(np.dot(ts, up_cs))), 3),
+            "marker_dist_m": round(float(np.linalg.norm(ts)), 3),
+            "rvec": [round(float(v), 5) for v in rvec_s.ravel()],
+            "tvec": [round(float(v), 5) for v in ts],
+        }
+        R_s0, t_s0, baseline_m, conv_deg = relative_extrinsics(
+            c0_info["rvec"], c0_info["tvec"], cs_info["rvec"], cs_info["tvec"]
+        )
+        calibrated[s] = cs_info
+        extrinsics[s] = (R_s0, t_s0, fov0, fovs)
+        if first_baseline is None:
+            first_baseline, first_conv = baseline_m, conv_deg
+
+    return {
+        "method": "multicam_aruco",
+        "ref_marker_id": ref_id,
+        "markers_used": c0_info["markers_used"],
+        "calibrated": calibrated,
+        "extrinsics": extrinsics,
+        "errors": errors,
+        "baseline_m": first_baseline,
+        "convergence_deg": first_conv,
+    }
+
+
 def calibrate_multicam_aruco(
     frame0_bgr: np.ndarray,
     frame1_bgr: np.ndarray,

@@ -88,3 +88,57 @@ def test_generate_aruco_sheet_png():
     png = generate_aruco_sheet_png(marker_id=0)
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
     assert len(png) > 1000
+
+
+def test_calibrate_multiview_aruco_multi_markers():
+    import math
+    from mlbodytracking.solve.cam_calib import calibrate_multiview_aruco
+    from mlbodytracking.solve.geometry import focal_px
+
+    w, h, fov = 1280, 720, 90.0
+    f = focal_px(w, h, fov)
+    K = np.array([[f, 0.0, w / 2.0], [0.0, f, h / 2.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+
+    def _render_multi(rvec, tvec, offsets):
+        frame = np.full((h, w, 3), 240, dtype=np.uint8)
+        half = 0.30 / 2.0
+        for mid, (ox, oy) in offsets:
+            obj = np.array([
+                [ox - half, oy + half, 0.0],
+                [ox + half, oy + half, 0.0],
+                [ox + half, oy - half, 0.0],
+                [ox - half, oy - half, 0.0],
+            ], dtype=np.float64)
+            img_pts, _ = cv2.projectPoints(obj, rvec, tvec, K, np.zeros(5))
+            dst = img_pts.reshape(4, 2).astype(np.float32)
+            marker = cv2.aruco.generateImageMarker(dictionary, mid, 240)
+            src = np.array([[0, 0], [239, 0], [239, 239], [0, 239]], dtype=np.float32)
+            H = cv2.getPerspectiveTransform(src, dst)
+            warped = cv2.warpPerspective(cv2.cvtColor(marker, cv2.COLOR_GRAY2BGR), H, (w, h), borderValue=(240, 240, 240))
+            mask = cv2.warpPerspective(np.full((240, 240), 255, dtype=np.uint8), H, (w, h))
+            frame[mask > 128] = warped[mask > 128]
+        return frame
+
+    offsets = [(0, (0.0, 0.0)), (1, (0.8, 0.2)), (2, (-0.7, -0.2))]
+    R0 = cv2.Rodrigues(np.array([math.radians(130.0), 0.0, 0.0]))[0]
+    rvec0, _ = cv2.Rodrigues(R0)
+    tvec0 = np.array([0.0, 0.2, 2.8], dtype=np.float64)
+
+    Ry = cv2.Rodrigues(np.array([0.0, math.radians(-38.0), 0.0]))[0]
+    R1 = Ry @ R0
+    rvec1, _ = cv2.Rodrigues(R1)
+    tvec1 = np.array([-0.1, 0.2, 2.9], dtype=np.float64)
+
+    f0 = _render_multi(rvec0, tvec0, offsets)
+    f1 = _render_multi(rvec1, tvec1, offsets)
+
+    res = calibrate_multiview_aruco(
+        frames_by_slot={0: f0, 1: f1},
+        fovs_by_slot={0: fov, 1: fov},
+        marker_size_m=0.30,
+    )
+    assert "error" not in res, res
+    assert res["markers_used"] == [0, 1, 2]
+    assert 33.0 < res["convergence_deg"] < 43.0, res
+    assert res["baseline_m"] > 1.2, res
