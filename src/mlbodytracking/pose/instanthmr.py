@@ -251,8 +251,7 @@ class InstantHMRDetector:
             return self._box_cache, self._last_score, True
 
         self._consecutive_misses = 0
-        areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
-        best_idx = int(np.argmax(areas))
+        best_idx = int(np.argmax(scores))
         raw_box = boxes[best_idx]
         self._last_score = round(float(scores[best_idx]), 4)
 
