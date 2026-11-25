@@ -35,7 +35,9 @@ def test_capabilities_contract(tmp_path):
         assert spec["strategy"] in caps["solver_strategies"]
     assert caps["detectors"]["multihmr"]["variants"] == ["672_B", "672_S",
                                                          "896_L"]
-    assert caps["detectors"]["instanthmr"]["fit_options"] == [1, 2]
+    assert caps["detectors"]["instanthmr"]["variants"] == ["nano", "tiny",
+                                                           "small", "medium"]
+    assert caps["detectors"]["instanthmr"]["fit_options"] == [0, 1, 2]
     # mesh detectors must not show the rtmw3d pose-model block
     assert caps["detectors"]["rtmw3d"]["has_pose_model_block"] is True
     assert caps["detectors"]["multihmr"]["has_pose_model_block"] is False

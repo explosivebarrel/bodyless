@@ -202,7 +202,7 @@ class InstantHMRDetector:
         is_dml = isinstance(provs[0], tuple) and provs[0][0] == "DmlExecutionProvider"
         init_dev = "cpu" if is_dml else self.device
         self._hmr = InstantHMR(model_path, body_path, device=init_dev,
-                               max_batch=1)
+                               max_batch=1 if is_dml else 4)
         if is_dml:
             self._hmr.network.set_providers(provs)
             if getattr(self._hmr, "body", None) is not None:
@@ -305,6 +305,67 @@ class InstantHMRDetector:
             self._consecutive_misses = st["_consecutive_misses"]
         self._active_slot = slot
 
+    def _cuda_dev_id(self) -> int:
+        if ":" in self.device:
+            try:
+                return int(self.device.split(":")[-1])
+            except ValueError:
+                pass
+        return 0
+
+    def _can_cuda_iobind(self) -> bool:
+        if self._hmr is None or not isinstance(getattr(self._hmr, "n_crops", None), int):
+            return False
+        if self.provider not in ("CUDAExecutionProvider", "TensorrtExecutionProvider"):
+            return False
+        if getattr(self._hmr, "pose_filter", None) is not None:
+            return False
+        body = getattr(self._hmr, "body", None)
+        if body is None:
+            return False
+        body_eps = body.get_providers()
+        return bool(body_eps and body_eps[0] in ("CUDAExecutionProvider", "TensorrtExecutionProvider"))
+
+    def _normalise_crop(self, crop: np.ndarray) -> np.ndarray:
+        mod = sys.modules.get(type(self._hmr).__module__)
+        if mod is not None and hasattr(mod, "_normalise"):
+            return mod._normalise(crop)
+        mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+        std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+        return np.ascontiguousarray(((crop.astype(np.float32) / 255.0 - mean) / std).transpose(2, 0, 1))
+
+    def _run_fit0_iobind(self, crops: np.ndarray, cliffs: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Run network + body keeping mhr_params & shape_params in CUDA VRAM via IOBinding."""
+        iob = self._hmr.network.io_binding()
+        iob.bind_cpu_input("image", np.ascontiguousarray(crops, dtype=np.float32))
+        iob.bind_cpu_input("cliff_cond", np.ascontiguousarray(cliffs, dtype=np.float32))
+        dev_id = self._cuda_dev_id()
+        iob.bind_output("mhr_params", "cuda", dev_id)
+        iob.bind_output("shape_params", "cuda", dev_id)
+        iob.bind_output("cam_trans", "cpu")
+        iob.bind_output("joints_2d", "cpu")
+        self._hmr.network.run_with_iobinding(iob)
+        mhr_ov, shape_ov, cam_ov, j2d_ov = iob.get_outputs()
+
+        body_iob = self._hmr.body.io_binding()
+        body_iob.bind_ortvalue_input("mhr_params", mhr_ov)
+        body_iob.bind_ortvalue_input("shape_params", shape_ov)
+        body_iob.bind_output("joints_3d", "cpu")
+        self._hmr.body.run_with_iobinding(body_iob)
+        joints_3d = body_iob.copy_outputs_to_cpu()[0]
+        return joints_3d, cam_ov.numpy(), j2d_ov.numpy()
+
+    def _map_mhr_to_coco(self, j3d_mhr: np.ndarray, j2d_raw: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        j3d = np.zeros((133, 3), dtype=np.float32)
+        j2d = np.zeros((133, 2), dtype=np.float32)
+        names = self._joint_names()
+        for name, slot in MHR_TO_SLOTS.items():
+            idx = names[name]
+            j3d[slot] = j3d_mhr[idx]
+            if idx < len(j2d_raw):
+                j2d[slot] = j2d_raw[idx]
+        return j3d, j2d
+
     def process(self, frame_bgr: np.ndarray, draw: bool = False, slot: int = 0
                 ) -> tuple[np.ndarray | None, dict, Observation]:
         self._switch_slot(slot)
@@ -328,19 +389,28 @@ class InstantHMRDetector:
             body_score = float(score)
             if isinstance(getattr(self._hmr, "n_crops", None), int) and hasattr(self._hmr, "body"):
                 boxes_arg = [np.asarray(box, dtype=np.float32)]
-                outs = (
-                    self._hmr._estimate_fit(rgb, boxes_arg, focal)
-                    if getattr(self._hmr, "n_crops", 0)
-                    else self._hmr._estimate(rgb, boxes_arg, focal)
-                )
-                if getattr(self._hmr, "pose_filter", None) is not None:
-                    outs["mhr_params"] = self._hmr.pose_filter(boxes_arg, outs["mhr_params"], None)
-                joints_3d = self._hmr.body.run(
-                    ["joints_3d"],
-                    {"mhr_params": outs["mhr_params"], "shape_params": outs["shape_params"]},
-                )[0]
-                j3d_mhr = joints_3d[0] + outs["cam_trans"][0]
-                j2d_raw = np.asarray(outs["joints_2d"][0], dtype=np.float32)
+                if self._hmr.n_crops == 0 and self._can_cuda_iobind() and hasattr(self._hmr, "_crop"):
+                    crop, cliff, sq = self._hmr._crop(rgb, boxes_arg[0], 1.0, focal)
+                    crops_arr = self._normalise_crop(crop)[None]
+                    cliffs_arr = np.asarray(cliff, dtype=np.float32)[None]
+                    joints_3d, cam_trans, j2d_norm = self._run_fit0_iobind(crops_arr, cliffs_arr)
+                    sq_arr = np.asarray(sq, dtype=np.float32)
+                    j3d_mhr = joints_3d[0] + cam_trans[0]
+                    j2d_raw = np.asarray((j2d_norm[0] + 1.0) * 0.5 * sq_arr[2:] + sq_arr[:2], dtype=np.float32)
+                else:
+                    outs = (
+                        self._hmr._estimate_fit(rgb, boxes_arg, focal)
+                        if self._hmr.n_crops
+                        else self._hmr._estimate(rgb, boxes_arg, focal)
+                    )
+                    if getattr(self._hmr, "pose_filter", None) is not None:
+                        outs["mhr_params"] = self._hmr.pose_filter(boxes_arg, outs["mhr_params"], None)
+                    joints_3d = self._hmr.body.run(
+                        ["joints_3d"],
+                        {"mhr_params": outs["mhr_params"], "shape_params": outs["shape_params"]},
+                    )[0]
+                    j3d_mhr = joints_3d[0] + outs["cam_trans"][0]
+                    j2d_raw = np.asarray(outs["joints_2d"][0], dtype=np.float32)
             else:
                 preds = self._hmr.predict(rgb, [box], confidences=[score], focal=focal)
                 if preds:
@@ -349,16 +419,7 @@ class InstantHMRDetector:
                     j2d_raw = np.asarray(p.joints_2d, dtype=np.float32)
                     body_score = float(p.confidence)
             if j3d_mhr is not None and j2d_raw is not None:
-                # names -> COCO slots; pelvis slot stays zero (MeshSolver
-                # derives the hip from the hips midpoint)
-                j3d = np.zeros((133, 3), dtype=np.float32)
-                j2d = np.zeros((133, 2), dtype=np.float32)
-                names = self._joint_names()
-                for name, slot in MHR_TO_SLOTS.items():
-                    idx = names[name]
-                    j3d[slot] = j3d_mhr[idx]
-                    if idx < len(j2d_raw):
-                        j2d[slot] = j2d_raw[idx]
+                j3d, j2d = self._map_mhr_to_coco(j3d_mhr, j2d_raw)
 
                 # Smooth keypoint box tracking for subsequent frames
                 if body_score >= self.det_score_thr and len(j2d_raw) > 0:
@@ -407,6 +468,130 @@ class InstantHMRDetector:
                           world_pts=j3d if detected else None,
                           frame_w=w, frame_h=h)
         return annotated, stats, obs
+
+    def process_batch(
+        self, frames_by_slot: dict[int, np.ndarray], draw: bool = False
+    ) -> dict[int, tuple[np.ndarray | None, dict, Observation]]:
+        """Batch N camera frames into a single GPU pass when CUDA/TRT + fit=0 is active."""
+        self._ensure_loaded()
+        can_batch = (
+            len(frames_by_slot) >= 2
+            and self.provider in ("CUDAExecutionProvider", "TensorrtExecutionProvider")
+            and getattr(self._hmr, "n_crops", None) == 0
+            and hasattr(self._hmr, "_crop")
+            and hasattr(self._hmr, "body")
+        )
+        if not can_batch:
+            return {s: self.process(fr, draw=draw, slot=s) for s, fr in frames_by_slot.items()}
+
+        t0 = time.perf_counter()
+        slot_meta: dict[int, dict] = {}
+        det_ms_total = 0.0
+        batch_slots: list[int] = []
+        crops_list: list[np.ndarray] = []
+        cliffs_list: list[np.ndarray] = []
+        squares_list: list[np.ndarray] = []
+
+        for s, frame_bgr in frames_by_slot.items():
+            self._switch_slot(s)
+            h, w = frame_bgr.shape[:2]
+            t_det = time.perf_counter()
+            box, score, ran_det = self._person_box(frame_bgr)
+            det_ms = (time.perf_counter() - t_det) * 1000 if ran_det else 0.0
+            det_ms_total += det_ms
+            detected = box is not None and score >= self.det_score_thr
+            slot_meta[s] = {"frame": frame_bgr, "h": h, "w": w, "det_ms": det_ms,
+                            "detected": detected, "score": float(score) if detected else 0.0}
+            if detected:
+                rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+                crop, cliff, sq = self._hmr._crop(rgb, np.asarray(box, dtype=np.float32), 1.0, self._focal_px(w, h))
+                batch_slots.append(s)
+                crops_list.append(self._normalise_crop(crop))
+                cliffs_list.append(np.asarray(cliff, dtype=np.float32))
+                squares_list.append(np.asarray(sq, dtype=np.float32))
+
+        t_pose = time.perf_counter()
+        j3d_map: dict[int, np.ndarray] = {}
+        j2d_map: dict[int, np.ndarray] = {}
+        if batch_slots:
+            crops_arr = np.stack(crops_list)
+            cliffs_arr = np.stack(cliffs_list)
+            mb = max(1, int(getattr(self._hmr, "max_batch", 4)))
+            use_iob = self._can_cuda_iobind()
+            j3d_chunks, cam_chunks, j2d_chunks = [], [], []
+            for start in range(0, len(batch_slots), mb):
+                c_sub = crops_arr[start:start + mb]
+                cl_sub = cliffs_arr[start:start + mb]
+                if use_iob:
+                    j3_b, cam_b, j2_b = self._run_fit0_iobind(c_sub, cl_sub)
+                else:
+                    names = ["mhr_params", "shape_params", "cam_trans", "joints_2d"]
+                    mhr_p, shp_p, cam_b, j2_b = self._hmr.network.run(
+                        names, {"image": c_sub, "cliff_cond": cl_sub}
+                    )
+                    j3_b = self._hmr.body.run(["joints_3d"], {"mhr_params": mhr_p, "shape_params": shp_p})[0]
+                j3d_chunks.append(j3_b)
+                cam_chunks.append(cam_b)
+                j2d_chunks.append(j2_b)
+
+            j3d_all = np.concatenate(j3d_chunks, axis=0)
+            cam_all = np.concatenate(cam_chunks, axis=0)
+            j2d_all = np.concatenate(j2d_chunks, axis=0)
+            sq_all = np.stack(squares_list)
+            j2d_px = (j2d_all + 1.0) * 0.5 * sq_all[:, None, 2:] + sq_all[:, None, :2]
+
+            for idx_b, s in enumerate(batch_slots):
+                m = slot_meta[s]
+                self._switch_slot(s)
+                j3d_mhr = j3d_all[idx_b] + cam_all[idx_b]
+                j2d_raw = np.asarray(j2d_px[idx_b], dtype=np.float32)
+                j3d_c, j2d_c = self._map_mhr_to_coco(j3d_mhr, j2d_raw)
+                j3d_map[s] = j3d_c
+                j2d_map[s] = j2d_c
+                if m["score"] >= self.det_score_thr and len(j2d_raw) > 0:
+                    self._box_cache = keypoint_box(j2d_raw, m["w"], m["h"])
+                    self._consecutive_misses = 0
+                else:
+                    self._consecutive_misses += 1
+                    self._box_cache = None
+
+        pose_ms_total = (time.perf_counter() - t_pose) * 1000 if batch_slots else 0.0
+        pose_ms_each = pose_ms_total / max(1, len(batch_slots))
+        infer_ms_total = (time.perf_counter() - t0) * 1000
+        infer_ms_each = infer_ms_total / max(1, len(frames_by_slot))
+
+        out: dict[int, tuple[np.ndarray | None, dict, Observation]] = {}
+        for s, m in slot_meta.items():
+            t_draw = time.perf_counter()
+            annotated = None
+            j3d_c = j3d_map.get(s)
+            j2d_c = j2d_map.get(s)
+            det_ok = m["detected"] and j3d_c is not None
+            if draw:
+                annotated = m["frame"].copy()
+                if det_ok and j3d_c is not None:
+                    ov = self.overlay
+                    draw_slot_skeleton(annotated, j3d_c, self._focal_px(m["w"], m["h"]),
+                                       hex_bgr(ov["cam_skel_color"], (0, 200, 0)),
+                                       int(ov["cam_skel_width"]),
+                                       int(ov["cam_skel_width"]) + 1)
+            draw_ms = (time.perf_counter() - t_draw) * 1000 if draw else 0.0
+            st = {
+                "infer_ms": round(infer_ms_each, 1),
+                "det_ms": round(m["det_ms"], 1),
+                "pose_ms": round(pose_ms_each if det_ok else 0.0, 1),
+                "draw_ms": round(draw_ms, 1),
+                "detected": det_ok,
+                "persons": 1 if det_ok else 0,
+                "mean_score": round(m["score"], 2),
+                "body_score": round(m["score"], 2),
+            }
+            obs = Observation(k2d=j2d_c if det_ok else None,
+                              scores=None,
+                              world_pts=j3d_c if det_ok else None,
+                              frame_w=m["w"], frame_h=m["h"])
+            out[s] = (annotated, st, obs)
+        return out
 
     def _joint_names(self) -> dict:
         if not hasattr(self, "_names_cache"):

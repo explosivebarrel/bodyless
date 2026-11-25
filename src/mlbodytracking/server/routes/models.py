@@ -253,12 +253,14 @@ async def config_detector(request: Request):
 
     prev_engine = cfg.pose.detector_engine
     prev_ihmr_model = getattr(cfg.pose, "ihmr_model", "medium")
+    prev_ihmr_fit = int(getattr(cfg.pose, "ihmr_fit", 1))
     detector = (body or {}).get("detector", cfg.pose.detector)
     engine = (body or {}).get("engine", cfg.pose.detector_engine)
     raw_variant = (body or {}).get("variant")
     variant = raw_variant if raw_variant is not None else (
         prev_ihmr_model if detector == "instanthmr" else cfg.pose.mhmr_variant
     )
+    ihmr_fit = int((body or {}).get("ihmr_fit", prev_ihmr_fit))
     det_precision = (body or {}).get("det_precision", cfg.pose.det_precision)
     det_cadence_mode = (body or {}).get("det_cadence_mode", cfg.pose.det_cadence_mode)
     det_interval_s = float((body or {}).get("det_interval_s", cfg.pose.det_interval_s))
@@ -283,7 +285,10 @@ async def config_detector(request: Request):
             return JSONResponse(
                 {"error": f"variant must be one of {list(IHMR_VARIANTS)}"},
                 status_code=400)
+        if ihmr_fit not in (0, 1, 2):
+            return JSONResponse({"error": "ihmr_fit must be 0, 1, or 2"}, status_code=400)
         cfg.pose.ihmr_model = variant
+        cfg.pose.ihmr_fit = ihmr_fit
     else:
         if variant not in MHMR_VARIANTS:
             return JSONResponse(
@@ -308,9 +313,10 @@ async def config_detector(request: Request):
             "note": "pose disabled — applies on restart"
         }
 
-    # Hot-path: update YOLOX parameters in-place if InstantHMR is already active with same engine & model
+    # Hot-path: update YOLOX parameters in-place if InstantHMR is already active with same engine, model & fit
     if (detector == "instanthmr" and getattr(pose_worker.estimator, "name", None) == "instanthmr"
             and engine == prev_engine and cfg.pose.ihmr_model == prev_ihmr_model
+            and cfg.pose.ihmr_fit == prev_ihmr_fit
             and hasattr(pose_worker.estimator, "update_detector_config")):
         pose_worker.estimator.update_detector_config(
             det_precision=det_precision,

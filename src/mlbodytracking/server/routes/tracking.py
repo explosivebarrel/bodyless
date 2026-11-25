@@ -638,6 +638,9 @@ async def config_cameras(request: Request):
         if "index" in body and int(body["index"]) != cfg_app.camera.index:
             cfg_app.camera.index = int(body["index"])
             need_switch = True
+        if "fourcc" in body and str(body["fourcc"]) != getattr(cfg_app.camera, "fourcc", "MJPG"):
+            cfg_app.camera.fourcc = str(body["fourcc"])
+            need_switch = True
         if "width" in body and "height" in body:
             w, h = int(body["width"]), int(body["height"])
             if w > 0 and h > 0:

@@ -52,7 +52,7 @@ class Camera:
         self._actual: tuple[int, int] | None = None   # actual delivered frame size
 
         self._cap: cv2.VideoCapture | None = None
-        self._lock = threading.Lock()
+        self._lock = threading.Condition()
         self._stop = threading.Event()
         self._frame = None
         self._ts = 0.0
@@ -185,7 +185,20 @@ class Camera:
             with self._lock:
                 self._frame = frame
                 self._ts = now
+                self._lock.notify_all()
             self._grab_ts.append(now)
+
+    def wait_frame(self, last_ts: float, timeout: float = 0.02) -> tuple:
+        """Block until a frame newer than last_ts arrives or timeout elapses."""
+        with self._lock:
+            if self._frame is None or self._ts == last_ts:
+                self._lock.wait_for(
+                    lambda: self._stop.is_set() or (self._frame is not None and self._ts != last_ts),
+                    timeout=timeout,
+                )
+            if self._frame is None:
+                return None, 0.0
+            return self._frame.copy(), self._ts
 
     def latest(self) -> tuple:
         """(frame_copy, grab_timestamp) or (None, 0.0) before the first frame."""
@@ -216,6 +229,8 @@ class Camera:
 
     def close(self) -> None:
         self._stop.set()
+        with self._lock:
+            self._lock.notify_all()
         self._thread.join(timeout=3)
         if self._cap is not None:
             self._cap.release()

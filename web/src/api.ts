@@ -285,6 +285,7 @@ export interface CameraSlotStatus {
   manual_exposure?: boolean;
   exposure?: number;
   gain?: number;
+  fourcc?: string;
   mirror_input: boolean;
   fov_deg: number;
   pitch_deg: number;
@@ -554,6 +555,7 @@ export const api = {
       det_cadence_mode?: string;
       det_interval_s?: number;
       det_score_thr?: number;
+      ihmr_fit?: number;
     }
   ) =>
     postJson<{

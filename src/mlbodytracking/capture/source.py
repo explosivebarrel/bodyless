@@ -84,6 +84,16 @@ class SourceHub:
     def latest(self) -> tuple:
         return self._source.latest()
 
+    def wait_frame(self, last_ts: float, timeout: float = 0.02) -> tuple:
+        src = self._source
+        if hasattr(src, "wait_frame"):
+            return src.wait_frame(last_ts, timeout=timeout)
+        frame, ts = src.latest()
+        if frame is None or ts == last_ts:
+            import time
+            time.sleep(min(0.001, timeout))
+        return src.latest()
+
     def meta(self) -> tuple:
         return self._source.meta()
 

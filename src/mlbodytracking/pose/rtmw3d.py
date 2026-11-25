@@ -393,10 +393,15 @@ class PoseWorker:
 
     def _loop(self) -> None:
         while not self._stop.is_set():
-            frame, ts = self.camera.latest()
-            if frame is None or ts == self._last_ts:
-                time.sleep(0.001)
-                continue
+            if hasattr(self.camera, "wait_frame"):
+                frame, ts = self.camera.wait_frame(self._last_ts, timeout=0.02)
+                if frame is None or ts == self._last_ts:
+                    continue
+            else:
+                frame, ts = self.camera.latest()
+                if frame is None or ts == self._last_ts:
+                    time.sleep(0.001)
+                    continue
             self._last_ts = ts
             now_t = time.time()
             queue_ms = (now_t - ts) * 1000.0 if ts > 0 else 0.0
@@ -431,22 +436,38 @@ class PoseWorker:
                     if self.estimator is None:
                         time.sleep(0.02)
                         continue
-                    annotated, stats, raw = self.estimator.process(frame, draw=draw, slot=0)
                     iter_slots = sorted(all_frames.keys()) if draw else sorted(synced.keys())
-                    for s in iter_slots:
-                        if s == 0:
-                            continue
-                        s_frame = all_frames[s][0]
-                        is_synced = s in synced
-                        ann_i, st_i, raw_i = self.estimator.process(s_frame, draw=draw, slot=s)
-                        if ann_i is not None:
-                            ann_slots[s] = ann_i
-                        if is_synced and raw_i is not None:
-                            raw_synced[s] = raw_i
-                        if st_i:
-                            for k in ("infer_ms", "pose_ms", "det_ms"):
-                                if k in st_i and st_i[k] is not None:
-                                    stats[k] = round(float(stats.get(k) or 0.0) + float(st_i[k]), 1)
+                    extra_slots = [s for s in iter_slots if s != 0]
+                    if extra_slots and hasattr(self.estimator, "process_batch"):
+                        frames_batch = {0: frame}
+                        for s in extra_slots:
+                            frames_batch[s] = all_frames[s][0]
+                        batch_out = self.estimator.process_batch(frames_batch, draw=draw)
+                        annotated, stats, raw = batch_out[0]
+                        for s in extra_slots:
+                            ann_i, st_i, raw_i = batch_out[s]
+                            if ann_i is not None:
+                                ann_slots[s] = ann_i
+                            if s in synced and raw_i is not None:
+                                raw_synced[s] = raw_i
+                            if st_i:
+                                for k in ("infer_ms", "pose_ms", "det_ms"):
+                                    if k in st_i and st_i[k] is not None:
+                                        stats[k] = round(float(stats.get(k) or 0.0) + float(st_i[k]), 1)
+                    else:
+                        annotated, stats, raw = self.estimator.process(frame, draw=draw, slot=0)
+                        for s in extra_slots:
+                            s_frame = all_frames[s][0]
+                            is_synced = s in synced
+                            ann_i, st_i, raw_i = self.estimator.process(s_frame, draw=draw, slot=s)
+                            if ann_i is not None:
+                                ann_slots[s] = ann_i
+                            if is_synced and raw_i is not None:
+                                raw_synced[s] = raw_i
+                            if st_i:
+                                for k in ("infer_ms", "pose_ms", "det_ms"):
+                                    if k in st_i and st_i[k] is not None:
+                                        stats[k] = round(float(stats.get(k) or 0.0) + float(st_i[k]), 1)
 
                 stats["queue_ms"] = round(max(queue_ms, 0.0), 1)
                 obs = replace(raw, frame_ts=ts) if raw is not None else raw

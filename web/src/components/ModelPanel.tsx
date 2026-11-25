@@ -420,6 +420,19 @@ export const ModelPanel = memo(function ModelPanel({
                 </option>
               ))}
             </select>
+            <span className="hint">fit</span>
+            <select
+              disabled={busy}
+              value={String(solve?.ihmr_fit ?? 1)}
+              onChange={(e) => applyDetector(`ihmr fit ${e.target.value}`,
+                                            { detector: "instanthmr",
+                                              ihmr_fit: Number(e.target.value) })}
+              title="0 = чистый регрессор (быстрее, на CUDA/TRT работает батчинг N камер); 1 = с 1-кроп кинематическим фитом"
+            >
+              <option value="0">0 (fast, batch)</option>
+              <option value="1">1 (refined)</option>
+              <option value="2">2 (2-crop)</option>
+            </select>
             <span className="hint">TRT engine builds on first switch</span>
           </>
         )}

@@ -526,6 +526,19 @@ export function CameraPanel({
                 <button onClick={applyRes}>Apply</button>
                 <button className="chip" onClick={() => isPrimary ? onResolution(1280, 720) : void updateSlot(slotId, { width: 1280, height: 720 })}>720p</button>
                 <button className="chip" onClick={() => isPrimary ? onResolution(640, 480) : void updateSlot(slotId, { width: 640, height: 480 })}>480p</button>
+                <span className="hint">fmt</span>
+                <select
+                  value={currentSlot.fourcc ?? "MJPG"}
+                  onChange={(e) => {
+                    const fmt = e.target.value;
+                    void updateSlot(slotId, { fourcc: fmt }, `Cam #${slotId} format → ${fmt || "auto"}`);
+                  }}
+                  title="Формат потока камеры: MJPG (меньше USB-трафика) или YUY2 (несжатый, на 480p часто ниже задержка)"
+                >
+                  <option value="MJPG">MJPG</option>
+                  <option value="YUY2">YUY2</option>
+                  <option value="">auto</option>
+                </select>
               </div>
               <div className="row" style={{ marginTop: 6, gap: 6, flexWrap: "wrap" }}>
                 <button

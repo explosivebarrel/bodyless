@@ -32,7 +32,7 @@ def capabilities() -> dict:
             d["variants"] = sorted(MHMR_VARIANTS)
         if name == "instanthmr":
             d["variants"] = list(IHMR_VARIANTS)
-            d["fit_options"] = [1, 2]
+            d["fit_options"] = [0, 1, 2]
             d["det_precisions"] = ["fp16", "fp32"]
             d["det_cadence_modes"] = ["periodic", "loss_only"]
             d["det_intervals_s"] = [0.5, 1.0, 2.0, 3.0, 5.0]
