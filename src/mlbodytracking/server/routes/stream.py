@@ -114,8 +114,8 @@ async def video_cam_slot_mjpeg(slot: int, request: Request):
                 if frame is None or ts == last_ts or (time.monotonic() - last_sent) < min_interval:
                     time.sleep(0.03)
                     continue
-                if slot == 1 and pose_worker is not None and hasattr(pose_worker, "annotated_slot"):
-                    ann = pose_worker.annotated_slot(1)
+                if slot >= 1 and pose_worker is not None and hasattr(pose_worker, "annotated_slot"):
+                    ann = pose_worker.annotated_slot(slot)
                     if ann is not None:
                         frame = ann
                 last_ts = ts

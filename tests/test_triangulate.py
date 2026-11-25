@@ -6,7 +6,7 @@ import numpy as np
 
 from mlbodytracking.solve.cam_calib import calibrate_multicam_aruco
 from mlbodytracking.solve.geometry import focal_px
-from mlbodytracking.solve.triangulate import relative_extrinsics, triangulate_keypoints
+from mlbodytracking.solve.triangulate import relative_extrinsics, triangulate_keypoints, triangulate_multiview
 
 
 def test_triangulate_keypoints_recovers_exact_3d_points():
@@ -93,3 +93,52 @@ def test_calibrate_multicam_aruco_recovers_baseline_and_angle():
     assert res["method"] == "multicam_aruco"
     assert 35.0 < res["convergence_deg"] < 45.0, res
     assert res["baseline_m"] > 1.2, res
+
+
+def test_triangulate_multiview_three_views_and_outlier_drop():
+    w, h, fov = 1280, 720, 80.0
+    f = focal_px(w, h, fov)
+    cx, cy = w / 2.0, h / 2.0
+
+    def _rot_y(deg: float) -> np.ndarray:
+        th = math.radians(deg)
+        return np.array([
+            [math.cos(th), 0.0, math.sin(th)],
+            [0.0, 1.0, 0.0],
+            [-math.sin(th), 0.0, math.cos(th)],
+        ], dtype=np.float64)
+
+    R1 = _rot_y(-40.0)
+    t1 = np.array([2.2, 0.1, 0.4], dtype=np.float64)
+    R2 = _rot_y(40.0)
+    t2 = np.array([-2.1, -0.05, 0.5], dtype=np.float64)
+
+    pts_3d = np.array([
+        [0.15, -0.4 + i * 0.05, 2.9 + (i % 3) * 0.12] for i in range(17)
+    ], dtype=np.float64)
+
+    def _proj(pts, R_to_0, t_to_0):
+        out = np.zeros((len(pts), 2), dtype=np.float64)
+        R_0to = R_to_0.T
+        for i, p0 in enumerate(pts):
+            pi = R_0to @ (p0 - t_to_0)
+            out[i] = [cx + f * pi[0] / pi[2], cy + f * pi[1] / pi[2]]
+        return out
+
+    k2_0 = _proj(pts_3d, np.eye(3), np.zeros(3))
+    k2_1 = _proj(pts_3d, R1, t1)
+    k2_2 = _proj(pts_3d, R2, t2)
+    # Inject a large outlier in view 2 on joint 3
+    k2_2[3, 0] += 250.0
+
+    views = [
+        {"k2": k2_0, "scores": np.full(17, 0.9), "w": w, "h": h, "fov": fov, "R_to_0": np.eye(3), "t_to_0": np.zeros(3)},
+        {"k2": k2_1, "scores": np.full(17, 0.88), "w": w, "h": h, "fov": fov, "R_to_0": R1, "t_to_0": t1},
+        {"k2": k2_2, "scores": np.full(17, 0.85), "w": w, "h": h, "fov": fov, "R_to_0": R2, "t_to_0": t2},
+    ]
+
+    out, valid, stats = triangulate_multiview(views)
+    assert stats["triangulated"] == 17
+    assert bool(valid.all())
+    assert stats["mean_reproj_px"] is not None and stats["mean_reproj_px"] < 1.0
+    assert np.allclose(out, pts_3d, atol=1e-3)

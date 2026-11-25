@@ -278,3 +278,6 @@ def draw_secondary_floor_geometry(
         dashed_line(img, seg[0], seg[1], f_color, f_w,
                     int(ov["cam_floor_dash_on"]), int(ov["cam_floor_dash_off"]))
     return img
+
+
+draw_slot_floor_geometry = draw_secondary_floor_geometry

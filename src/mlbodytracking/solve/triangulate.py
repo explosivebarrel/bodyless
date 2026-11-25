@@ -163,3 +163,143 @@ def triangulate_keypoints(
         "baseline_m": round(float(np.linalg.norm(o1)), 3),
     }
     return world_pts, valid, stats
+
+
+def _solve_n_rays(origins: list[np.ndarray], dirs: list[np.ndarray], weights: list[float]) -> np.ndarray | None:
+    """Weighted least-squares closest point to N 3D rays."""
+    A = np.zeros((3, 3), dtype=np.float64)
+    b = np.zeros(3, dtype=np.float64)
+    I3 = np.eye(3, dtype=np.float64)
+    for o, d, w in zip(origins, dirs, weights):
+        P = I3 - np.outer(d, d)
+        A += w * P
+        b += w * (P @ o)
+    if np.linalg.cond(A) > 1e6:
+        return None
+    return np.linalg.solve(A, b)
+
+
+def triangulate_multiview(
+    views: list[dict[str, Any]],
+    score_thr: float = 0.25,
+    max_reproj_px: float = 45.0,
+) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    """Triangulate N 2D keypoints from M >= 2 calibrated views into Camera 0 OpenCV 3D space.
+
+    Each view dict contains: k2, scores, w, h, fov, R_to_0, t_to_0.
+    """
+    if len(views) < 2:
+        n_k = len(views[0]["k2"]) if views else 0
+        return np.zeros((n_k, 3), dtype=np.float64), np.zeros(n_k, dtype=bool), {"triangulated": 0, "mean_reproj_px": None}
+
+    if len(views) == 2:
+        v0, v1 = views[0], views[1]
+        # Compute relative transform from v1 to v0: if v0 is slot 0 (I, 0), use v1's R_to_0, t_to_0 directly
+        R0 = np.asarray(v0["R_to_0"], dtype=np.float64).reshape(3, 3)
+        t0 = np.asarray(v0["t_to_0"], dtype=np.float64).reshape(3)
+        R1 = np.asarray(v1["R_to_0"], dtype=np.float64).reshape(3, 3)
+        t1 = np.asarray(v1["t_to_0"], dtype=np.float64).reshape(3)
+        if np.allclose(R0, np.eye(3)) and np.allclose(t0, 0.0):
+            return triangulate_keypoints(
+                v0["k2"], v0.get("scores"), v0["w"], v0["h"], v0["fov"],
+                v1["k2"], v1.get("scores"), v1["w"], v1["h"], v1["fov"],
+                R1, t1, score_thr=score_thr, max_reproj_px=max_reproj_px,
+            )
+
+    n = min(len(v["k2"]) for v in views)
+    n_out = len(views[0]["k2"])
+    world_pts = np.zeros((n_out, 3), dtype=np.float64)
+    valid = np.zeros(n_out, dtype=bool)
+
+    prepped = []
+    for v in views:
+        f = focal_px(v["w"], v["h"], v["fov"])
+        R = np.asarray(v["R_to_0"], dtype=np.float64).reshape(3, 3)
+        t = np.asarray(v["t_to_0"], dtype=np.float64).reshape(3)
+        prepped.append({
+            "k2": v["k2"],
+            "scores": v.get("scores"),
+            "f": f,
+            "cx": v["w"] / 2.0,
+            "cy": v["h"] / 2.0,
+            "R": R,
+            "RT": R.T,
+            "o": t,
+        })
+
+    reproj_errs: list[float] = []
+    for i in range(n):
+        obs_idx: list[int] = []
+        origins: list[np.ndarray] = []
+        dirs: list[np.ndarray] = []
+        weights: list[float] = []
+        uvs: list[tuple[float, float]] = []
+
+        for vi, pv in enumerate(prepped):
+            sc = float(pv["scores"][i]) if pv["scores"] is not None else 1.0
+            if sc < score_thr:
+                continue
+            u, v_px = float(pv["k2"][i][0]), float(pv["k2"][i][1])
+            if abs(u) < 1.0 and abs(v_px) < 1.0:
+                continue
+            d_loc = np.array([(u - pv["cx"]) / pv["f"], (v_px - pv["cy"]) / pv["f"], 1.0], dtype=np.float64)
+            d_loc /= np.linalg.norm(d_loc)
+            obs_idx.append(vi)
+            origins.append(pv["o"])
+            dirs.append(pv["R"] @ d_loc)
+            weights.append(sc)
+            uvs.append((u, v_px))
+
+        if len(obs_idx) < 2:
+            continue
+
+        pt = _solve_n_rays(origins, dirs, weights)
+        if pt is None:
+            continue
+
+        def _errs(p3: np.ndarray, indices: list[int], uv_list: list[tuple[float, float]]) -> list[float] | None:
+            errs = []
+            for vi, (u, v_px) in zip(indices, uv_list):
+                pv = prepped[vi]
+                p_loc = pv["RT"] @ (p3 - pv["o"])
+                if p_loc[2] <= 0.2:
+                    return None
+                pu = pv["cx"] + pv["f"] * p_loc[0] / p_loc[2]
+                pv_y = pv["cy"] + pv["f"] * p_loc[1] / p_loc[2]
+                errs.append(math.hypot(pu - u, pv_y - v_px))
+            return errs
+
+        errs = _errs(pt, obs_idx, uvs)
+        if (errs is None or max(errs) > max_reproj_px) and len(obs_idx) >= 3:
+            # Leave-one-out: pick the subset with the lowest mean reprojection error
+            best_pt, best_errs, best_mean = None, None, float("inf")
+            for drop_k in range(len(obs_idx)):
+                keep = [k for k in range(len(obs_idx)) if k != drop_k]
+                cand_pt = _solve_n_rays([origins[k] for k in keep], [dirs[k] for k in keep], [weights[k] for k in keep])
+                if cand_pt is None or cand_pt[2] <= 0.2:
+                    continue
+                cand_errs = _errs(cand_pt, [obs_idx[k] for k in keep], [uvs[k] for k in keep])
+                if cand_errs is None:
+                    continue
+                cand_mean = float(np.mean(cand_errs))
+                if cand_mean < best_mean:
+                    best_pt, best_errs, best_mean = cand_pt, cand_errs, cand_mean
+            if best_pt is None:
+                continue
+            pt, errs = best_pt, best_errs
+
+        if errs is None or pt[2] <= 0.2:
+            continue
+        mean_err = float(np.mean(errs))
+        if mean_err > max_reproj_px:
+            continue
+
+        world_pts[i] = pt
+        valid[i] = True
+        reproj_errs.append(mean_err)
+
+    return world_pts, valid, {
+        "triangulated": int(valid.sum()),
+        "mean_reproj_px": round(float(np.mean(reproj_errs)), 2) if reproj_errs else None,
+        "views": len(views),
+    }

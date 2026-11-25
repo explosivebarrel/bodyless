@@ -6,19 +6,28 @@ import time
 from mlbodytracking.hardware import get_cached_gpu_summary
 
 
-def _secondary_pose_in_cam0(rt: dict | None) -> dict | None:
-    """Return secondary camera position and axes in Cam 0 OpenCV frame when calibrated."""
-    ext = rt.get("triangulate_extrinsics") if rt is not None else None
+def _slot_pose_in_cam0(rt: dict | None, slot: int) -> dict | None:
+    """Return camera slot position and axes in Cam 0 OpenCV frame when calibrated."""
+    if rt is None or slot <= 0:
+        return None
+    ext_map = rt.get("triangulate_extrinsics_map")
+    ext = ext_map.get(slot) if isinstance(ext_map, dict) else None
+    if ext is None and slot == 1:
+        ext = rt.get("triangulate_extrinsics")
     if not ext or len(ext) < 2:
         return None
-    R_1to0, t_1to0 = ext[0], ext[1]
-    pos = t_1to0.ravel()
+    R_ito0, t_ito0 = ext[0], ext[1]
+    pos = t_ito0.ravel()
     return {
         "pos": [round(float(v), 4) for v in pos],
-        "right": [round(float(v), 4) for v in R_1to0[:, 0]],
-        "up": [round(float(-v), 4) for v in R_1to0[:, 1]],
-        "fwd": [round(float(v), 4) for v in R_1to0[:, 2]],
+        "right": [round(float(v), 4) for v in R_ito0[:, 0]],
+        "up": [round(float(-v), 4) for v in R_ito0[:, 1]],
+        "fwd": [round(float(v), 4) for v in R_ito0[:, 2]],
     }
+
+
+def _secondary_pose_in_cam0(rt: dict | None) -> dict | None:
+    return _slot_pose_in_cam0(rt, 1)
 
 
 def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
@@ -94,7 +103,8 @@ def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
                 "pitch_deg": c.secondary_camera.pitch_deg,
                 "roll_deg": c.secondary_camera.roll_deg,
                 "height_m": c.secondary_camera.height_m,
-                "calibrated": (rt is not None and rt.get("triangulate_extrinsics") is not None),
+                "calibrated": _slot_pose_in_cam0(rt, 1) is not None,
+                "pose_in_cam0": _slot_pose_in_cam0(rt, 1),
             }] if (c is not None and c.secondary_camera.enabled) else [])
             + [
                 {
@@ -116,7 +126,8 @@ def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
                     "pitch_deg": ec.pitch_deg,
                     "roll_deg": ec.roll_deg,
                     "height_m": ec.height_m,
-                    "calibrated": len(ec.rvec) == 3,
+                    "calibrated": (_slot_pose_in_cam0(rt, idx + 2) is not None) or (len(ec.rvec) == 3),
+                    "pose_in_cam0": _slot_pose_in_cam0(rt, idx + 2),
                 }
                 for idx, ec in enumerate(getattr(c, "extra_cameras", []) if c is not None else [])
             ]

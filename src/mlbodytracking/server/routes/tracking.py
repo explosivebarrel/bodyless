@@ -42,6 +42,28 @@ _OVERLAY_ENUM_KEYS = {
 }
 
 
+def _refresh_extrinsics_fov(runtime, slot: int, fov_deg: float) -> None:
+    """Keep cached triangulation extrinsics FOV in sync when a camera's FOV changes."""
+    if runtime is None:
+        return
+    fov = float(fov_deg)
+    tri_map = runtime.get("triangulate_extrinsics_map")
+    if isinstance(tri_map, dict):
+        if slot == 0:
+            for s, entry in list(tri_map.items()):
+                if entry is not None and len(entry) >= 4:
+                    tri_map[s] = (entry[0], entry[1], fov, entry[3])
+        elif slot in tri_map and tri_map[slot] is not None and len(tri_map[slot]) >= 4:
+            entry = tri_map[slot]
+            tri_map[slot] = (entry[0], entry[1], entry[2], fov)
+    tri_ext = runtime.get("triangulate_extrinsics")
+    if tri_ext is not None and len(tri_ext) >= 4:
+        if slot == 0:
+            runtime["triangulate_extrinsics"] = (tri_ext[0], tri_ext[1], fov, tri_ext[3])
+        elif slot == 1:
+            runtime["triangulate_extrinsics"] = (tri_ext[0], tri_ext[1], tri_ext[2], fov)
+
+
 @router.post("/api/calib/scale")
 async def calib_scale(request: Request):
     from mlbodytracking.solve.calib import calibrate_scale
@@ -131,6 +153,7 @@ async def calib_fov(request: Request, distance_m: float = 0.0, slot: int = 0):
         est = getattr(pw, "estimator", None) if pw is not None else None
         if est is not None and hasattr(est, "fov_deg") and cfg_app is not None:
             est.fov_deg = cfg_app.solve.fov_deg
+        _refresh_extrinsics_fov(getattr(request.app.state, "runtime", None), 0, solver.fov_deg)
         return res
 
     # Secondary/extra camera slot FOV calibration
@@ -180,6 +203,7 @@ async def calib_fov(request: Request, distance_m: float = 0.0, slot: int = 0):
         sc.fov_deg = float(res["fov_deg"])
         cfg_app.solve.fov_profiles[f"slot{slot}:{fw}x{fh}"] = float(res["fov_deg"])
         cfg_app.save()
+    _refresh_extrinsics_fov(runtime, slot, float(res["fov_deg"]))
     return res
 
 
@@ -204,16 +228,24 @@ async def calib_anchor_auto(request: Request):
     fwd0 = np.array([0.0, -sp, cp])
     cam0_pos = np.array([0.0, h0, 0.0])
 
-    # Collect (origin_xz, dir_xz) on the horizontal plane (or ray intersection near y=0.5)
+    # Collect (origin_xz, dir_xz) on the horizontal plane for all calibrated cameras
     rays = [(cam0_pos, fwd0)]
-    ext = runtime.get("triangulate_extrinsics") if runtime else None
-    if ext is not None and len(ext) >= 2:
-        R_1to0, t_1to0 = ext[0], ext[1]
-        t_cv = np.asarray(t_1to0, dtype=float).ravel()
-        f_cv = np.asarray(R_1to0[:, 2], dtype=float).ravel()
-        cam1_pos = cam0_pos + t_cv[0] * right0 - t_cv[1] * up0 + t_cv[2] * fwd0
-        fwd1 = f_cv[0] * right0 - f_cv[1] * up0 + f_cv[2] * fwd0
-        rays.append((cam1_pos, fwd1 / max(1e-6, float(np.linalg.norm(fwd1)))))
+    ext_map: dict[int, tuple] = {}
+    if runtime:
+        em = runtime.get("triangulate_extrinsics_map")
+        if isinstance(em, dict) and em:
+            ext_map = em
+        elif (ext1 := runtime.get("triangulate_extrinsics")) is not None:
+            ext_map = {1: ext1}
+    for _slot, ext in sorted(ext_map.items()):
+        if not ext or len(ext) < 2:
+            continue
+        R_ito0, t_ito0 = ext[0], ext[1]
+        t_cv = np.asarray(t_ito0, dtype=float).ravel()
+        f_cv = np.asarray(R_ito0[:, 2], dtype=float).ravel()
+        cami_pos = cam0_pos + t_cv[0] * right0 - t_cv[1] * up0 + t_cv[2] * fwd0
+        fwdi = f_cv[0] * right0 - f_cv[1] * up0 + f_cv[2] * fwd0
+        rays.append((cami_pos, fwdi / max(1e-6, float(np.linalg.norm(fwdi)))))
 
     if len(rays) >= 2:
         # Closest point in XZ to all 2D ray lines
@@ -360,8 +392,8 @@ async def calib_camera_auto(request: Request):
 
 @router.post("/api/calib/multicam_aruco")
 async def calib_multicam_aruco(request: Request):
-    """Calibrate primary + secondary cameras from a shared floor ArUco marker."""
-    from mlbodytracking.solve.cam_calib import calibrate_multicam_aruco
+    """Calibrate all active cameras (0..N-1) from a shared floor ArUco marker."""
+    from mlbodytracking.solve.cam_calib import calibrate_from_aruco_floor
     from mlbodytracking.solve.triangulate import relative_extrinsics
 
     runtime = getattr(request.app.state, "runtime", None)
@@ -371,10 +403,14 @@ async def calib_multicam_aruco(request: Request):
     if multi_hub is None or multi_hub.secondary is None:
         return JSONResponse({"error": "secondary camera is not active"}, status_code=409)
 
-    (f0, _), sec_pair, skew = multi_hub.latest_synced(max_skew_ms=250.0)
-    if f0 is None or sec_pair is None or sec_pair[0] is None:
-        return JSONResponse({"error": "both cameras must deliver a frame simultaneously"}, status_code=409)
-    f1, _ = sec_pair
+    synced, all_frames, skews = (
+        multi_hub.latest_synced_all(max_skew_ms=250.0)
+        if hasattr(multi_hub, "latest_synced_all")
+        else ({}, {}, {})
+    )
+    f0 = synced[0][0] if 0 in synced else None
+    if f0 is None or len(all_frames) < 2:
+        return JSONResponse({"error": "at least two cameras must deliver a frame"}, status_code=409)
 
     try:
         body = await request.json()
@@ -383,41 +419,81 @@ async def calib_multicam_aruco(request: Request):
     body = body or {}
     marker_size_cm = float(body.get("marker_size_cm", 16.0))
     marker_id = int(body.get("marker_id", 0))
+    marker_m = marker_size_cm / 100.0
 
     fov0 = float(getattr(solver, "fov_deg", None) or (cfg_app.solve.fov_deg if cfg_app else 100.0))
-    fov1 = float(cfg_app.secondary_camera.fov_deg if cfg_app else 80.0)
+    c0 = calibrate_from_aruco_floor(f0, fov_deg=fov0, marker_size_m=marker_m, marker_id=marker_id)
+    if "error" in c0:
+        return JSONResponse({"error": f"camera 0: {c0['error']}"}, status_code=409)
 
-    res = calibrate_multicam_aruco(
-        f0, f1, fov0_deg=fov0, fov1_deg=fov1,
-        marker_size_m=marker_size_cm / 100.0, marker_id=marker_id,
-    )
-    if "error" in res:
-        return JSONResponse(res, status_code=409)
-
-    c0, c1 = res["cam0"], res["cam1"]
-    R10, t10, _, _ = relative_extrinsics(c0["rvec"], c0["tvec"], c1["rvec"], c1["tvec"])
-    if runtime is not None:
-        runtime["triangulate_extrinsics"] = (R10, t10, fov0, fov1)
     if cfg_app is not None:
         cfg_app.solve.camera_pitch_deg = float(c0["pitch_deg"])
         cfg_app.solve.camera_roll_deg = float(c0["roll_deg"])
         cfg_app.solve.camera_height_m = float(c0["camera_height_m"])
-        cfg_app.secondary_camera.pitch_deg = float(c1["pitch_deg"])
-        cfg_app.secondary_camera.roll_deg = float(c1["roll_deg"])
-        cfg_app.secondary_camera.height_m = float(c1["camera_height_m"])
-        cfg_app.secondary_camera.cam0_rvec = list(c0["rvec"])
-        cfg_app.secondary_camera.cam0_tvec = list(c0["tvec"])
-        cfg_app.secondary_camera.rvec = list(c1["rvec"])
-        cfg_app.secondary_camera.tvec = list(c1["tvec"])
-        cfg_app.save()
     if solver is not None:
         solver.camera_pitch_deg = float(c0["pitch_deg"])
         solver.camera_roll_deg = float(c0["roll_deg"])
         solver.camera_height_m = float(c0["camera_height_m"])
 
-    res["skew_ms"] = skew
-    res["applied"] = True
-    return res
+    ext_map: dict[int, tuple] = {}
+    calibrated_slots: dict[int, dict] = {0: c0}
+    errors: dict[int, str] = {}
+    first_baseline = None
+    first_conv = None
+
+    for s in sorted(all_frames.keys()):
+        if s == 0:
+            continue
+        fs = all_frames[s][0]
+        sc_cfg = (
+            cfg_app.secondary_camera
+            if (cfg_app is not None and s == 1)
+            else (cfg_app.extra_cameras[s - 2] if (cfg_app is not None and 0 <= s - 2 < len(cfg_app.extra_cameras)) else None)
+        )
+        fovs = float(sc_cfg.fov_deg if sc_cfg is not None else 80.0)
+        cs = calibrate_from_aruco_floor(fs, fov_deg=fovs, marker_size_m=marker_m, marker_id=marker_id)
+        if "error" in cs:
+            errors[s] = str(cs["error"])
+            continue
+        R_s0, t_s0, baseline_m, conv_deg = relative_extrinsics(
+            c0["rvec"], c0["tvec"], cs["rvec"], cs["tvec"]
+        )
+        ext_map[s] = (R_s0, t_s0, fov0, fovs)
+        calibrated_slots[s] = cs
+        if first_baseline is None:
+            first_baseline, first_conv = baseline_m, conv_deg
+        if sc_cfg is not None:
+            sc_cfg.pitch_deg = float(cs["pitch_deg"])
+            sc_cfg.roll_deg = float(cs["roll_deg"])
+            sc_cfg.height_m = float(cs["camera_height_m"])
+            sc_cfg.cam0_rvec = list(c0["rvec"])
+            sc_cfg.cam0_tvec = list(c0["tvec"])
+            sc_cfg.rvec = list(cs["rvec"])
+            sc_cfg.tvec = list(cs["tvec"])
+
+    if not ext_map:
+        first_err = next(iter(errors.values()), "marker not visible on secondary cameras")
+        return JSONResponse({"error": f"secondary camera: {first_err}"}, status_code=409)
+
+    if runtime is not None:
+        runtime["triangulate_extrinsics_map"] = ext_map
+        if 1 in ext_map:
+            runtime["triangulate_extrinsics"] = ext_map[1]
+    if cfg_app is not None:
+        cfg_app.save()
+
+    return {
+        "method": "multicam_aruco",
+        "marker_id": marker_id,
+        "cam0": c0,
+        "cam1": calibrated_slots.get(1),
+        "calibrated_slots": sorted(calibrated_slots.keys()),
+        "errors": errors,
+        "baseline_m": first_baseline,
+        "convergence_deg": first_conv,
+        "skew_ms": skews.get(1),
+        "applied": True,
+    }
 
 
 @router.post("/api/config/secondary-camera")
@@ -573,6 +649,7 @@ async def config_cameras(request: Request):
                     cfg_app.solve.fov_deg = restored
                     if solver is not None:
                         solver.fov_deg = restored
+                    _refresh_extrinsics_fov(runtime, 0, restored)
                 if not need_switch:
                     camera.apply_resolution(w, h)
         if "rotate_deg" in body:
@@ -609,6 +686,7 @@ async def config_cameras(request: Request):
                 solver.fov_deg = fov
             prof_key = f"slot0:{cfg_app.camera.width}x{cfg_app.camera.height}"
             cfg_app.solve.fov_profiles[prof_key] = fov
+            _refresh_extrinsics_fov(runtime, 0, fov)
         if need_switch:
             cfg_app.source.type = "opencv"
             camera.switch(build_source(cfg_app))
@@ -632,8 +710,10 @@ async def config_cameras(request: Request):
     prof_key = f"slot{slot}:{int(sc.width)}x{int(sc.height)}"
     if "fov_deg" in body:
         cfg_app.solve.fov_profiles[prof_key] = float(sc.fov_deg)
+        _refresh_extrinsics_fov(runtime, slot, float(sc.fov_deg))
     elif ("width" in body or "height" in body) and prof_key in getattr(cfg_app.solve, "fov_profiles", {}):
         sc.fov_deg = float(cfg_app.solve.fov_profiles[prof_key])
+        _refresh_extrinsics_fov(runtime, slot, float(sc.fov_deg))
     cfg_app.save()
     if multi_hub is not None:
         src = multi_hub.get_slot(slot)

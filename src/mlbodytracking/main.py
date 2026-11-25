@@ -32,15 +32,19 @@ def main() -> None:
     from mlbodytracking.capture.multi import MultiCameraHub, build_secondary_source
     extras = [build_secondary_source(ec) for ec in getattr(config, "extra_cameras", []) if ec.enabled]
     multi_hub = MultiCameraHub(source, build_secondary_source(config.secondary_camera), extras=extras)
-    tri_ext = None
-    sec_cfg = config.secondary_camera
-    if (len(sec_cfg.cam0_rvec) == 3 and len(sec_cfg.cam0_tvec) == 3
-            and len(sec_cfg.rvec) == 3 and len(sec_cfg.tvec) == 3):
-        from mlbodytracking.solve.triangulate import relative_extrinsics
-        R10, t10, _, _ = relative_extrinsics(
-            sec_cfg.cam0_rvec, sec_cfg.cam0_tvec, sec_cfg.rvec, sec_cfg.tvec
-        )
-        tri_ext = (R10, t10, float(config.solve.fov_deg), float(sec_cfg.fov_deg))
+    tri_ext_map: dict[int, tuple] = {}
+    from mlbodytracking.solve.triangulate import relative_extrinsics
+    for slot_idx, sc_cfg in (
+        [(1, config.secondary_camera)]
+        + [(i + 2, ec) for i, ec in enumerate(getattr(config, "extra_cameras", []))]
+    ):
+        if (sc_cfg.enabled and len(sc_cfg.cam0_rvec) == 3 and len(sc_cfg.cam0_tvec) == 3
+                and len(sc_cfg.rvec) == 3 and len(sc_cfg.tvec) == 3):
+            R_s0, t_s0, _, _ = relative_extrinsics(
+                sc_cfg.cam0_rvec, sc_cfg.cam0_tvec, sc_cfg.rvec, sc_cfg.tvec
+            )
+            tri_ext_map[slot_idx] = (R_s0, t_s0, float(config.solve.fov_deg), float(sc_cfg.fov_deg))
+    tri_ext = tri_ext_map.get(1)
 
     pose_worker = None
     solver = None
@@ -52,6 +56,7 @@ def main() -> None:
         "steamvr": None, "slimevr": None, "filters": None,
         "camera": source, "multi_hub": multi_hub,
         "triangulate_extrinsics": tri_ext,
+        "triangulate_extrinsics_map": tri_ext_map,
         "pattern": None, "telemetry": None,
         "anthro_collect": None, "anthro_result": None,
         "preview_clients": 0, "pipeline": None

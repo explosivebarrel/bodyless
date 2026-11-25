@@ -145,6 +145,33 @@ class MultiCameraHub:
             return (f0, ts0), None, round(skew_ms, 1)
         return (f0, ts0), (f1, ts1), round(skew_ms, 1)
 
+    def latest_synced_all(
+        self, max_skew_ms: float = 90.0
+    ) -> tuple[dict[int, tuple[Any, float]], dict[int, tuple[Any, float]], dict[int, float]]:
+        """Return (synced_by_slot, all_by_slot, skew_ms_by_slot) across all 0..N-1 cameras.
+
+        Slot 0 is always present in both dicts when primary has a frame.
+        """
+        f0, ts0 = self.primary.latest()
+        if f0 is None:
+            return {}, {}, {}
+        synced: dict[int, tuple[Any, float]] = {0: (f0, ts0)}
+        all_frames: dict[int, tuple[Any, float]] = {0: (f0, ts0)}
+        skews: dict[int, float] = {}
+        for idx, sec in enumerate(self.extras()):
+            slot = idx + 1
+            if sec is None:
+                continue
+            fi, tsi = sec.latest()
+            if fi is None or tsi <= 0.0:
+                continue
+            all_frames[slot] = (fi, tsi)
+            skew_ms = abs(ts0 - tsi) * 1000.0
+            skews[slot] = round(skew_ms, 1)
+            if skew_ms <= max_skew_ms:
+                synced[slot] = (fi, tsi)
+        return synced, all_frames, skews
+
     def info(self) -> dict[str, Any]:
         sec = self.secondary
         return {
