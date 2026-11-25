@@ -38,7 +38,7 @@ function quatToMat(qx: number, qy: number, qz: number, qw: number) {
  * defaults instead of poisoning the math with NaN. */
 export function IsoView({
   trackers, skeleton, anchorM, anchorX, camHeight, hipHeight, camPitch, camRoll, yawDeg,
-  yawRotates, anchorRelative, overlay, fovDeg, aspect, secondaryCamera, cameras, onGear,
+  yawRotates, anchorRelative, mirrorTrackers, overlay, fovDeg, aspect, secondaryCamera, cameras, onGear,
 }: {
   trackers: Tracker[];
   skeleton?: SkeletonState | null;
@@ -51,6 +51,7 @@ export function IsoView({
   yawDeg?: number | null;
   yawRotates?: boolean | null;
   anchorRelative?: boolean | null;
+  mirrorTrackers?: boolean | null;
   overlay?: OverlayStyle | null;
   fovDeg?: number | null;
   aspect?: number | null;
@@ -118,32 +119,38 @@ export function IsoView({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
 
-    // display trackers in the camera frame: counter-rotate the yaw offset
-    // and account for anchor_relative offset if enabled.
+    // display trackers in the camera frame: undo anchor_relative -> mirror_trackers -> yaw_offset
+    // in reverse order of SkeletonSolver.solve() so trackers stay aligned with skeleton.bones.
     const c = Math.cos(YAW), s = Math.sin(YAW);
     const hy = Math.sin(-YAW / 2), hw = Math.cos(-YAW / 2);
-    const unyawQ = (t: Tracker) => (t.qx == null || t.qw == null)
-      ? null
-      : yawRotates === false
-        ? [t.qx, t.qy ?? 0, t.qz ?? 0, t.qw]
-        : [
-            hw * t.qx + hy * (t.qz ?? 0),
-            hw * (t.qy ?? 0) + (t.qw ?? 0) * hy,
-            hw * (t.qz ?? 0) - hy * t.qx,
-            (t.qw ?? 0) * hw - hy * (t.qy ?? 0),
-          ];
+    const unyawQ = (t: Tracker): number[] | null => {
+      if (t.qx == null || t.qw == null) return null;
+      let qx = t.qx, qy = t.qy ?? 0, qz = t.qz ?? 0, qw = t.qw;
+      if (mirrorTrackers) {
+        // M = diag(-1, 1, 1) conjugation: M * R(q) * M negates qy and qz
+        qy = -qy;
+        qz = -qz;
+      }
+      if (yawRotates === false) return [qx, qy, qz, qw];
+      return [
+        hw * qx + hy * qz,
+        hw * qy + qw * hy,
+        hw * qz - hy * qx,
+        qw * hw - hy * qy,
+      ];
+    };
 
     const disp = trackers.map((t) => {
-      if (yawRotates === false) {
-        return {
-          ...t,
-          x: anchorRelative ? t.x + ANCHOR_X : t.x,
-          z: anchorRelative ? t.z + ANCHOR_M : t.z,
-          _q: unyawQ(t),
-        };
+      let tx = anchorRelative ? t.x + ANCHOR_X : t.x;
+      let tz = anchorRelative ? t.z + ANCHOR_M : t.z;
+      if (mirrorTrackers) {
+        tx = -tx;
       }
-      const xRel = anchorRelative ? t.x : t.x - ANCHOR_X;
-      const zRel = anchorRelative ? t.z : t.z - ANCHOR_M;
+      if (yawRotates === false) {
+        return { ...t, x: tx, z: tz, _q: unyawQ(t) };
+      }
+      const xRel = tx - ANCHOR_X;
+      const zRel = tz - ANCHOR_M;
       const unX = c * xRel - s * zRel + ANCHOR_X;
       const unZ = s * xRel + c * zRel + ANCHOR_M;
       return {
@@ -523,7 +530,7 @@ export function IsoView({
       ctx.fillText(t.name, x + 8, y + 3);
     }
   }, [trackers, skeleton, yaw, pitch, zoom, axes, pivotMode, ANCHOR_M, ANCHOR_X, camHeight,
-      hipHeight, PITCH, ROLL, YAW, yawRotates, overlay, fovDeg, aspect, secondaryCamera, cameras, size]);
+      hipHeight, PITCH, ROLL, YAW, yawRotates, anchorRelative, mirrorTrackers, overlay, fovDeg, aspect, secondaryCamera, cameras, size]);
 
   return (
     <div ref={wrapRef}>

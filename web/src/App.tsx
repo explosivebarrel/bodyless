@@ -197,6 +197,7 @@ export default function App() {
               yawDeg={solve?.yaw_offset_deg}
               yawRotates={solve?.yaw_rotates_output}
               anchorRelative={solve?.anchor_relative}
+              mirrorTrackers={solve?.mirror_trackers}
               overlay={status?.overlay ?? null}
               fovDeg={solve?.fov_deg ?? null}
               aspect={status?.camera.width && status?.camera.height
