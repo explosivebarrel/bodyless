@@ -200,6 +200,7 @@ export default function App() {
               fovDeg={solve?.fov_deg ?? null}
               aspect={status?.camera.width && status?.camera.height
                 ? status.camera.width / status.camera.height : null}
+              secondaryCamera={status?.secondary_camera ?? null}
               onGear={() => setShowOverlayCfg(true)}
             />
           </Panel>
@@ -225,6 +226,7 @@ export default function App() {
           legDzMax={solve?.leg_dz_max_m}
           kinZPrior={solve?.kin_z_prior}
           kinFlipDeg={solve?.kin_flip_deg}
+          cameras={status?.cameras}
         />
         <MemoRig rig={status?.rig ?? null} defaultOpen={false} />
         <MemoFiltering

@@ -361,8 +361,13 @@ export function CameraPanel({
               {currentSlot.fps.toFixed(1)} fps
             </span>
             <span className="hint">
-              tilt {currentSlot.pitch_deg.toFixed(1)}° · roll {currentSlot.roll_deg.toFixed(1)}° · FOV{" "}
-              {currentSlot.fov_deg}°
+              tilt {currentSlot.pitch_deg.toFixed(1)}° · roll {currentSlot.roll_deg.toFixed(1)}° · h{" "}
+              {currentSlot.height_m.toFixed(2)}m · FOV {currentSlot.fov_deg}°
+              {!isPrimary && (
+                <span className={currentSlot.calibrated ? "ok" : "warn"} style={{ marginLeft: 6 }}>
+                  {currentSlot.calibrated ? "· calibrated ✓" : "· not calibrated"}
+                </span>
+              )}
             </span>
           </div>
 

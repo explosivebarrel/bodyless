@@ -94,6 +94,7 @@ async def video_cam_slot_mjpeg(slot: int, request: Request):
 
     state = request.app.state
     camera = get_camera(state)
+    pose_worker = getattr(state, "pose_worker", None)
     runtime = getattr(state, "runtime", None)
     multi_hub = runtime.get("multi_hub") if runtime is not None else None
     shutdown_event = getattr(state, "shutdown_event", None)
@@ -101,26 +102,36 @@ async def video_cam_slot_mjpeg(slot: int, request: Request):
     def gen():
         last_ts = None
         last_sent = 0.0
-        while not (shutdown_event is not None and shutdown_event.is_set()):
-            src = camera if slot == 0 else (multi_hub.get_slot(slot) if multi_hub is not None else None)
-            if src is None:
-                time.sleep(0.1)
-                continue
-            frame, ts = src.latest()
-            if frame is None or ts == last_ts or (time.monotonic() - last_sent) < min_interval:
-                time.sleep(0.03)
-                continue
-            last_ts = ts
-            last_sent = time.monotonic()
-            if scale != 1.0:
-                h, w = frame.shape[:2]
-                frame = cv2.resize(frame, (max(1, int(w * scale)), max(1, int(h * scale))))
-            ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
-            if ok:
-                yield (b"--frame\r\n"
-                       b"Content-Type: image/jpeg\r\n\r\n"
-                       + buf.tobytes() + b"\r\n")
-            time.sleep(0.02)
+        if runtime is not None:
+            runtime["preview_clients"] = runtime.get("preview_clients", 0) + 1
+        try:
+            while not (shutdown_event is not None and shutdown_event.is_set()):
+                src = camera if slot == 0 else (multi_hub.get_slot(slot) if multi_hub is not None else None)
+                if src is None:
+                    time.sleep(0.1)
+                    continue
+                frame, ts = src.latest()
+                if frame is None or ts == last_ts or (time.monotonic() - last_sent) < min_interval:
+                    time.sleep(0.03)
+                    continue
+                if slot == 1 and pose_worker is not None and hasattr(pose_worker, "annotated_slot"):
+                    ann = pose_worker.annotated_slot(1)
+                    if ann is not None:
+                        frame = ann
+                last_ts = ts
+                last_sent = time.monotonic()
+                if scale != 1.0:
+                    h, w = frame.shape[:2]
+                    frame = cv2.resize(frame, (max(1, int(w * scale)), max(1, int(h * scale))))
+                ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
+                if ok:
+                    yield (b"--frame\r\n"
+                           b"Content-Type: image/jpeg\r\n\r\n"
+                           + buf.tobytes() + b"\r\n")
+                time.sleep(0.02)
+        finally:
+            if runtime is not None:
+                runtime["preview_clients"] = max(0, runtime.get("preview_clients", 0) - 1)
 
     return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
 

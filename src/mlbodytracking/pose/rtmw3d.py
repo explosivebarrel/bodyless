@@ -333,6 +333,7 @@ class PoseWorker:
         self._est_lock = threading.Lock()
         self._stop = threading.Event()
         self._annotated = None
+        self._annotated_sec = None
         self._stats: dict = {}
         self._last_ts = 0.0
         self._thread = threading.Thread(target=self._loop, name="pose", daemon=True)
@@ -359,9 +360,10 @@ class PoseWorker:
                         sec_frame = sec_pair[0]
                 with self._est_lock:
                     annotated, stats, raw = self.estimator.process(frame, draw=draw)
+                    ann_sec = None
                     raw1 = None
                     if sec_frame is not None and raw is not None and raw.keypoints is not None:
-                        _, _, raw1 = self.estimator.process(sec_frame, draw=False)
+                        ann_sec, _, raw1 = self.estimator.process(sec_frame, draw=draw)
                 stats["queue_ms"] = round(max(queue_ms, 0.0), 1)
                 # frame_ts = when the source decoded this frame (wall clock):
                 # the frame hook measures end-to-end latency against it
@@ -396,11 +398,20 @@ class PoseWorker:
                 continue
             with self._lock:
                 self._annotated = annotated
+                self._annotated_sec = ann_sec
                 self._stats = stats
 
     def annotated(self):
         with self._lock:
             return self._annotated.copy() if self._annotated is not None else None
+
+    def annotated_slot(self, slot: int):
+        if slot == 0:
+            return self.annotated()
+        if slot == 1:
+            with self._lock:
+                return self._annotated_sec.copy() if self._annotated_sec is not None else None
+        return None
 
     def stats(self) -> dict:
         with self._lock:

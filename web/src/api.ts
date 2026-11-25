@@ -255,6 +255,12 @@ export interface SecondaryCameraStatus {
   roll_deg: number;
   height_m: number;
   calibrated: boolean;
+  pose_in_cam0?: {
+    pos: [number, number, number];
+    right: [number, number, number];
+    up: [number, number, number];
+    fwd: [number, number, number];
+  } | null;
   opened: boolean;
   fps: number;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { OverlayStyle, SkeletonState, Tracker } from "../api";
+import type { OverlayStyle, SecondaryCameraStatus, SkeletonState, Tracker } from "../api";
 
 const COLORS: Record<string, string> = {
   hip: "#ff4444", chest: "#ffaa00", r_foot: "#44ff44", l_foot: "#44ffaa",
@@ -36,7 +36,7 @@ function quatToMat(qx: number, qy: number, qz: number, qw: number) {
  * defaults instead of poisoning the math with NaN. */
 export function IsoView({
   trackers, skeleton, anchorM, camHeight, hipHeight, camPitch, camRoll, yawDeg,
-  yawRotates, anchorRelative, overlay, fovDeg, aspect, onGear,
+  yawRotates, anchorRelative, overlay, fovDeg, aspect, secondaryCamera, onGear,
 }: {
   trackers: Tracker[];
   skeleton?: SkeletonState | null;
@@ -51,6 +51,7 @@ export function IsoView({
   overlay?: OverlayStyle | null;
   fovDeg?: number | null;
   aspect?: number | null;
+  secondaryCamera?: SecondaryCameraStatus | null;
   onGear?: () => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -342,10 +343,85 @@ export function IsoView({
       ctx.lineTo(c3d[b][0], c3d[b][1]); ctx.stroke();
     }
     ctx.fillStyle = "#77aaff";
-    ctx.fillText("camera", cp2[0] - 16, cp2[1] - 10);
+    ctx.fillText("Cam 0", cp2[0] - 16, cp2[1] - 10);
     const cd = proj(CAM.x + fwd[0] * 0.6, CAM.y + fwd[1] * 0.6,
                     CAM.z + fwd[2] * 0.6);
     ctx.beginPath(); ctx.moveTo(cp2[0], cp2[1]); ctx.lineTo(cd[0], cd[1]); ctx.stroke();
+
+    // Secondary camera (Cam 1) when Multi-Cam ArUco extrinsics are calibrated
+    if (secondaryCamera?.enabled) {
+      const p1 = secondaryCamera.pose_in_cam0;
+      if (p1) {
+        const toWorldVec = (v: [number, number, number]): [number, number, number] => [
+          v[0] * right[0] - v[1] * up[0] + v[2] * fwd[0],
+          v[0] * right[1] - v[1] * up[1] + v[2] * fwd[1],
+          v[0] * right[2] - v[1] * up[2] + v[2] * fwd[2],
+        ];
+        const off1 = toWorldVec(p1.pos);
+        const CAM1 = { x: CAM.x + off1[0], y: CAM.y + off1[1], z: CAM.z + off1[2] };
+        const r1 = toWorldVec(p1.right);
+        const u1 = toWorldVec(p1.up);
+        const f1 = toWorldVec(p1.fwd);
+        const cp1 = proj(CAM1.x, CAM1.y, CAM1.z);
+        const fg1 = proj(CAM1.x, 0, CAM1.z);
+
+        ctx.strokeStyle = "#4ade80";
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(fg1[0], fg1[1]); ctx.lineTo(cp1[0], cp1[1]); ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (secondaryCamera.fov_deg > 10 && secondaryCamera.fov_deg < 170) {
+          const d1 = ANCHOR_M;
+          const asp1 = 16 / 9;
+          const tanH1 = Math.tan((secondaryCamera.fov_deg * Math.PI) / 360);
+          const tanV1 = tanH1 / asp1;
+          const corner1 = (sx: number, sy: number) => {
+            const xl = sx * d1 * tanH1;
+            const yl = sy * d1 * tanV1;
+            return proj(
+              CAM1.x + xl * r1[0] + yl * u1[0] + d1 * f1[0],
+              CAM1.y + xl * r1[1] + yl * u1[1] + d1 * f1[1],
+              CAM1.z + xl * r1[2] + yl * u1[2] + d1 * f1[2],
+            );
+          };
+          const k1 = corner1(-1, -1), k2 = corner1(1, -1), k3 = corner1(1, 1), k4 = corner1(-1, 1);
+          ctx.globalAlpha = 0.35;
+          for (const cc of [k1, k2, k3, k4]) {
+            ctx.beginPath(); ctx.moveTo(cp1[0], cp1[1]); ctx.lineTo(cc[0], cc[1]); ctx.stroke();
+          }
+          ctx.beginPath();
+          ctx.moveTo(k1[0], k1[1]); ctx.lineTo(k2[0], k2[1]);
+          ctx.lineTo(k3[0], k3[1]); ctx.lineTo(k4[0], k4[1]); ctx.closePath();
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+
+        const c1Box: [number, number][] = [];
+        for (const [sx, sy, sz] of [[-1, -1, -1], [1, -1, -1], [1, 1, -1],
+                                    [-1, 1, -1], [-1, -1, 1], [1, -1, 1],
+                                    [1, 1, 1], [-1, 1, 1]]) {
+          c1Box.push(proj(
+            CAM1.x + sx * 0.07 * r1[0] + sy * 0.025 * u1[0] + sz * 0.035 * f1[0],
+            CAM1.y + sx * 0.07 * r1[1] + sy * 0.025 * u1[1] + sz * 0.035 * f1[1],
+            CAM1.z + sx * 0.07 * r1[2] + sy * 0.025 * u1[2] + sz * 0.035 * f1[2],
+          ));
+        }
+        ctx.strokeStyle = "#4ade80";
+        ctx.lineWidth = 2;
+        for (const [a, b] of boxEdges) {
+          ctx.beginPath(); ctx.moveTo(c1Box[a][0], c1Box[a][1]);
+          ctx.lineTo(c1Box[b][0], c1Box[b][1]); ctx.stroke();
+        }
+        const cd1 = proj(CAM1.x + f1[0] * 0.6, CAM1.y + f1[1] * 0.6, CAM1.z + f1[2] * 0.6);
+        ctx.beginPath(); ctx.moveTo(cp1[0], cp1[1]); ctx.lineTo(cd1[0], cd1[1]); ctx.stroke();
+        ctx.fillStyle = "#4ade80";
+        ctx.fillText("Cam 1", cp1[0] - 16, cp1[1] - 10);
+      } else {
+        ctx.fillStyle = "#facc15";
+        ctx.fillText("Cam 1: run Multi-Cam ArUco calib to show in 3D", 10, size.h - 10);
+      }
+    }
 
     const byName: Record<string, Tracker> = {};
     for (const t of disp) byName[t.name] = t;
@@ -412,7 +488,7 @@ export function IsoView({
       ctx.fillText(t.name, x + 8, y + 3);
     }
   }, [trackers, skeleton, yaw, pitch, zoom, axes, pivotMode, ANCHOR_M, camHeight,
-      hipHeight, PITCH, YAW, yawRotates, overlay, fovDeg, aspect, size]);
+      hipHeight, PITCH, ROLL, YAW, yawRotates, overlay, fovDeg, aspect, secondaryCamera, size]);
 
   return (
     <div ref={wrapRef}>

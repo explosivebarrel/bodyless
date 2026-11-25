@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, SolveStatus, SteamVRStatus } from "../api";
+import { api, CameraSlotStatus, SolveStatus, SteamVRStatus } from "../api";
 import { toast } from "../toast";
 import { Panel } from "./Panel";
 
@@ -20,7 +20,7 @@ export function CalibrationPanel({
   height, steamvrEnabled, steamvrConnected, steamvrCalibrated,
   scaleM, yawDeg, depthMode, fovDeg, camHeight, pitchDeg, rollDeg,
   hipHeight, hipHeightAuto, anchorM, dzGain, legDzGain, legDzMax,
-  kinZPrior, kinFlipDeg,
+  kinZPrior, kinFlipDeg, cameras,
   collapsible = true, defaultOpen = true,
 }: {
   height: number | undefined;
@@ -44,6 +44,7 @@ export function CalibrationPanel({
   legDzMax?: number;
   kinZPrior?: number | null;
   kinFlipDeg?: number | null;
+  cameras?: CameraSlotStatus[];
 }) {
   // input values: empty string = "leave as the server has it"
   const [h, setH] = useState("");
@@ -196,7 +197,7 @@ export function CalibrationPanel({
       </div>
 
       <div className="sep" />
-      <div className="section-title">Camera geometry (depth anchor)</div>
+      <div className="section-title">Camera geometry (Cam #0 · depth anchor)</div>
       <div className="row">
         <span className="hint">mode</span>
         <select
@@ -262,6 +263,20 @@ export function CalibrationPanel({
           ArUco Marker PNG
         </a>
       </div>
+      {cameras && cameras.length > 1 && (
+        <div className="kv" style={{ flexWrap: "wrap", gap: "6px 12px", margin: "4px 0 6px" }}>
+          {cameras.map((c) => (
+            <span key={c.slot} className="hint">
+              <b>Cam #{c.slot}</b>:{" "}
+              <span className={c.calibrated ? "ok" : "warn"}>
+                {c.calibrated ? "calibrated ✓" : "not calibrated"}
+              </span>{" "}
+              (h {c.height_m.toFixed(2)}m, pitch {c.pitch_deg.toFixed(1)}°, roll {c.roll_deg.toFixed(1)}°, FOV{" "}
+              {c.fov_deg}°)
+            </span>
+          ))}
+        </div>
+      )}
       <div className="row">
         <span className="hint">hip height</span>
         <input className="num" value={hipH}

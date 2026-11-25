@@ -6,6 +6,21 @@ import time
 from mlbodytracking.hardware import get_cached_gpu_summary
 
 
+def _secondary_pose_in_cam0(rt: dict | None) -> dict | None:
+    """Return secondary camera position and axes in Cam 0 OpenCV frame when calibrated."""
+    ext = rt.get("triangulate_extrinsics") if rt is not None else None
+    if not ext or len(ext) < 2:
+        return None
+    R_10, t_10 = ext[0], ext[1]
+    pos = (-R_10.T @ t_10).ravel()
+    return {
+        "pos": [round(float(v), 4) for v in pos],
+        "right": [round(float(v), 4) for v in R_10[0]],
+        "up": [round(float(-v), 4) for v in R_10[1]],
+        "fwd": [round(float(v), 4) for v in R_10[2]],
+    }
+
+
 def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
                          runtime=None, started: float = 0.0) -> dict:
     """Single status shape for REST and WebSocket — the frontend types both
@@ -107,6 +122,7 @@ def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
             "roll_deg": sc.roll_deg,
             "height_m": sc.height_m,
             "calibrated": (rt is not None and rt.get("triangulate_extrinsics") is not None),
+            "pose_in_cam0": _secondary_pose_in_cam0(rt),
             "opened": (mh.secondary.opened if (mh is not None and mh.secondary is not None) else False),
             "fps": (round(mh.secondary.fps, 1) if (mh is not None and mh.secondary is not None) else 0.0),
         })(cfg.secondary_camera, (runtime or {}).get("multi_hub"), runtime)
