@@ -134,13 +134,15 @@ export function IsoView({
       if (yawRotates === false) {
         return {
           ...t,
+          x: anchorRelative ? t.x + ANCHOR_X : t.x,
           z: anchorRelative ? t.z + ANCHOR_M : t.z,
           _q: unyawQ(t),
         };
       }
+      const xRel = anchorRelative ? t.x : t.x - ANCHOR_X;
       const zRel = anchorRelative ? t.z : t.z - ANCHOR_M;
-      const unX = c * t.x - s * zRel;
-      const unZ = s * t.x + c * zRel + ANCHOR_M;
+      const unX = c * xRel - s * zRel + ANCHOR_X;
+      const unZ = s * xRel + c * zRel + ANCHOR_M;
       return {
         ...t,
         x: unX,
@@ -201,16 +203,19 @@ export function IsoView({
       return [cx + vx * scale, cy0 - vy * scale];
     };
 
-    // floor grid, 0.5 m, centered on the pivot
+    // floor grid, 0.5 m, centered on the anchor and aligned with anchor yaw
     ctx.strokeStyle = "#2c2c2c";
     ctx.lineWidth = 1;
-    const gz = Math.round(pivot.z * 2) / 2;
+    const gx0 = ANCHOR_X;
+    const gz0 = ANCHOR_M;
+    const gridPt = (lx: number, lz: number) =>
+      proj(gx0 + c * lx - s * lz, 0, gz0 + s * lx + c * lz);
     for (let g = -2.5; g <= 2.5; g += 0.5) {
-      let a = proj(pivot.x + g, 0, gz - 2.5);
-      let b = proj(pivot.x + g, 0, gz + 2.5);
+      let a = gridPt(g, -2.5);
+      let b = gridPt(g, 2.5);
       ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
-      a = proj(pivot.x - 2.5, 0, gz + g);
-      b = proj(pivot.x + 2.5, 0, gz + g);
+      a = gridPt(-2.5, g);
+      b = gridPt(2.5, g);
       ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
     }
 
@@ -368,10 +373,15 @@ export function IsoView({
         const fg1 = proj(CAM1.x, 0, CAM1.z);
 
         ctx.strokeStyle = "#4ade80";
-        ctx.lineWidth = 1;
-        ctx.setLineDash([3, 3]);
+        ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.moveTo(fg1[0], fg1[1]); ctx.lineTo(cp1[0], cp1[1]); ctx.stroke();
+
+        ctx.strokeStyle = floorColor;
+        ctx.lineWidth = floorW;
+        ctx.setLineDash(dashOn > 0 ? [dashOn, dashOff || 1] : []);
+        ctx.beginPath(); ctx.moveTo(fg1[0], fg1[1]); ctx.lineTo(fa[0], fa[1]); ctx.stroke();
         ctx.setLineDash([]);
+        ctx.strokeStyle = "#4ade80";
 
         if (secondaryCamera.fov_deg > 10 && secondaryCamera.fov_deg < 170) {
           const d1 = ANCHOR_M;

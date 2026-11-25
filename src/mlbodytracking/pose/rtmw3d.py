@@ -458,6 +458,14 @@ class PoseWorker:
                         stats["cam_skew_ms"] = skew_ms
                 if self.frame_hook is not None:
                     annotated, stats = self.frame_hook(frame, annotated, stats, obs)
+                if draw and ann_sec is not None and self.runtime is not None:
+                    ext = self.runtime.get("triangulate_extrinsics")
+                    sv = self.runtime.get("solver")
+                    if ext is not None and sv is not None:
+                        from mlbodytracking.solve.geometry import draw_secondary_floor_geometry
+                        cfg_app = self.runtime.get("config")
+                        ov = vars(cfg_app.overlay) if cfg_app is not None else None
+                        draw_secondary_floor_geometry(ann_sec, sv, ext, overlay=ov)
             except Exception:  # keep the worker alive on single-frame failures
                 log.exception("pose stage failed")
                 time.sleep(0.2)
