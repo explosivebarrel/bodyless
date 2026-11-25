@@ -133,9 +133,27 @@ async def calib_camera_auto(request: Request):
     mode = str(body.get("mode", "auto")).strip().lower()
     marker_size_cm = float(body.get("marker_size_cm", 16.0))
     apply_res = bool(body.get("apply", True))
+    slot = int(body.get("slot", 0))
+
+    if slot > 0:
+        runtime = getattr(request.app.state, "runtime", None)
+        multi_hub = runtime.get("multi_hub") if runtime else None
+        src = multi_hub.get_slot(slot) if multi_hub is not None else None
+        if src is None:
+            return JSONResponse({"error": f"camera slot {slot} not active"}, status_code=409)
+        frame, _ = src.latest()
+        if frame is None:
+            return JSONResponse({"error": f"no frame yet from camera slot {slot}"}, status_code=409)
 
     fov_deg = float(getattr(solver, "fov_deg", None) or (cfg_app.solve.fov_deg if cfg_app else 100.0))
     hint_roll = float(getattr(solver, "camera_roll_deg", 0.0) or (cfg_app.solve.camera_roll_deg if cfg_app else 0.0))
+    if slot == 1 and cfg_app is not None:
+        fov_deg = float(cfg_app.secondary_camera.fov_deg)
+        hint_roll = float(cfg_app.secondary_camera.roll_deg)
+    elif slot >= 2 and cfg_app is not None and (slot - 2) < len(cfg_app.extra_cameras):
+        ec = cfg_app.extra_cameras[slot - 2]
+        fov_deg = float(ec.fov_deg)
+        hint_roll = float(ec.roll_deg)
 
     res: dict = {"error": "unknown mode"}
     if mode in ("aruco", "auto"):
@@ -151,18 +169,39 @@ async def calib_camera_auto(request: Request):
         return JSONResponse(res, status_code=409)
 
     if apply_res:
-        if cfg_app is not None:
-            cfg_app.solve.camera_pitch_deg = float(res["pitch_deg"])
-            cfg_app.solve.camera_roll_deg = float(res["roll_deg"])
+        if slot == 0:
+            if cfg_app is not None:
+                cfg_app.solve.camera_pitch_deg = float(res["pitch_deg"])
+                cfg_app.solve.camera_roll_deg = float(res["roll_deg"])
+                if "camera_height_m" in res:
+                    cfg_app.solve.camera_height_m = float(res["camera_height_m"])
+                cfg_app.save()
+            if solver is not None:
+                solver.camera_pitch_deg = float(res["pitch_deg"])
+                solver.camera_roll_deg = float(res["roll_deg"])
+                if "camera_height_m" in res:
+                    solver.camera_height_m = float(res["camera_height_m"])
+        elif slot == 1 and cfg_app is not None:
+            cfg_app.secondary_camera.pitch_deg = float(res["pitch_deg"])
+            cfg_app.secondary_camera.roll_deg = float(res["roll_deg"])
             if "camera_height_m" in res:
-                cfg_app.solve.camera_height_m = float(res["camera_height_m"])
+                cfg_app.secondary_camera.height_m = float(res["camera_height_m"])
+            if "rvec" in res and "tvec" in res:
+                cfg_app.secondary_camera.rvec = list(res["rvec"])
+                cfg_app.secondary_camera.tvec = list(res["tvec"])
             cfg_app.save()
-        if solver is not None:
-            solver.camera_pitch_deg = float(res["pitch_deg"])
-            solver.camera_roll_deg = float(res["roll_deg"])
+        elif slot >= 2 and cfg_app is not None and (slot - 2) < len(cfg_app.extra_cameras):
+            ec = cfg_app.extra_cameras[slot - 2]
+            ec.pitch_deg = float(res["pitch_deg"])
+            ec.roll_deg = float(res["roll_deg"])
             if "camera_height_m" in res:
-                solver.camera_height_m = float(res["camera_height_m"])
+                ec.height_m = float(res["camera_height_m"])
+            if "rvec" in res and "tvec" in res:
+                ec.rvec = list(res["rvec"])
+                ec.tvec = list(res["tvec"])
+            cfg_app.save()
         res["applied"] = True
+        res["slot"] = slot
     return res
 
 
@@ -279,6 +318,133 @@ async def config_camera_options(request: Request):
     if cfg_app is not None and out:
         cfg_app.save()
     return {"saved": bool(out), **out}
+
+
+@router.post("/api/config/cameras")
+async def config_cameras(request: Request):
+    """Unified N-camera management: update slot 0..N, add a new camera, or remove slot >= 1."""
+    from mlbodytracking.capture.multi import build_secondary_source
+    from mlbodytracking.capture.source import build_source
+    from mlbodytracking.config import SecondaryCameraConfig
+
+    camera = get_camera(request.app.state)
+    cfg_app = get_config(request.app.state)
+    solver = get_solver(request.app.state)
+    runtime = getattr(request.app.state, "runtime", None)
+    multi_hub = runtime.get("multi_hub") if runtime else None
+    if cfg_app is None:
+        return JSONResponse({"error": "no config"}, status_code=503)
+
+    body = (await request.json()) or {}
+    action = str(body.get("action", "update")).strip().lower()
+    slot = int(body.get("slot", 0))
+
+    if action == "add":
+        idx = int(body.get("index", 1))
+        if not cfg_app.secondary_camera.enabled:
+            cfg_app.secondary_camera.enabled = True
+            cfg_app.secondary_camera.index = idx
+            cfg_app.secondary_camera.rotate_deg = int(body.get("rotate_deg", 0))
+            cfg_app.secondary_camera.fov_deg = float(body.get("fov_deg", 80.0))
+            if multi_hub is not None:
+                multi_hub.set_secondary(build_secondary_source(cfg_app.secondary_camera))
+            new_slot = 1
+        else:
+            ec = SecondaryCameraConfig(
+                enabled=True,
+                index=idx,
+                rotate_deg=int(body.get("rotate_deg", 0)),
+                fov_deg=float(body.get("fov_deg", 80.0)),
+            )
+            cfg_app.extra_cameras.append(ec)
+            if multi_hub is not None:
+                multi_hub.add_slot(build_secondary_source(ec))
+            new_slot = len(cfg_app.extra_cameras) + 1
+        cfg_app.save()
+        return {"saved": True, "action": "add", "slot": new_slot}
+
+    if action == "remove":
+        if slot <= 0:
+            return JSONResponse({"error": "cannot remove primary camera"}, status_code=400)
+        if slot == 1:
+            cfg_app.secondary_camera.enabled = False
+            if multi_hub is not None:
+                multi_hub.set_secondary(None)
+            if runtime is not None:
+                runtime["triangulate_extrinsics"] = None
+        else:
+            e_idx = slot - 2
+            if 0 <= e_idx < len(cfg_app.extra_cameras):
+                cfg_app.extra_cameras.pop(e_idx)
+                if multi_hub is not None:
+                    multi_hub.remove_slot(slot)
+        cfg_app.save()
+        return {"saved": True, "action": "remove", "slot": slot}
+
+    # action == "update"
+    if slot == 0:
+        need_switch = False
+        if "index" in body and int(body["index"]) != cfg_app.camera.index:
+            cfg_app.camera.index = int(body["index"])
+            need_switch = True
+        if "width" in body and "height" in body:
+            w, h = int(body["width"]), int(body["height"])
+            if w > 0 and h > 0:
+                cfg_app.camera.width = w
+                cfg_app.camera.height = h
+                if not need_switch:
+                    camera.apply_resolution(w, h)
+        if "rotate_deg" in body:
+            rot = int(body["rotate_deg"]) % 360
+            cfg_app.camera.rotate_deg = rot
+            if hasattr(camera, "rotate_deg"):
+                camera.rotate_deg = rot
+        if "autofocus" in body:
+            af = bool(body["autofocus"])
+            cfg_app.camera.autofocus = af
+            if hasattr(camera, "set_autofocus"):
+                camera.set_autofocus(af, body.get("focus"))
+        if "mirror_input" in body:
+            mi = bool(body["mirror_input"])
+            cfg_app.camera.mirror_input = mi
+            camera.mirror_input = mi
+        if "fov_deg" in body:
+            fov = float(body["fov_deg"])
+            cfg_app.solve.fov_deg = fov
+            if solver is not None:
+                solver.fov_deg = fov
+        if need_switch:
+            cfg_app.source.type = "opencv"
+            camera.switch(build_source(cfg_app))
+        cfg_app.save()
+        return {"saved": True, "slot": 0, "switched": need_switch}
+
+    # slot >= 1
+    sc = cfg_app.secondary_camera if slot == 1 else (
+        cfg_app.extra_cameras[slot - 2] if 0 <= (slot - 2) < len(cfg_app.extra_cameras) else None
+    )
+    if sc is None:
+        return JSONResponse({"error": f"camera slot {slot} not found"}, status_code=404)
+    reopen = False
+    for k in ("enabled", "index", "width", "height", "dshow", "mirror_input",
+              "rotate_deg", "autofocus", "focus", "fourcc", "fps", "fov_deg"):
+        if k in body:
+            if k in ("index", "width", "height", "fps", "fourcc"):
+                reopen = True
+            setattr(sc, k, body[k])
+    cfg_app.save()
+    if multi_hub is not None:
+        src = multi_hub.get_slot(slot)
+        if reopen or src is None:
+            multi_hub.set_slot(slot, build_secondary_source(sc))
+        else:
+            if "rotate_deg" in body and hasattr(src, "rotate_deg"):
+                src.rotate_deg = int(sc.rotate_deg) % 360
+            if "mirror_input" in body:
+                src.mirror_input = bool(sc.mirror_input)
+            if "autofocus" in body and hasattr(src, "set_autofocus"):
+                src.set_autofocus(bool(sc.autofocus), sc.focus)
+    return {"saved": True, "slot": slot}
 
 
 @router.post("/api/anthro/measure")

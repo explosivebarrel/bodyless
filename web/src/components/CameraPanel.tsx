@@ -1,5 +1,11 @@
-import { useState } from "react";
-import { api, type ResolutionState, type Status } from "../api";
+import { useEffect, useState } from "react";
+import {
+  api,
+  type CameraSlotStatus,
+  type CaptureDevice,
+  type ResolutionState,
+  type Status,
+} from "../api";
 import { toast } from "../toast";
 import { CameraPreview } from "./CameraPreview";
 import { PhoneSettingsModal } from "./PhoneSettingsModal";
@@ -26,30 +32,72 @@ export function CameraPanel({
 }) {
   const cam = status?.camera;
   const src = status?.source;
-  const mirror = cam?.mirror ?? false;
-  const res = resolution;
+  const slots: CameraSlotStatus[] = status?.cameras ?? (cam ? [{
+    slot: 0,
+    role: "primary",
+    enabled: true,
+    type: cam.kind,
+    index: cam.index ?? 0,
+    opened: cam.opened,
+    fps: cam.fps ?? 0,
+    size: (resolution?.actual && resolution.actual[0] != null && resolution.actual[1] != null)
+      ? [resolution.actual[0], resolution.actual[1]]
+      : null,
+    rotate_deg: 0,
+    autofocus: true,
+    mirror_input: cam.mirror,
+    fov_deg: status?.solve?.fov_deg ?? 100,
+    pitch_deg: status?.solve?.camera_pitch_deg ?? 0,
+    roll_deg: status?.solve?.camera_roll_deg ?? 0,
+    height_m: status?.solve?.camera_height_m ?? 1.2,
+    calibrated: true,
+  }] : []);
 
-  const [picked, setPicked] = useState<string | null>(null);
+  const [devices, setDevices] = useState<CaptureDevice[]>([]);
+  const [devLoading, setDevLoading] = useState(false);
+  const [activeSlot, setActiveSlot] = useState<number>(0);
+  const [splitGrid, setSplitGrid] = useState<boolean>(false);
+  const [pickedType, setPickedType] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [tiltBusy, setTiltBusy] = useState(false);
+  const [multiBusy, setMultiBusy] = useState(false);
   const [showPhone, setShowPhone] = useState(false);
   const [w, setW] = useState<string>("");
   const [h, setH] = useState<string>("");
-  const [secIdx, setSecIdx] = useState<string>("");
-  const [secRot, setSecRot] = useState<string>("0");
-  const [secFov, setSecFov] = useState<string>("");
-  const [secPreview, setSecPreview] = useState(false);
-  const [multiBusy, setMultiBusy] = useState(false);
+  const [fovIn, setFovIn] = useState<string>("");
 
-  const active = picked ?? cam?.kind ?? "opencv";
+  const refreshDevices = async () => {
+    setDevLoading(true);
+    try {
+      const r = await api.sourceDevices();
+      setDevices(r.devices ?? []);
+    } catch {
+      /* server might be offline */
+    } finally {
+      setDevLoading(false);
+    }
+  };
 
-  const readTilt = async () => {
+  useEffect(() => {
+    void refreshDevices();
+  }, []);
+
+  // Clamp activeSlot if a camera was removed
+  const currentSlot = slots.find((s) => s.slot === activeSlot) ?? slots[0];
+  const slotId = currentSlot?.slot ?? 0;
+  const isPrimary = slotId === 0;
+  const activeType = isPrimary ? (pickedType ?? cam?.kind ?? "opencv") : "opencv";
+
+  const deviceLabel = (idx: number) => {
+    const found = devices.find((d) => d.index === idx);
+    return found ? found.label : `#${idx} USB Camera`;
+  };
+
+  const readPhoneTilt = async () => {
     setTiltBusy(true);
     try {
       const r = await api.phoneTilt();
-      const patch: Record<string, unknown> = {
-        camera_pitch_deg: r.pitch_deg_est,
-      };
+      const patch: Record<string, unknown> = { camera_pitch_deg: r.pitch_deg_est };
       let note = `pitch ${r.pitch_deg_est}°`;
       if (r.roll_deg_est != null) {
         patch.camera_roll_deg = r.roll_deg_est;
@@ -64,11 +112,30 @@ export function CameraPanel({
     }
   };
 
-  const switchSource = async () => {
+  const autoTiltCV = async (targetSlot: number) => {
+    setTiltBusy(true);
+    try {
+      const r = await api.calibCameraAuto({ mode: "auto", marker_size_cm: 16, apply: true, slot: targetSlot });
+      if (r.error) toast(r.error, "error");
+      else toast(
+        `Cam #${targetSlot} (${r.method}): pitch ${r.pitch_deg}°, roll ${r.roll_deg}°`
+        + (r.camera_height_m != null ? `, height ${r.camera_height_m}m` : ""),
+        "ok"
+      );
+    } catch (e) {
+      toast(String(e), "error");
+    } finally {
+      setTiltBusy(false);
+    }
+  };
+
+  const switchPrimaryType = async (nextType: string) => {
+    setPickedType(nextType);
     setBusy(true);
     try {
-      await api.sourceSwitch({ type: active });
-      setPicked(null);
+      await api.sourceSwitch({ type: nextType });
+      setPickedType(null);
+      toast(`Switched to ${nextType === "scrcpy" ? "Phone (scrcpy)" : "Webcam"}`, "ok");
     } catch (e) {
       toast(String(e), "error");
     } finally {
@@ -76,138 +143,391 @@ export function CameraPanel({
     }
   };
 
+  const addCamera = async () => {
+    setBusy(true);
+    try {
+      // Pick first unused device index if available
+      const used = new Set(slots.map((s) => s.index));
+      const freeDev = devices.find((d) => !used.has(d.index));
+      const nextIdx = freeDev ? freeDev.index : slots.length;
+      const r = await api.configCameras({ action: "add", index: nextIdx, rotate_deg: 0, fov_deg: 80 });
+      if (r.slot != null) setActiveSlot(r.slot);
+      toast(`Added camera slot #${r.slot ?? slots.length} (${deviceLabel(nextIdx)})`, "ok");
+    } catch (e) {
+      toast(String(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeCamera = async (targetSlot: number) => {
+    setBusy(true);
+    try {
+      await api.configCameras({ action: "remove", slot: targetSlot });
+      setActiveSlot(0);
+      toast(`Removed camera #${targetSlot}`, "ok");
+    } catch (e) {
+      toast(String(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const updateSlot = async (targetSlot: number, patch: Record<string, unknown>, msg?: string) => {
+    try {
+      await api.configCameras({ action: "update", slot: targetSlot, ...patch });
+      if (msg) toast(msg, "ok");
+    } catch (e) {
+      toast(String(e), "error");
+    }
+  };
+
   const applyRes = () => {
-    const width = parseInt(w), height = parseInt(h);
+    const width = parseInt(w, 10), height = parseInt(h, 10);
     if (width > 0 && height > 0) {
-      onResolution(width, height);
+      if (isPrimary) {
+        onResolution(width, height);
+      } else {
+        void updateSlot(slotId, { width, height }, `Cam #${slotId}: ${width}×${height}`);
+      }
+      setW("");
+      setH("");
     } else {
       toast("resolution: enter two positive integers", "error");
     }
   };
 
-  const camLabel = cam?.kind === "scrcpy"
-    ? `phone (${src?.transport ?? "?"}/${src?.mode ?? "?"})`
-    : `webcam ${cam?.index ?? "?"}`;
-
   return (
-    <Panel title="Camera">
-      <div className="row">
-        <button
-          className={active === "opencv" ? "chip on" : "chip"}
-          onClick={() => setPicked("opencv")}
-        >
-          Webcam
-        </button>
-        <button
-          className={active === "scrcpy" ? "chip on" : "chip"}
-          onClick={() => setPicked("scrcpy")}
-        >
-          Phone (scrcpy)
-        </button>
-        <button onClick={switchSource} disabled={busy || picked === null}>
-          {busy ? "…" : "Switch"}
-        </button>
-        {active === "scrcpy" ? (
-          <>
-            <button onClick={() => setShowPhone(true)}>Configure phone…</button>
-            <button onClick={readTilt} disabled={tiltBusy}
-                    title="Запросить углы pitch и roll с акселерометра телефона через adb и обновить наклон камеры">
-              {tiltBusy ? "…" : "📐 Read tilt"}
+    <Panel title={`Cameras (${slots.length})`}>
+      {/* Camera slot tabs + Add Camera + Split View */}
+      <div className="row" style={{ flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+        {slots.map((s) => {
+          const isSel = s.slot === slotId;
+          const shortName = s.type === "scrcpy"
+            ? `Cam ${s.slot}: Phone`
+            : `Cam ${s.slot}: ${deviceLabel(s.index)}`;
+          return (
+            <button
+              key={s.slot}
+              className={isSel ? "chip on" : "chip"}
+              onClick={() => setActiveSlot(s.slot)}
+              title={`${shortName} (${s.opened ? `${s.fps} fps` : "offline"})`}
+            >
+              <span style={{ color: s.opened ? "#4ade80" : "#f87171", marginRight: 5 }}>●</span>
+              {shortName}
             </button>
-          </>
-        ) : (
+          );
+        })}
+        <button
+          className="chip"
+          disabled={busy}
+          onClick={addCamera}
+          title="Добавить ещё одну камеру (2, 3, ... N) для мульти-вью 3D-триангуляции"
+        >
+          + Add Camera
+        </button>
+        {slots.length > 1 && (
           <button
-            disabled={tiltBusy}
-            onClick={async () => {
-              setTiltBusy(true);
-              try {
-                const r = await api.calibCameraAuto({ mode: "auto", marker_size_cm: 16, apply: true });
-                if (r.error) toast(r.error, "error");
-                else toast(
-                  `CV (${r.method}): pitch ${r.pitch_deg}°, roll ${r.roll_deg}°`
-                  + (r.camera_height_m != null ? `, height ${r.camera_height_m}m` : ""),
-                  "ok"
-                );
-              } catch (e) {
-                toast(String(e), "error");
-              } finally {
-                setTiltBusy(false);
-              }
-            }}
-            title="Автоматически определить pitch/roll вебкамеры (по ArUco-маркеру на полу или вертикалям комнаты)"
+            className={splitGrid ? "chip on" : "chip"}
+            onClick={() => setSplitGrid((v) => !v)}
+            title="Показать превью всех активных камер одновременно"
           >
-            {tiltBusy ? "…" : "📐 Auto-tilt (CV)"}
+            ⊞ Split View
           </button>
         )}
+        <button
+          className="chip"
+          disabled={devLoading}
+          onClick={refreshDevices}
+          title="Обновить список подключённых USB-камер (#id name)"
+        >
+          {devLoading ? "…" : "↻ Devices"}
+        </button>
       </div>
 
-      <div className="kv">
-        <span className={cam?.opened ? "ok" : "bad"}>
-          {camLabel}: {cam?.opened ? "ok" : "CLOSED"}
-        </span>
-        <span>
-          {cam?.width ?? "?"}×{cam?.height ?? "?"} · {cam?.fps?.toFixed(1)} fps
-        </span>
-        <span className="hint">
-          tilt: {status?.solve?.camera_pitch_deg != null ? `${status.solve.camera_pitch_deg.toFixed(1)}°` : "—"}
-          {status?.solve?.camera_roll_deg ? ` · roll ${status.solve.camera_roll_deg.toFixed(1)}°` : ""}
-        </span>
-      </div>
-      {cam?.kind === "scrcpy" && (
-        <div className="hint">
-          {src?.state ?? "—"}
-          {src?.serial ? ` · ${src.serial}` : ""}
-          {src?.frame_ms
-            ? ` · frames p50 ${src.frame_ms.p50}/p90 ${src.frame_ms.p90} ms`
-            : ""}
-          {src?.phone_temp != null
-            ? ` · phone ${src.phone_temp.toFixed(1)}°C`
-              + (src.phone_temp >= 39 ? " (hot!)" : "")
-            : ""}
-          {src?.error ? ` · ${src.error}` : ""}
+      {/* Selected camera header & device picker */}
+      {currentSlot && (
+        <div
+          style={{
+            border: "1px solid #2b303b",
+            borderRadius: 6,
+            padding: "8px 10px",
+            marginBottom: 8,
+            background: "rgba(255,255,255,0.02)",
+          }}
+        >
+          <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+            {isPrimary && (
+              <>
+                <button
+                  className={activeType === "opencv" ? "chip on" : "chip"}
+                  disabled={busy}
+                  onClick={() => switchPrimaryType("opencv")}
+                >
+                  Webcam
+                </button>
+                <button
+                  className={activeType === "scrcpy" ? "chip on" : "chip"}
+                  disabled={busy}
+                  onClick={() => switchPrimaryType("scrcpy")}
+                >
+                  Phone (scrcpy)
+                </button>
+              </>
+            )}
+
+            {activeType === "opencv" ? (
+              <>
+                <span className="hint">device</span>
+                <select
+                  value={String(currentSlot.index)}
+                  onChange={(e) => {
+                    const nextIdx = parseInt(e.target.value, 10);
+                    void updateSlot(
+                      slotId,
+                      { index: nextIdx },
+                      `Cam #${slotId} → ${deviceLabel(nextIdx)}`,
+                    );
+                  }}
+                  style={{ maxWidth: 230 }}
+                >
+                  {devices.length > 0 ? (
+                    <>
+                      {!devices.some((d) => d.index === currentSlot.index) && (
+                        <option value={String(currentSlot.index)}>
+                          #{currentSlot.index} (disconnected / unknown)
+                        </option>
+                      )}
+                      {devices.map((d) => (
+                        <option key={d.index} value={String(d.index)}>
+                          {d.label}
+                        </option>
+                      ))}
+                    </>
+                  ) : (
+                    <option value={String(currentSlot.index)}>
+                      #{currentSlot.index} USB Camera
+                    </option>
+                  )}
+                </select>
+                <button
+                  onClick={() => void autoTiltCV(slotId)}
+                  disabled={tiltBusy || !currentSlot.opened}
+                  title="Автоматически определить pitch/roll/height этой камеры по ArUco на полу или вертикалям комнаты"
+                >
+                  {tiltBusy ? "…" : "📐 Auto-tilt (CV)"}
+                </button>
+              </>
+            ) : (
+              <>
+                <button onClick={() => setShowPhone(true)}>Configure phone…</button>
+                <button
+                  onClick={readPhoneTilt}
+                  disabled={tiltBusy}
+                  title="Запросить углы pitch и roll с акселерометра телефона через adb"
+                >
+                  {tiltBusy ? "…" : "📐 Read tilt"}
+                </button>
+              </>
+            )}
+
+            {!isPrimary && (
+              <button
+                className="chip"
+                style={{ marginLeft: "auto", color: "#f87171" }}
+                onClick={() => void removeCamera(slotId)}
+                title="Удалить эту камеру"
+              >
+                ✕ Remove
+              </button>
+            )}
+          </div>
+
+          <div className="kv" style={{ marginTop: 6 }}>
+            <span className={currentSlot.opened ? "ok" : "bad"}>
+              {currentSlot.type === "scrcpy"
+                ? `phone (${src?.transport ?? "?"}/${src?.mode ?? "?"})`
+                : deviceLabel(currentSlot.index)}
+              : {currentSlot.opened ? "ONLINE" : "OFFLINE"}
+            </span>
+            <span>
+              {currentSlot.size ? `${currentSlot.size[0]}×${currentSlot.size[1]}` : "—"} ·{" "}
+              {currentSlot.fps.toFixed(1)} fps
+            </span>
+            <span className="hint">
+              tilt {currentSlot.pitch_deg.toFixed(1)}° · roll {currentSlot.roll_deg.toFixed(1)}° · FOV{" "}
+              {currentSlot.fov_deg}°
+            </span>
+          </div>
+
+          {isPrimary && cam?.kind === "scrcpy" && src?.fps_clamped && (
+            <div className="bad">
+              camera clamps to {cam.fps?.toFixed(1)} fps — the device rejects the
+              requested rate at this size (details in Configure phone)
+            </div>
+          )}
+
+          {/* Per-camera controls: rotate, autofocus, FOV, mirror, resolution */}
+          <div className="row" style={{ flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+            {activeType === "opencv" && (
+              <>
+                <span className="hint">rotate</span>
+                <select
+                  value={String(currentSlot.rotate_deg)}
+                  onChange={(e) => {
+                    const deg = parseInt(e.target.value, 10);
+                    void updateSlot(slotId, { rotate_deg: deg }, `Cam #${slotId} rotated ${deg}°`);
+                  }}
+                >
+                  <option value="0">0° (landscape)</option>
+                  <option value="90">90° (portrait CW)</option>
+                  <option value="180">180°</option>
+                  <option value="270">270° (portrait CCW)</option>
+                </select>
+                <label
+                  className="check"
+                  title="Заблокировать автофокус (CAP_PROP_AUTOFOCUS=0), чтобы фокус не плавал"
+                >
+                  <input
+                    type="checkbox"
+                    checked={!currentSlot.autofocus}
+                    onChange={(e) =>
+                      void updateSlot(
+                        slotId,
+                        { autofocus: !e.target.checked },
+                        `Cam #${slotId} autofocus ${e.target.checked ? "locked" : "auto"}`,
+                      )
+                    }
+                  />
+                  🔒 Lock AF
+                </label>
+              </>
+            )}
+
+            <span className="hint">FOV°</span>
+            <input
+              className="num"
+              style={{ width: "3.2rem" }}
+              value={fovIn}
+              placeholder={String(currentSlot.fov_deg)}
+              onChange={(e) => setFovIn(e.target.value)}
+              onBlur={() => {
+                const v = parseFloat(fovIn);
+                if (!isNaN(v) && v >= 30 && v <= 160) {
+                  void updateSlot(slotId, { fov_deg: v }, `Cam #${slotId} FOV ${v}°`);
+                  setFovIn("");
+                }
+              }}
+            />
+
+            <label
+              className="check"
+              title="Зеркалит входной видеопоток (только для фронтальных селфи-камер)"
+            >
+              <input
+                type="checkbox"
+                checked={currentSlot.mirror_input}
+                onChange={(e) => {
+                  if (isPrimary) onMirror(e.target.checked);
+                  else void updateSlot(slotId, { mirror_input: e.target.checked });
+                }}
+              />
+              mirror video
+            </label>
+          </div>
+
+          {activeType !== "scrcpy" && (
+            <div className="row" style={{ marginTop: 6, gap: 6 }}>
+              <span className="hint">size</span>
+              <input className="num" value={w} onChange={(e) => setW(e.target.value)} placeholder="1280" />
+              <span>×</span>
+              <input className="num" value={h} onChange={(e) => setH(e.target.value)} placeholder="720" />
+              <button onClick={applyRes}>Apply</button>
+              <button className="chip" onClick={() => isPrimary ? onResolution(1280, 720) : void updateSlot(slotId, { width: 1280, height: 720 })}>720p</button>
+              <button className="chip" onClick={() => isPrimary ? onResolution(640, 480) : void updateSlot(slotId, { width: 640, height: 480 })}>480p</button>
+            </div>
+          )}
         </div>
       )}
-      {cam?.kind === "scrcpy" && src?.fps_clamped && (
-        <div className="bad">
-          camera clamps to {cam.fps?.toFixed(1)} fps — the device rejects the
-          requested rate at this size (details in Configure phone)
+
+      {/* Preview area: either Split Grid (all active cameras) or selected camera */}
+      {splitGrid && slots.length > 1 ? (
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: slots.length >= 2 ? "1fr 1fr" : "1fr",
+            gap: 8,
+            marginBottom: 8,
+          }}
+        >
+          {slots.map((s) => (
+            <div key={s.slot} style={{ border: "1px solid #2b303b", borderRadius: 4, padding: 4 }}>
+              <div className="hint" style={{ marginBottom: 3 }}>
+                Cam #{s.slot} · {s.type === "scrcpy" ? "Phone" : deviceLabel(s.index)} ({s.fps.toFixed(0)} fps)
+              </div>
+              {s.opened ? (
+                <img
+                  src={s.slot === 0 ? "/video.mjpeg?scale=0.5&fps=10" : `/video_cam/${s.slot}.mjpeg?scale=0.5&fps=10`}
+                  alt={`cam ${s.slot}`}
+                  style={{ width: "100%", borderRadius: 3, display: "block" }}
+                />
+              ) : (
+                <div className="hint" style={{ padding: "24px 8px", textAlign: "center", background: "#14161b" }}>
+                  offline — check USB index
+                </div>
+              )}
+            </div>
+          ))}
         </div>
-      )}
-
-      <div className="sep" />
-      <CameraPreview />
-
-      <div className="sep" />
-      <div className="kv">
-        <span>requested</span>
-        <span>
-          {res
-            ? `${res.requested.width}${res.requested.height ? `×${res.requested.height}` : " (max size)"}`
-            : "…"}
-        </span>
-        <span>actual</span>
-        <span>{res?.actual ? `${res.actual[0]}×${res.actual[1]}` : "…"}</span>
-      </div>
-      <div className="row">
-        {cam?.kind !== "scrcpy" && (
-          <>
-            <input className="num" value={w} onChange={(e) => setW(e.target.value)} placeholder="1280" />
-            <span>×</span>
-            <input className="num" value={h} onChange={(e) => setH(e.target.value)} placeholder="720" />
-            <button onClick={applyRes}>Apply</button>
-          </>
-        )}
-        <label className="check"
-               title="Зеркалит входной видеопоток (горизонтальный флип). Включайте ТОЛЬКО для фронтальных селфи-камер, которые аппаратное зеркалят картинку! Для обычных камер держите выключенным.">
-          <input
-            type="checkbox"
-            checked={mirror}
-            onChange={(e) => onMirror(e.target.checked)}
+      ) : slotId === 0 ? (
+        <CameraPreview />
+      ) : currentSlot?.opened ? (
+        <div style={{ marginBottom: 8 }}>
+          <img
+            src={`/video_cam/${slotId}.mjpeg?scale=0.5&fps=15`}
+            alt={`camera ${slotId}`}
+            style={{ width: "100%", borderRadius: 4, border: "1px solid #2b303b", display: "block" }}
           />
-          mirror video
-        </label>
-        <label className="check"
-               title="Зеркалирует 3D-трекеры в пространстве (X -> -X) с автоматической сменой сторон (R <-> L), исключая перекрещивание ног.">
+        </div>
+      ) : (
+        <div className="hint" style={{ padding: "24px 8px", textAlign: "center", background: "#14161b", borderRadius: 4, marginBottom: 8 }}>
+          Cam #{slotId} offline — select a working #id device above
+        </div>
+      )}
+
+      {/* Multi-Cam calibration bar when 2+ cameras are active */}
+      {slots.length > 1 && (
+        <div className="row" style={{ marginBottom: 8, gap: 8, flexWrap: "wrap" }}>
+          <button
+            disabled={multiBusy}
+            onClick={async () => {
+              setMultiBusy(true);
+              try {
+                const r = await api.calibMulticamAruco({ marker_size_cm: 16, marker_id: 0 });
+                if (r.error) toast(r.error, "error");
+                else toast(`Multi-Cam calibrated: baseline ${r.baseline_m}m, angle ${r.convergence_deg}°`, "ok");
+              } catch (err) {
+                toast(String(err), "error");
+              } finally {
+                setMultiBusy(false);
+              }
+            }}
+            title="Откалибровать пару камер одновременно по общему ArUco-маркеру ID 0 на полу"
+          >
+            {multiBusy ? "…" : "📐 Calibrate Multi-Cam (ArUco)"}
+          </button>
+          <span className={status?.secondary_camera?.calibrated ? "ok" : "hint"}>
+            {status?.secondary_camera?.calibrated ? "Multi-Cam calibrated ✓" : "Needs ArUco multi-cam calibration"}
+          </span>
+        </div>
+      )}
+
+      <div className="sep" />
+      <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+        <label
+          className="check"
+          title="Зеркалирует 3D-трекеры в пространстве (X -> -X) с автоматической сменой сторон (R <-> L)"
+        >
           <input
             type="checkbox"
             checked={status?.solve?.mirror_trackers ?? false}
@@ -215,8 +535,10 @@ export function CameraPanel({
           />
           mirror trackers
         </label>
-        <label className="check"
-               title="Передавать координаты трекеров относительно точки якоря (P - P_anchor). Стоя на якоре, трекеры будут в нуле (0, Y, 0) игрового пространства VRChat.">
+        <label
+          className="check"
+          title="Передавать координаты трекеров относительно точки якоря (P - P_anchor)"
+        >
           <input
             type="checkbox"
             checked={status?.solve?.anchor_relative ?? false}
@@ -224,8 +546,7 @@ export function CameraPanel({
           />
           anchor relative
         </label>
-        <label className="check"
-               title="VRChat OSC trackers directly (positions + rotations, lowest latency)">
+        <label className="check" title="VRChat OSC trackers directly">
           <input
             type="checkbox"
             checked={status?.outputs?.osc ?? false}
@@ -233,8 +554,7 @@ export function CameraPanel({
           />
           OSC
         </label>
-        <label className="check"
-               title="SlimeVR feeder (server FKs its own skeleton, SteamVR trackers)">
+        <label className="check" title="SlimeVR feeder">
           <input
             type="checkbox"
             checked={status?.outputs?.slimevr ?? false}
@@ -242,140 +562,10 @@ export function CameraPanel({
           />
           SlimeVR
         </label>
-        <button className="chip" title="overlay style"
-                onClick={onGear}>⚙ overlay</button>
+        <button className="chip" title="overlay style" onClick={onGear}>
+          ⚙ overlay
+        </button>
       </div>
-
-      {cam?.kind !== "scrcpy" && (
-        <div className="row" style={{ marginTop: 4 }}>
-          <span className="hint">rotate</span>
-          <select
-            defaultValue="0"
-            onChange={(e) => {
-              const deg = parseInt(e.target.value, 10);
-              api.configCameraOptions({ rotate_deg: deg })
-                .then(() => toast(`camera rotated ${deg}°`, "ok"))
-                .catch((err) => toast(String(err), "error"));
-            }}
-          >
-            <option value="0">0° (landscape)</option>
-            <option value="90">90° (portrait CW)</option>
-            <option value="180">180°</option>
-            <option value="270">270° (portrait CCW)</option>
-          </select>
-          <button
-            className="chip"
-            onClick={() =>
-              api.configCameraOptions({ autofocus: false })
-                .then(() => toast("autofocus locked (off)", "ok"))
-                .catch((err) => toast(String(err), "error"))
-            }
-            title="Отключить автофокус вебкамеры (CAP_PROP_AUTOFOCUS=0), чтобы фокус не плавал"
-          >
-            🔒 Lock autofocus
-          </button>
-        </div>
-      )}
-
-      <div className="sep" />
-      <div className="section-title">Dual-Camera 3D Triangulation</div>
-      <div className="row">
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={status?.secondary_camera?.enabled ?? false}
-            onChange={(e) =>
-              api.configSecondaryCamera({ enabled: e.target.checked })
-                .then((r) => toast(`2nd camera ${r.enabled ? "enabled" : "disabled"}`, "ok"))
-                .catch((err) => toast(String(err), "error"))
-            }
-          />
-          Enable 2nd camera
-        </label>
-        <span className={status?.secondary_camera?.opened ? "ok" : "hint"}>
-          {status?.secondary_camera?.enabled
-            ? (status.secondary_camera.opened
-              ? `cam ${status.secondary_camera.index} ok · ${status.secondary_camera.fps} fps · ${status.secondary_camera.calibrated ? "calibrated" : "not calibrated"}`
-              : `cam ${status.secondary_camera.index} waiting…`)
-            : "off"}
-        </span>
-      </div>
-
-      {status?.secondary_camera?.enabled && (
-        <>
-          <div className="row">
-            <span className="hint">USB idx</span>
-            <input
-              className="num"
-              style={{ width: "3rem" }}
-              value={secIdx}
-              placeholder={String(status.secondary_camera.index)}
-              onChange={(e) => setSecIdx(e.target.value)}
-            />
-            <span className="hint">rotate</span>
-            <select value={secRot} onChange={(e) => setSecRot(e.target.value)}>
-              <option value="0">0°</option>
-              <option value="90">90°</option>
-              <option value="180">180°</option>
-              <option value="270">270°</option>
-            </select>
-            <span className="hint">FOV°</span>
-            <input
-              className="num"
-              style={{ width: "3.2rem" }}
-              value={secFov}
-              placeholder={String(status.secondary_camera.fov_deg)}
-              onChange={(e) => setSecFov(e.target.value)}
-            />
-            <button
-              onClick={() => {
-                const patch: Record<string, unknown> = {
-                  rotate_deg: parseInt(secRot, 10) || 0,
-                };
-                if (secIdx !== "") patch.index = parseInt(secIdx, 10);
-                if (secFov !== "") patch.fov_deg = parseFloat(secFov);
-                api.configSecondaryCamera(patch)
-                  .then(() => toast("2nd camera updated", "ok"))
-                  .catch((err) => toast(String(err), "error"));
-              }}
-            >
-              Apply
-            </button>
-          </div>
-          <div className="row">
-            <button
-              disabled={multiBusy}
-              onClick={async () => {
-                setMultiBusy(true);
-                try {
-                  const r = await api.calibMulticamAruco({ marker_size_cm: 16, marker_id: 0 });
-                  if (r.error) toast(r.error, "error");
-                  else toast(`Multi-Cam calibrated: baseline ${r.baseline_m}m, angle ${r.convergence_deg}°`, "ok");
-                } catch (err) {
-                  toast(String(err), "error");
-                } finally {
-                  setMultiBusy(false);
-                }
-              }}
-              title="Откалибровать обе камеры одновременно по общему ArUco-маркеру ID 0 на полу"
-            >
-              {multiBusy ? "…" : "📐 Calibrate 2 Cameras (ArUco)"}
-            </button>
-            <button className="chip" onClick={() => setSecPreview((v) => !v)}>
-              {secPreview ? "Hide 2nd preview" : "Show 2nd preview"}
-            </button>
-          </div>
-          {secPreview && (
-            <div style={{ marginTop: 6 }}>
-              <img
-                src="/video_secondary.mjpeg?scale=0.5&fps=10"
-                alt="2nd camera preview"
-                style={{ width: "100%", borderRadius: 4, border: "1px solid #333" }}
-              />
-            </div>
-          )}
-        </>
-      )}
 
       {showPhone && (
         <PhoneSettingsModal status={status} onClose={() => setShowPhone(false)} />

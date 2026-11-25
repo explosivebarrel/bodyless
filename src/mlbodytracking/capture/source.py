@@ -93,7 +93,9 @@ class SourceHub:
         return self._source.fps
 
     def actual_size(self):
-        return self._source.actual_size()
+        if hasattr(self._source, "actual_size"):
+            return self._source.actual_size()
+        return None
 
     def apply_resolution(self, width: int, height: int) -> None:
         self._source.apply_resolution(width, height)

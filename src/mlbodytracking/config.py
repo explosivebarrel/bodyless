@@ -292,6 +292,7 @@ class OverlayConfig:
 class AppConfig:
     camera: CameraConfig = field(default_factory=CameraConfig)
     secondary_camera: SecondaryCameraConfig = field(default_factory=SecondaryCameraConfig)
+    extra_cameras: list[SecondaryCameraConfig] = field(default_factory=list)
     source: SourceConfig = field(default_factory=SourceConfig)
     pose: PoseConfig = field(default_factory=PoseConfig)
     solve: SolveConfig = field(default_factory=SolveConfig)
@@ -333,6 +334,13 @@ class AppConfig:
 
             cfg.camera = merge("camera", cfg.camera)
             cfg.secondary_camera = merge("secondary_camera", cfg.secondary_camera)
+            if isinstance(data.get("extra_cameras"), list):
+                from dataclasses import fields as dc_fields
+                known_sc = {f.name for f in dc_fields(SecondaryCameraConfig)}
+                cfg.extra_cameras = [
+                    SecondaryCameraConfig(**{k: v for k, v in item.items() if k in known_sc})
+                    for item in data["extra_cameras"] if isinstance(item, dict)
+                ]
             cfg.source = merge("source", cfg.source)
             cfg.pose = merge("pose", cfg.pose)
             cfg.solve = merge("solve", cfg.solve)

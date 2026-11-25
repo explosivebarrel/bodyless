@@ -30,7 +30,8 @@ def main() -> None:
              config.camera.height, config.camera.dshow)
     source = SourceHub(build_source(config))
     from mlbodytracking.capture.multi import MultiCameraHub, build_secondary_source
-    multi_hub = MultiCameraHub(source, build_secondary_source(config.secondary_camera))
+    extras = [build_secondary_source(ec) for ec in getattr(config, "extra_cameras", []) if ec.enabled]
+    multi_hub = MultiCameraHub(source, build_secondary_source(config.secondary_camera), extras=extras)
     tri_ext = None
     sec_cfg = config.secondary_camera
     if (len(sec_cfg.cam0_rvec) == 3 and len(sec_cfg.cam0_tvec) == 3

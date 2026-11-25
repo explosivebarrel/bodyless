@@ -259,10 +259,36 @@ export interface SecondaryCameraStatus {
   fps: number;
 }
 
+export interface CameraSlotStatus {
+  slot: number;
+  role: "primary" | "secondary" | "extra";
+  enabled: boolean;
+  type: string;
+  index: number;
+  opened: boolean;
+  fps: number;
+  size: [number, number] | null;
+  rotate_deg: number;
+  autofocus: boolean;
+  mirror_input: boolean;
+  fov_deg: number;
+  pitch_deg: number;
+  roll_deg: number;
+  height_m: number;
+  calibrated: boolean;
+}
+
+export interface CaptureDevice {
+  index: number;
+  name: string;
+  label: string;
+}
+
 export interface Status {
   version: string;
   uptime_s: number;
   camera: CameraStatus;
+  cameras?: CameraSlotStatus[];
   secondary_camera?: SecondaryCameraStatus | null;
   source?: SourceInfo;
   hardware?: HardwareStatus;
@@ -468,7 +494,7 @@ export const api = {
   calibScale: () => post<{ error?: string; scale?: number }>("/api/calib/scale"),
   calibYaw: () => post<{ error?: string; yaw_deg?: number }>("/api/calib/yaw"),
   calibReset: () => post<{ error?: string }>("/api/calib/reset"),
-  calibCameraAuto: (body?: { mode?: "auto" | "aruco" | "verticals"; marker_size_cm?: number; apply?: boolean }) =>
+  calibCameraAuto: (body?: { mode?: "auto" | "aruco" | "verticals"; marker_size_cm?: number; apply?: boolean; slot?: number }) =>
     postJson<{
       method?: string;
       pitch_deg?: number;
@@ -546,8 +572,11 @@ export const api = {
     post<{ connected: boolean; available?: boolean }>("/api/steamvr/reconnect"),
   reloadConfig: () => post<Record<string, unknown>>("/api/config/reload"),
   anthroMeasure: () => post<{ measuring: boolean; frames_needed: number }>("/api/anthro/measure"),
-  sourceSwitch: (patch: Partial<SourceConfigState>) =>
+  sourceDevices: () => get<{ devices: CaptureDevice[] }>("/api/source/devices"),
+  sourceSwitch: (patch: Partial<SourceConfigState> & { camera_index?: number }) =>
     postJson<{ current: string; info: SourceInfo }>("/api/source/switch", patch),
+  configCameras: (body: Record<string, unknown>) =>
+    postJson<{ saved: boolean; action?: string; slot?: number }>("/api/config/cameras", body),
   sourceCameras: () =>
     get<{ cameras: PhoneCamera[]; serial?: string; error?: string }>("/api/source/cameras"),
   adbDevices: () => get<AdbState>("/api/source/adb"),

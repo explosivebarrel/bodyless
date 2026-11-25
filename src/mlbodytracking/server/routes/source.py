@@ -22,6 +22,14 @@ _SOURCE_KEYS = {
 }
 
 
+@router.get("/api/source/devices")
+async def source_devices():
+    """Enumerate available capture devices formatted as '#id name'."""
+    from mlbodytracking.capture.enum_cams import list_capture_devices
+    devs = await asyncio.to_thread(list_capture_devices)
+    return {"devices": devs}
+
+
 @router.get("/api/source")
 async def source_get(request: Request):
     camera = get_camera(request.app.state)
@@ -44,6 +52,8 @@ async def source_switch(request: Request):
         for k, v in (body or {}).items():
             if k in _SOURCE_KEYS:
                 setattr(cfg.source, k, v)
+        if "camera_index" in (body or {}) and body["camera_index"] is not None:
+            cfg.camera.index = int(body["camera_index"])
         cfg.save()
         camera.switch(build_source(cfg))
     return {

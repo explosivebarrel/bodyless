@@ -1,0 +1,162 @@
+"""Enumerate video capture devices with DirectShow friendly names (#id name).
+
+Matches OpenCV CAP_DSHOW device indices 1:1 on Windows using COM ICreateDevEnum
+with zero external dependencies. Falls back to probing VideoCapture indices on
+non-Windows platforms.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+
+def _enumerate_dshow_names() -> list[str]:
+    """Return DirectShow VideoInputDevice FriendlyNames in OpenCV index order."""
+    import ctypes
+    import uuid
+    from ctypes import wintypes
+
+    ole32 = ctypes.windll.ole32
+    oleaut32 = ctypes.windll.oleaut32
+
+    class GUID(ctypes.Structure):
+        _fields_ = [
+            ("Data1", wintypes.DWORD),
+            ("Data2", wintypes.WORD),
+            ("Data3", wintypes.WORD),
+            ("Data4", ctypes.c_ubyte * 8),
+        ]
+
+    def make_guid(s: str) -> GUID:
+        u = uuid.UUID(s)
+        return GUID(
+            u.time_low,
+            u.time_mid,
+            u.time_hi_version,
+            (ctypes.c_ubyte * 8)(*u.bytes[8:]),
+        )
+
+    class VARIANT(ctypes.Structure):
+        _fields_ = [
+            ("vt", wintypes.WORD),
+            ("r1", wintypes.WORD),
+            ("r2", wintypes.WORD),
+            ("r3", wintypes.WORD),
+            ("val", ctypes.c_void_p),
+            ("pad", ctypes.c_void_p),
+        ]
+
+    clsid_sys_enum = make_guid("{62BE5D10-60EB-11d0-BD3B-00A0C911CE86}")
+    iid_create_enum = make_guid("{29840822-5B84-11D0-BD3B-00A0C911CE86}")
+    clsid_video_cat = make_guid("{860BB310-5D01-11d0-BD3B-00A0C911CE86}")
+    iid_prop_bag = make_guid("{55272A00-42CB-11CE-8135-00AA004BB851}")
+
+    # COINIT_MULTITHREADED (0) or COINIT_APARTMENTTHREADED (2); handle RPC_E_CHANGED_MODE cleanly
+    hr_init = ole32.CoInitializeEx(None, 2)
+    should_uninit = hr_init in (0, 1)
+
+    names: list[str] = []
+    dev_enum = ctypes.c_void_p()
+    enum_mon = ctypes.c_void_p()
+    try:
+        hr = ole32.CoCreateInstance(
+            ctypes.byref(clsid_sys_enum), None, 1,
+            ctypes.byref(iid_create_enum), ctypes.byref(dev_enum),
+        )
+        if hr != 0 or not dev_enum:
+            return []
+
+        vtbl = ctypes.cast(
+            ctypes.cast(dev_enum, ctypes.POINTER(ctypes.c_void_p))[0],
+            ctypes.POINTER(ctypes.c_void_p),
+        )
+        create_enum = ctypes.WINFUNCTYPE(
+            ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(GUID),
+            ctypes.POINTER(ctypes.c_void_p), wintypes.DWORD,
+        )(vtbl[3])
+
+        if create_enum(dev_enum, ctypes.byref(clsid_video_cat), ctypes.byref(enum_mon), 0) != 0 or not enum_mon:
+            return []
+
+        m_vtbl = ctypes.cast(
+            ctypes.cast(enum_mon, ctypes.POINTER(ctypes.c_void_p))[0],
+            ctypes.POINTER(ctypes.c_void_p),
+        )
+        next_fn = ctypes.WINFUNCTYPE(
+            ctypes.c_long, ctypes.c_void_p, wintypes.ULONG,
+            ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.ULONG),
+        )(m_vtbl[3])
+
+        while True:
+            mon = ctypes.c_void_p()
+            fetched = wintypes.ULONG()
+            if next_fn(enum_mon, 1, ctypes.byref(mon), ctypes.byref(fetched)) != 0 or not mon:
+                break
+            mon_vtbl = ctypes.cast(
+                ctypes.cast(mon, ctypes.POINTER(ctypes.c_void_p))[0],
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            bind_storage = ctypes.WINFUNCTYPE(
+                ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p),
+            )(mon_vtbl[9])
+            prop_bag = ctypes.c_void_p()
+            if bind_storage(mon, None, None, ctypes.byref(iid_prop_bag), ctypes.byref(prop_bag)) == 0 and prop_bag:
+                pb_vtbl = ctypes.cast(
+                    ctypes.cast(prop_bag, ctypes.POINTER(ctypes.c_void_p))[0],
+                    ctypes.POINTER(ctypes.c_void_p),
+                )
+                read_fn = ctypes.WINFUNCTYPE(
+                    ctypes.c_long, ctypes.c_void_p, wintypes.LPCWSTR,
+                    ctypes.POINTER(VARIANT), ctypes.c_void_p,
+                )(pb_vtbl[3])
+                v = VARIANT()
+                oleaut32.VariantInit(ctypes.byref(v))
+                if read_fn(prop_bag, "FriendlyName", ctypes.byref(v), None) == 0 and v.val:
+                    names.append(ctypes.wstring_at(v.val))
+                else:
+                    names.append("Unknown Camera")
+                oleaut32.VariantClear(ctypes.byref(v))
+                ctypes.WINFUNCTYPE(wintypes.ULONG, ctypes.c_void_p)(pb_vtbl[2])(prop_bag)
+            ctypes.WINFUNCTYPE(wintypes.ULONG, ctypes.c_void_p)(mon_vtbl[2])(mon)
+    finally:
+        if enum_mon:
+            m_vtbl = ctypes.cast(
+                ctypes.cast(enum_mon, ctypes.POINTER(ctypes.c_void_p))[0],
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            ctypes.WINFUNCTYPE(wintypes.ULONG, ctypes.c_void_p)(m_vtbl[2])(enum_mon)
+        if dev_enum:
+            vtbl = ctypes.cast(
+                ctypes.cast(dev_enum, ctypes.POINTER(ctypes.c_void_p))[0],
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            ctypes.WINFUNCTYPE(wintypes.ULONG, ctypes.c_void_p)(vtbl[2])(dev_enum)
+        if should_uninit:
+            ole32.CoUninitialize()
+    return names
+
+
+def list_capture_devices() -> list[dict[str, Any]]:
+    """Return available capture devices formatted as {index, name, label: '#id name'}."""
+    if os.name == "nt":
+        try:
+            names = _enumerate_dshow_names()
+            if names:
+                return [
+                    {"index": i, "name": n, "label": f"#{i} {n}"}
+                    for i, n in enumerate(names)
+                ]
+        except Exception:
+            pass
+
+    # Fallback: probe indices 0..7
+    import cv2
+    out: list[dict[str, Any]] = []
+    for i in range(8):
+        cap = cv2.VideoCapture(i)
+        if cap.isOpened():
+            out.append({"index": i, "name": f"Camera {i}", "label": f"#{i} Camera {i}"})
+        cap.release()
+    return out

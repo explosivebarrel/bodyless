@@ -85,6 +85,46 @@ async def video_mjpeg(request: Request):
     return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
 
 
+@router.get("/video_cam/{slot}.mjpeg")
+async def video_cam_slot_mjpeg(slot: int, request: Request):
+    """MJPEG preview for any camera slot (0 = primary raw, 1..N = secondary/extra)."""
+    scale = float(request.query_params.get("scale", "0.5"))
+    fps = float(request.query_params.get("fps", "10"))
+    min_interval = 1.0 / fps if fps > 0 else 0.0
+
+    state = request.app.state
+    camera = get_camera(state)
+    runtime = getattr(state, "runtime", {}) or {}
+    multi_hub = runtime.get("multi_hub") if isinstance(runtime, dict) else None
+    shutdown_event = getattr(state, "shutdown_event", None)
+
+    def gen():
+        last_ts = None
+        last_sent = 0.0
+        while not (shutdown_event is not None and shutdown_event.is_set()):
+            src = camera if slot == 0 else (multi_hub.get_slot(slot) if multi_hub is not None else None)
+            if src is None:
+                time.sleep(0.1)
+                continue
+            frame, ts = src.latest()
+            if frame is None or ts == last_ts or (time.monotonic() - last_sent) < min_interval:
+                time.sleep(0.03)
+                continue
+            last_ts = ts
+            last_sent = time.monotonic()
+            if scale != 1.0:
+                h, w = frame.shape[:2]
+                frame = cv2.resize(frame, (max(1, int(w * scale)), max(1, int(h * scale))))
+            ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
+            if ok:
+                yield (b"--frame\r\n"
+                       b"Content-Type: image/jpeg\r\n\r\n"
+                       + buf.tobytes() + b"\r\n")
+            time.sleep(0.02)
+
+    return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
 @router.get("/video_secondary.mjpeg")
 async def video_secondary_mjpeg(request: Request):
     """MJPEG preview for the optional secondary camera."""
