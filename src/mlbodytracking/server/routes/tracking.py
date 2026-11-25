@@ -339,8 +339,23 @@ async def config_cameras(request: Request):
     action = str(body.get("action", "update")).strip().lower()
     slot = int(body.get("slot", 0))
 
+    def _active_slot_indices() -> dict[int, int]:
+        used: dict[int, int] = {}
+        if cfg_app.source.type == "opencv":
+            used[0] = int(cfg_app.camera.index)
+        if cfg_app.secondary_camera.enabled:
+            used[1] = int(cfg_app.secondary_camera.index)
+        for i, ec in enumerate(cfg_app.extra_cameras):
+            if ec.enabled:
+                used[i + 2] = int(ec.index)
+        return used
+
     if action == "add":
         idx = int(body.get("index", 1))
+        used = _active_slot_indices()
+        conflict = next((s for s, cam_i in used.items() if cam_i == idx), None)
+        if conflict is not None:
+            return JSONResponse({"error": f"Camera #{idx} is already active in Cam #{conflict}"}, status_code=409)
         if not cfg_app.secondary_camera.enabled:
             cfg_app.secondary_camera.enabled = True
             cfg_app.secondary_camera.index = idx
@@ -382,6 +397,13 @@ async def config_cameras(request: Request):
         return {"saved": True, "action": "remove", "slot": slot}
 
     # action == "update"
+    if "index" in body:
+        req_idx = int(body["index"])
+        used = _active_slot_indices()
+        conflict = next((s for s, cam_i in used.items() if s != slot and cam_i == req_idx), None)
+        if conflict is not None:
+            return JSONResponse({"error": f"Camera #{req_idx} is already used by Cam #{conflict}"}, status_code=409)
+
     if slot == 0:
         need_switch = False
         if "index" in body and int(body["index"]) != cfg_app.camera.index:

@@ -298,11 +298,14 @@ export function CameraPanel({
                           #{currentSlot.index} (disconnected / unknown)
                         </option>
                       )}
-                      {devices.map((d) => (
-                        <option key={d.index} value={String(d.index)}>
-                          {d.label}
-                        </option>
-                      ))}
+                      {devices.map((d) => {
+                        const usedBy = slots.find((s) => s.slot !== slotId && s.type === "opencv" && s.index === d.index);
+                        return (
+                          <option key={d.index} value={String(d.index)}>
+                            {d.label}{usedBy ? ` (in use: Cam #${usedBy.slot})` : ""}
+                          </option>
+                        );
+                      })}
                     </>
                   ) : (
                     <option value={String(currentSlot.index)}>

@@ -6,12 +6,15 @@ timestamped at grab time — the OSC output has no timestamps of its own, so
 latency compensation starts here (docs/04, docs/05).
 """
 
+import logging
 import os
 import threading
 import time
 from collections import deque
 
 import cv2
+
+log = logging.getLogger(__name__)
 
 
 class Camera:
@@ -49,6 +52,7 @@ class Camera:
         self._frame = None
         self._ts = 0.0
         self._grab_ts: deque[float] = deque(maxlen=60)
+        self._open_failed_logged = False
         self._thread = threading.Thread(target=self._loop, name=f"camera-{index}", daemon=True)
         self._thread.start()
 
@@ -56,7 +60,11 @@ class Camera:
         cap = cv2.VideoCapture(self.index, self._backend)
         if not cap.isOpened():
             cap.release()
+            if not self._open_failed_logged:
+                log.warning("camera #%d: failed to open (in use by another slot/app or disconnected)", self.index)
+                self._open_failed_logged = True
             return False
+        self._open_failed_logged = False
         if len(self.fourcc) == 4:
             try:
                 cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*self.fourcc))
@@ -76,6 +84,10 @@ class Camera:
                 cap.set(cv2.CAP_PROP_FOCUS, float(self.focus))
         except Exception:
             pass
+        actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        log.info("camera #%d: opened %dx%d (requested %dx%d, fourcc=%s)",
+                 self.index, actual_w, actual_h, self.width, self.height, self.fourcc or "auto")
         self._cap = cap
         return True
 
@@ -121,6 +133,7 @@ class Camera:
                     continue
             ok, frame = self._cap.read()
             if not ok:
+                log.warning("camera #%d: read() failed — reopening", self.index)
                 self._cap.release()
                 self._cap = None
                 continue
