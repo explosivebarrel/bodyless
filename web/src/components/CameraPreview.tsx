@@ -1,10 +1,67 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { CSSProperties, memo, useEffect, useRef, useState } from "react";
 import { MJPEG_URL } from "../api";
 
 const FPS_CAPS = ["0", "5", "10", "15", "30"];
 
 const load = (key: string, fallback: string) =>
   localStorage.getItem(key) ?? fallback;
+
+/** MJPEG <img> that synchronously aborts its HTTP multipart stream on unmount or src change. */
+export function MjpegImg({
+  src,
+  alt,
+  className,
+  style,
+  onError,
+  onLoad,
+}: {
+  src: string;
+  alt: string;
+  className?: string;
+  style?: CSSProperties;
+  onError?: () => void;
+  onLoad?: () => void;
+}) {
+  const imgRef = useRef<HTMLImageElement>(null);
+  const [hidden, setHidden] = useState(document.hidden);
+
+  useEffect(() => {
+    const onVis = () => setHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
+  useEffect(() => {
+    if (hidden) return;
+    const el = imgRef.current;
+    return () => {
+      if (el) {
+        el.src = "";
+        el.removeAttribute("src");
+      }
+    };
+  }, [src, hidden]);
+
+  if (hidden) {
+    return (
+      <div className={className ? `${className} stream-paused` : "stream-paused"} style={style}>
+        preview paused (tab hidden)
+      </div>
+    );
+  }
+
+  return (
+    <img
+      ref={imgRef}
+      className={className}
+      alt={alt}
+      src={src}
+      style={style}
+      onError={onError}
+      onLoad={onLoad}
+    />
+  );
+}
 
 /** MJPEG stream with automatic reconnection when the server restarts.
  * Pauses while the tab is hidden — the raw stream is ~1.3 MB/s and would
@@ -58,7 +115,7 @@ export const CameraPreview = memo(function CameraPreview({
       {paused ? (
         <div className="cam stream-paused">preview paused (tab hidden)</div>
       ) : (
-        <img
+        <MjpegImg
           className="cam"
           alt="camera"
           src={`${url}?scale=${scale}&fps=${fps}&ts=${nonce}`}

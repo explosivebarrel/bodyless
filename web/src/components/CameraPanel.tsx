@@ -7,7 +7,7 @@ import {
   type Status,
 } from "../api";
 import { toast } from "../toast";
-import { CameraPreview } from "./CameraPreview";
+import { CameraPreview, MjpegImg } from "./CameraPreview";
 import { PhoneSettingsModal } from "./PhoneSettingsModal";
 import { Panel } from "./Panel";
 
@@ -547,7 +547,7 @@ export function CameraPanel({
                   Cam #{s.slot} · {s.type === "scrcpy" ? "Phone" : deviceLabel(s.index)} ({s.fps.toFixed(1)} fps)
                 </div>
                 {s.opened ? (
-                  <img
+                  <MjpegImg
                     src={
                       s.slot === 0
                         ? `/video.mjpeg?scale=${splitScale}&fps=${splitFps}&ts=${splitNonce}`
