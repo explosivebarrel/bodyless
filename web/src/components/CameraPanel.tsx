@@ -35,6 +35,11 @@ export function CameraPanel({
   const [showPhone, setShowPhone] = useState(false);
   const [w, setW] = useState<string>("");
   const [h, setH] = useState<string>("");
+  const [secIdx, setSecIdx] = useState<string>("");
+  const [secRot, setSecRot] = useState<string>("0");
+  const [secFov, setSecFov] = useState<string>("");
+  const [secPreview, setSecPreview] = useState(false);
+  const [multiBusy, setMultiBusy] = useState(false);
 
   const active = picked ?? cam?.kind ?? "opencv";
 
@@ -240,6 +245,137 @@ export function CameraPanel({
         <button className="chip" title="overlay style"
                 onClick={onGear}>⚙ overlay</button>
       </div>
+
+      {cam?.kind !== "scrcpy" && (
+        <div className="row" style={{ marginTop: 4 }}>
+          <span className="hint">rotate</span>
+          <select
+            defaultValue="0"
+            onChange={(e) => {
+              const deg = parseInt(e.target.value, 10);
+              api.configCameraOptions({ rotate_deg: deg })
+                .then(() => toast(`camera rotated ${deg}°`, "ok"))
+                .catch((err) => toast(String(err), "error"));
+            }}
+          >
+            <option value="0">0° (landscape)</option>
+            <option value="90">90° (portrait CW)</option>
+            <option value="180">180°</option>
+            <option value="270">270° (portrait CCW)</option>
+          </select>
+          <button
+            className="chip"
+            onClick={() =>
+              api.configCameraOptions({ autofocus: false })
+                .then(() => toast("autofocus locked (off)", "ok"))
+                .catch((err) => toast(String(err), "error"))
+            }
+            title="Отключить автофокус вебкамеры (CAP_PROP_AUTOFOCUS=0), чтобы фокус не плавал"
+          >
+            🔒 Lock autofocus
+          </button>
+        </div>
+      )}
+
+      <div className="sep" />
+      <div className="section-title">Dual-Camera 3D Triangulation</div>
+      <div className="row">
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={status?.secondary_camera?.enabled ?? false}
+            onChange={(e) =>
+              api.configSecondaryCamera({ enabled: e.target.checked })
+                .then((r) => toast(`2nd camera ${r.enabled ? "enabled" : "disabled"}`, "ok"))
+                .catch((err) => toast(String(err), "error"))
+            }
+          />
+          Enable 2nd camera
+        </label>
+        <span className={status?.secondary_camera?.opened ? "ok" : "hint"}>
+          {status?.secondary_camera?.enabled
+            ? (status.secondary_camera.opened
+              ? `cam ${status.secondary_camera.index} ok · ${status.secondary_camera.fps} fps · ${status.secondary_camera.calibrated ? "calibrated" : "not calibrated"}`
+              : `cam ${status.secondary_camera.index} waiting…`)
+            : "off"}
+        </span>
+      </div>
+
+      {status?.secondary_camera?.enabled && (
+        <>
+          <div className="row">
+            <span className="hint">USB idx</span>
+            <input
+              className="num"
+              style={{ width: "3rem" }}
+              value={secIdx}
+              placeholder={String(status.secondary_camera.index)}
+              onChange={(e) => setSecIdx(e.target.value)}
+            />
+            <span className="hint">rotate</span>
+            <select value={secRot} onChange={(e) => setSecRot(e.target.value)}>
+              <option value="0">0°</option>
+              <option value="90">90°</option>
+              <option value="180">180°</option>
+              <option value="270">270°</option>
+            </select>
+            <span className="hint">FOV°</span>
+            <input
+              className="num"
+              style={{ width: "3.2rem" }}
+              value={secFov}
+              placeholder={String(status.secondary_camera.fov_deg)}
+              onChange={(e) => setSecFov(e.target.value)}
+            />
+            <button
+              onClick={() => {
+                const patch: Record<string, unknown> = {
+                  rotate_deg: parseInt(secRot, 10) || 0,
+                };
+                if (secIdx !== "") patch.index = parseInt(secIdx, 10);
+                if (secFov !== "") patch.fov_deg = parseFloat(secFov);
+                api.configSecondaryCamera(patch)
+                  .then(() => toast("2nd camera updated", "ok"))
+                  .catch((err) => toast(String(err), "error"));
+              }}
+            >
+              Apply
+            </button>
+          </div>
+          <div className="row">
+            <button
+              disabled={multiBusy}
+              onClick={async () => {
+                setMultiBusy(true);
+                try {
+                  const r = await api.calibMulticamAruco({ marker_size_cm: 16, marker_id: 0 });
+                  if (r.error) toast(r.error, "error");
+                  else toast(`Multi-Cam calibrated: baseline ${r.baseline_m}m, angle ${r.convergence_deg}°`, "ok");
+                } catch (err) {
+                  toast(String(err), "error");
+                } finally {
+                  setMultiBusy(false);
+                }
+              }}
+              title="Откалибровать обе камеры одновременно по общему ArUco-маркеру ID 0 на полу"
+            >
+              {multiBusy ? "…" : "📐 Calibrate 2 Cameras (ArUco)"}
+            </button>
+            <button className="chip" onClick={() => setSecPreview((v) => !v)}>
+              {secPreview ? "Hide 2nd preview" : "Show 2nd preview"}
+            </button>
+          </div>
+          {secPreview && (
+            <div style={{ marginTop: 6 }}>
+              <img
+                src="/video_secondary.mjpeg?scale=0.5&fps=10"
+                alt="2nd camera preview"
+                style={{ width: "100%", borderRadius: 4, border: "1px solid #333" }}
+              />
+            </div>
+          )}
+        </>
+      )}
 
       {showPhone && (
         <PhoneSettingsModal status={status} onClose={() => setShowPhone(false)} />

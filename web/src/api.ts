@@ -245,10 +245,25 @@ export interface OverlayStyle {
   iso_camera_color: string;
 }
 
+export interface SecondaryCameraStatus {
+  enabled: boolean;
+  index: number;
+  rotate_deg: number;
+  autofocus: boolean;
+  fov_deg: number;
+  pitch_deg: number;
+  roll_deg: number;
+  height_m: number;
+  calibrated: boolean;
+  opened: boolean;
+  fps: number;
+}
+
 export interface Status {
   version: string;
   uptime_s: number;
   camera: CameraStatus;
+  secondary_camera?: SecondaryCameraStatus | null;
   source?: SourceInfo;
   hardware?: HardwareStatus;
   pose: PoseStatus;
@@ -462,6 +477,18 @@ export const api = {
       marker_dist_m?: number;
       error?: string;
     }>("/api/calib/camera_auto", body ?? {}),
+  calibMulticamAruco: (body?: { marker_size_cm?: number; marker_id?: number }) =>
+    postJson<{
+      method?: string;
+      baseline_m?: number;
+      convergence_deg?: number;
+      skew_ms?: number;
+      error?: string;
+    }>("/api/calib/multicam_aruco", body ?? {}),
+  configCameraOptions: (body: { rotate_deg?: number; autofocus?: boolean }) =>
+    postJson<{ saved: boolean; rotate_deg?: number; autofocus?: boolean }>("/api/config/camera-options", body),
+  configSecondaryCamera: (body: Record<string, unknown>) =>
+    postJson<{ saved: boolean; enabled: boolean; index: number; rotate_deg: number }>("/api/config/secondary-camera", body),
   filterApply: (patch: Record<string, unknown>) =>
     postJson<{ applied: Record<string, unknown> }>("/api/config/filter", patch),
   detectorApply: (

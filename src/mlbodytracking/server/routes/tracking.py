@@ -252,6 +252,35 @@ async def config_secondary_camera(request: Request):
     return {"saved": True, "enabled": sc.enabled, "index": sc.index, "rotate_deg": sc.rotate_deg}
 
 
+@router.post("/api/config/camera-options")
+async def config_camera_options(request: Request):
+    """Live update primary camera rotate_deg and autofocus lock."""
+    camera = get_camera(request.app.state)
+    cfg_app = get_config(request.app.state)
+    body = (await request.json()) or {}
+    out: dict = {}
+    if "rotate_deg" in body:
+        rot = int(body["rotate_deg"]) % 360
+        if rot in (0, 90, 180, 270):
+            if hasattr(camera, "rotate_deg"):
+                camera.rotate_deg = rot
+            if cfg_app is not None:
+                cfg_app.camera.rotate_deg = rot
+            out["rotate_deg"] = rot
+    if "autofocus" in body:
+        af = bool(body["autofocus"])
+        if hasattr(camera, "set_autofocus"):
+            camera.set_autofocus(af, body.get("focus"))
+        if cfg_app is not None:
+            cfg_app.camera.autofocus = af
+            if "focus" in body:
+                cfg_app.camera.focus = body["focus"]
+        out["autofocus"] = af
+    if cfg_app is not None and out:
+        cfg_app.save()
+    return {"saved": bool(out), **out}
+
+
 @router.post("/api/anthro/measure")
 async def anthro_measure(request: Request):
     solver = get_solver(request.app.state)
