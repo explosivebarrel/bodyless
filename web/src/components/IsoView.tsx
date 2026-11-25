@@ -309,18 +309,22 @@ export function IsoView({
     ctx.beginPath(); ctx.moveTo(fg[0], fg[1]); ctx.lineTo(fa[0], fa[1]); ctx.stroke();
     ctx.setLineDash([]);
     if (anchorStyle === "axes") {
-      // right / forward / up axes at the anchor, rotated into the camera frame
-      // by -YAW so forward reflects the calibrated "person forward" direction.
-      const aLen = ((overlay?.iso_anchor_size_cm ?? 15) / 100) * 2.2;
-      const rLen = aLen / 2.2;
-      const dir = proj(ANCHOR_X - s * aLen, 0, ANCHOR_M + c * aLen);
-      const rgt = proj(ANCHOR_X + c * rLen, 0, ANCHOR_M + s * rLen);
-      const up = proj(ANCHOR_X, rLen, ANCHOR_M);
-      ctx.strokeStyle = anchorColor;
+      // Local anchor gizmo: equal-length positive axes (right, up, fwd),
+      // rotated by -YAW so they show calibrated person orientation.
+      const len = ((overlay?.iso_anchor_size_cm ?? 15) / 100) * 1.8;
+      const anchorAxes: [number, number, number, string, string][] = [
+        [c * len, 0, s * len, "#ef4444", "right"],
+        [0, len, 0, "#22c55e", "up"],
+        [-s * len, 0, c * len, "#38bdf8", "fwd"],
+      ];
       ctx.lineWidth = floorW + 1;
-      ctx.beginPath(); ctx.moveTo(fa[0], fa[1]); ctx.lineTo(dir[0], dir[1]); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(fa[0], fa[1]); ctx.lineTo(rgt[0], rgt[1]); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(fa[0], fa[1]); ctx.lineTo(up[0], up[1]); ctx.stroke();
+      for (const [ax, ay, az, col, lbl] of anchorAxes) {
+        const pt = proj(ANCHOR_X + ax, ay, ANCHOR_M + az);
+        ctx.strokeStyle = col;
+        ctx.beginPath(); ctx.moveTo(fa[0], fa[1]); ctx.lineTo(pt[0], pt[1]); ctx.stroke();
+        ctx.fillStyle = col;
+        ctx.fillText(lbl, pt[0] + 3, pt[1] + 3);
+      }
     } else {
       // circle ON the floor plane: project the world circle (a true
       // perspective ellipse, not a screen-space billboard)
