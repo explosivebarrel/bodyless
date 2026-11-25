@@ -336,7 +336,7 @@ class TrackerMounter:
         return trackers
 
 
-def build_skeleton_from_world(world: np.ndarray) -> Skeleton3D:
+def build_skeleton_from_world(world: np.ndarray, knee_blend_m: float = 0.10) -> Skeleton3D:
     """Build a complete Skeleton3D with orthonormal Bone frames from 133 world points.
 
     world: (133, 3) in floor-anchored space (+X right, +Y up, +Z into scene/forward).
@@ -412,7 +412,7 @@ def build_skeleton_from_world(world: np.ndarray) -> Skeleton3D:
             raw_knee_fwd = _unit(bend_vec)
             if raw_knee_fwd @ body_fwd < 0:
                 raw_knee_fwd = -raw_knee_fwd
-            w_bend = min(1.0, bend_dist / 0.10)
+            w_bend = min(1.0, bend_dist / knee_blend_m) if knee_blend_m > 1e-4 else 1.0
             knee_fwd = _unit(w_bend * raw_knee_fwd + (1.0 - w_bend) * body_fwd)
         else:
             knee_fwd = body_fwd

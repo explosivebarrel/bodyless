@@ -216,7 +216,11 @@ def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
                    "det_score_thr": getattr(cfg.pose, "det_score_thr", 0.35),
                    "mirror_trackers": cfg.solve.mirror_trackers,
                    "anchor_relative": getattr(sv, "anchor_relative", False),
-                   "yaw_rotates_output": getattr(sv, "yaw_rotates_position", True)}
+                   "yaw_rotates_output": getattr(sv, "yaw_rotates_position", True),
+                   "reproj_max_px": float(getattr(cfg.solve, "reproj_max_px", 28.0)),
+                   "limb_max_step_m": float(getattr(sv, "limb_max_step_m", getattr(cfg.solve, "limb_max_step_m", 0.28))),
+                   "bone_len_tol": float(getattr(sv, "bone_len_tol", getattr(cfg.solve, "bone_len_tol", 0.45))),
+                   "knee_blend_m": float(getattr(sv, "knee_blend_m", getattr(cfg.solve, "knee_blend_m", 0.10)))}
                   )(active_solver) if active_solver is not None else None),
         "filter": ({
             "enabled": cfg.filt.enabled,

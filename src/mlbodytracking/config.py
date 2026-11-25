@@ -174,6 +174,10 @@ class SolveConfig:
     max_offset_m: float = 1.5       # clamp runaway tracker offsets (extrapolated 2D)
     max_depth_delta_m: float = 1.0  # clamp z outliers vs hip
     min_mean_score: float = 0.15    # hard floor on body_score: below this, hold trackers
+    reproj_max_px: float = 28.0     # multiview triangulation max reprojection error (px)
+    limb_max_step_m: float = 0.28   # max single-frame limb joint step on occlusion (0 = off)
+    bone_len_tol: float = 0.45      # allowed +- bone length deviation from nominal height ratio
+    knee_blend_m: float = 0.10      # bend distance over which knee_fwd blends with body_fwd
     scale_m: float = 1.0            # calibration multiplier on offsets
     hip_y_offset_m: float = 0.0     # standing floor calibration offset (calib/scale)
     user_height_m: float = 1.75     # shoulder prior + standing scale calibration

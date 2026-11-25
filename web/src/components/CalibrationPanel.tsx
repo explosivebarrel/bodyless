@@ -14,13 +14,18 @@ const GEOM_LABELS: Record<string, string> = {
   leg_dz_max_m: "leg dz cap",
   kin_z_prior: "kin z prior",
   kin_flip_deg: "kin flip",
+  reproj_max_px: "reproj max px",
+  limb_max_step_m: "limb max step m",
+  bone_len_tol: "bone len tol",
+  knee_blend_m: "knee blend m",
 };
 
 export function CalibrationPanel({
   height, steamvrEnabled, steamvrConnected, steamvrCalibrated,
   scaleM, yawDeg, depthMode, fovDeg, camHeight, pitchDeg, rollDeg,
   hipHeight, hipHeightAuto, anchorM, anchorX, hipYOffsetM, floorClamp,
-  dzGain, legDzGain, legDzMax, kinZPrior, kinFlipDeg, cameras,
+  dzGain, legDzGain, legDzMax, kinZPrior, kinFlipDeg,
+  reprojMaxPx, limbMaxStepM, boneLenTol, kneeBlendM, cameras,
   collapsible = true, defaultOpen = true,
 }: {
   height: number | undefined;
@@ -47,6 +52,10 @@ export function CalibrationPanel({
   legDzMax?: number;
   kinZPrior?: number | null;
   kinFlipDeg?: number | null;
+  reprojMaxPx?: number;
+  limbMaxStepM?: number;
+  boneLenTol?: number;
+  kneeBlendM?: number;
   cameras?: CameraSlotStatus[];
 }) {
   // input values: empty string = "leave as the server has it"
@@ -67,6 +76,10 @@ export function CalibrationPanel({
   const [legDzMaxIn, setLegDzMaxIn] = useState("");
   const [kinZPriorIn, setKinZPriorIn] = useState("");
   const [kinFlipIn, setKinFlipIn] = useState("");
+  const [reprojMaxIn, setReprojMaxIn] = useState("");
+  const [limbStepIn, setLimbStepIn] = useState("");
+  const [boneTolIn, setBoneTolIn] = useState("");
+  const [kneeBlendIn, setKneeBlendIn] = useState("");
   const [fovDist, setFovDist] = useState("");
   const [markerCm, setMarkerCm] = useState(() => {
     try {
@@ -135,6 +148,10 @@ export function CalibrationPanel({
       ["leg_dz_max_m", legDzMaxIn],
       ["kin_z_prior", kinZPriorIn],
       ["kin_flip_deg", kinFlipIn],
+      ["reproj_max_px", reprojMaxIn],
+      ["limb_max_step_m", limbStepIn],
+      ["bone_len_tol", boneTolIn],
+      ["knee_blend_m", kneeBlendIn],
     ];
     for (const [key, input] of pairs) {
       const v = num(input);
@@ -156,6 +173,7 @@ export function CalibrationPanel({
     setCamH(""); setPitch(""); setRoll(""); setHipH(""); setAnchor(""); setAnchorXIn(""); setFloorOffsetCm("");
     setDzGainIn(""); setLegDzGainIn(""); setLegDzMaxIn("");
     setKinZPriorIn(""); setKinFlipIn("");
+    setReprojMaxIn(""); setLimbStepIn(""); setBoneTolIn(""); setKneeBlendIn("");
   };
 
   const calibFov = () => {
@@ -509,6 +527,39 @@ export function CalibrationPanel({
         z prior = how much the NN's relative depth steers the IK (0 = pure
         2D + anthropometry), flip° = angle needed before a knee bend side
         is allowed to switch.
+      </div>
+
+      <div className="sep" />
+      <div className="section-title">Occlusion &amp; Limb Stability (3D Solver)</div>
+      <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+        <span className="hint" title="Макс. ошибка репроекции (px) при мульти-камерной триангуляции; меньше = строже отбрасывает перекрытые камеры">
+          reproj px
+        </span>
+        <input className="num" value={reprojMaxIn}
+               placeholder={reprojMaxPx != null ? String(reprojMaxPx) : "28"}
+               onChange={(e) => setReprojMaxIn(e.target.value)} />
+        <span className="hint" title="Анти-телепорт: макс. шаг сустава конечности за кадр (м); 0 = выкл">
+          max step m
+        </span>
+        <input className="num" value={limbStepIn}
+               placeholder={limbMaxStepM != null ? String(limbMaxStepM) : "0.28"}
+               onChange={(e) => setLimbStepIn(e.target.value)} />
+        <span className="hint" title="Допуск растяжения/сжатия длины кости (0.45 = ±45% от нормы)">
+          bone tol
+        </span>
+        <input className="num" value={boneTolIn}
+               placeholder={boneLenTol != null ? String(boneLenTol) : "0.45"}
+               onChange={(e) => setBoneTolIn(e.target.value)} />
+        <span className="hint" title="Зона плавного сглаживания направления колена на прямой ноге (м)">
+          knee blend m
+        </span>
+        <input className="num" value={kneeBlendIn}
+               placeholder={kneeBlendM != null ? String(kneeBlendM) : "0.10"}
+               onChange={(e) => setKneeBlendIn(e.target.value)} />
+        <button onClick={applyGeometry}>Apply</button>
+      </div>
+      <div className="hint">
+        Ограничивают скачки и растяжения рук/ног при перекрытии в камерах (0 в max step отключает анти-телепорт).
       </div>
 
       <div className="sep" />

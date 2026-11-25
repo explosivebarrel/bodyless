@@ -190,6 +190,10 @@ export interface SolveStatus {
   mhmr_variant?: string;
   ihmr_model?: string;
   ihmr_fit?: number;
+  reproj_max_px?: number;
+  limb_max_step_m?: number;
+  bone_len_tol?: number;
+  knee_blend_m?: number;
   det_precision?: string;
   det_cadence_mode?: string;
   det_interval_s?: number;

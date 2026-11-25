@@ -501,7 +501,9 @@ class PoseWorker:
                         })
                     if len(views) >= 2:
                         from mlbodytracking.solve.triangulate import triangulate_multiview
-                        w_pts, valid, tri_stats = triangulate_multiview(views)
+                        cfg_app = self.runtime.get("config") if self.runtime is not None else None
+                        reproj_thr = float(getattr(getattr(cfg_app, "solve", None), "reproj_max_px", 28.0))
+                        w_pts, valid, tri_stats = triangulate_multiview(views, max_reproj_px=reproj_thr)
                         if tri_stats["triangulated"] >= 8:
                             if obs.world_pts is not None and len(obs.world_pts) == len(w_pts) and valid.any():
                                 delta = np.median(w_pts[valid] - obs.world_pts[valid], axis=0)

@@ -232,6 +232,10 @@ export default function App() {
           legDzMax={solve?.leg_dz_max_m}
           kinZPrior={solve?.kin_z_prior}
           kinFlipDeg={solve?.kin_flip_deg}
+          reprojMaxPx={solve?.reproj_max_px}
+          limbMaxStepM={solve?.limb_max_step_m}
+          boneLenTol={solve?.bone_len_tol}
+          kneeBlendM={solve?.knee_blend_m}
           cameras={status?.cameras}
         />
         <MemoRig rig={status?.rig ?? null} defaultOpen={false} />

@@ -878,6 +878,10 @@ async def camera_geometry(request: Request):
         "leg_dz_max_m": (0.05, 1.0),
         "kin_z_prior": (0.0, 1.0),
         "kin_flip_deg": (5.0, 60.0),
+        "reproj_max_px": (5.0, 100.0),
+        "limb_max_step_m": (0.0, 1.5),
+        "bone_len_tol": (0.1, 1.0),
+        "knee_blend_m": (0.0, 0.30),
     }
     applied = {}
     if "hip_height_m" in body:
