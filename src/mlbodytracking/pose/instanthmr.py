@@ -197,11 +197,12 @@ class InstantHMRDetector:
         model_path = resolve_model(self.model, fit=self.fit)
         body_path = resolve_body(model_path)
         t0 = time.perf_counter()
-        self._hmr = InstantHMR(model_path, body_path, device=self.device,
-                               max_batch=1)
         from mlbodytracking.hardware import ort_providers_for_device
         provs = ort_providers_for_device(self.device)
         is_dml = isinstance(provs[0], tuple) and provs[0][0] == "DmlExecutionProvider"
+        init_dev = "cpu" if is_dml else self.device
+        self._hmr = InstantHMR(model_path, body_path, device=init_dev,
+                               max_batch=1)
         if is_dml:
             self._hmr.network.set_providers(provs)
             if getattr(self._hmr, "body", None) is not None:
