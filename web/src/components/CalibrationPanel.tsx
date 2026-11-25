@@ -59,7 +59,13 @@ export function CalibrationPanel({
   const [kinZPriorIn, setKinZPriorIn] = useState("");
   const [kinFlipIn, setKinFlipIn] = useState("");
   const [fovDist, setFovDist] = useState("");
-  const [markerCm, setMarkerCm] = useState("16");
+  const [markerCm, setMarkerCm] = useState(() => {
+    try {
+      return localStorage.getItem("aruco_marker_cm") || "16";
+    } catch {
+      return "16";
+    }
+  });
 
   const act = (fn: () => Promise<unknown>, okMsg?: (r: unknown) => string) =>
     fn()
@@ -251,7 +257,17 @@ export function CalibrationPanel({
           📐 Auto-Calibrate (ArUco / Room)
         </button>
         <span className="hint">marker cm</span>
-        <input className="num" value={markerCm} onChange={(e) => setMarkerCm(e.target.value)} style={{ width: "3.2rem" }} />
+        <input
+          className="num"
+          value={markerCm}
+          onChange={(e) => {
+            setMarkerCm(e.target.value);
+            try {
+              localStorage.setItem("aruco_marker_cm", e.target.value);
+            } catch { /* ignore */ }
+          }}
+          style={{ width: "3.2rem" }}
+        />
         <a
           href="/api/calib/aruco_marker.png"
           target="_blank"

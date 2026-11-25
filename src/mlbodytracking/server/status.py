@@ -11,13 +11,13 @@ def _secondary_pose_in_cam0(rt: dict | None) -> dict | None:
     ext = rt.get("triangulate_extrinsics") if rt is not None else None
     if not ext or len(ext) < 2:
         return None
-    R_10, t_10 = ext[0], ext[1]
-    pos = (-R_10.T @ t_10).ravel()
+    R_1to0, t_1to0 = ext[0], ext[1]
+    pos = t_1to0.ravel()
     return {
         "pos": [round(float(v), 4) for v in pos],
-        "right": [round(float(v), 4) for v in R_10[0]],
-        "up": [round(float(-v), 4) for v in R_10[1]],
-        "fwd": [round(float(v), 4) for v in R_10[2]],
+        "right": [round(float(v), 4) for v in R_1to0[:, 0]],
+        "up": [round(float(-v), 4) for v in R_1to0[:, 1]],
+        "fwd": [round(float(v), 4) for v in R_1to0[:, 2]],
     }
 
 

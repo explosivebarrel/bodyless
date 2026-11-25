@@ -115,10 +115,24 @@ export function CameraPanel({
     }
   };
 
+  const getMarkerCm = () => {
+    try {
+      const v = parseFloat(localStorage.getItem("aruco_marker_cm") || "16");
+      return isNaN(v) || v <= 0 ? 16 : v;
+    } catch {
+      return 16;
+    }
+  };
+
   const autoTiltCV = async (targetSlot: number) => {
     setTiltBusy(true);
     try {
-      const r = await api.calibCameraAuto({ mode: "auto", marker_size_cm: 16, apply: true, slot: targetSlot });
+      const r = await api.calibCameraAuto({
+        mode: "auto",
+        marker_size_cm: getMarkerCm(),
+        apply: true,
+        slot: targetSlot,
+      });
       if (r.error) toast(r.error, "error");
       else toast(
         `Cam #${targetSlot} (${r.method}): pitch ${r.pitch_deg}°, roll ${r.roll_deg}°`
@@ -545,7 +559,7 @@ export function CameraPanel({
             onClick={async () => {
               setMultiBusy(true);
               try {
-                const r = await api.calibMulticamAruco({ marker_size_cm: 16, marker_id: 0 });
+                const r = await api.calibMulticamAruco({ marker_size_cm: getMarkerCm(), marker_id: 0 });
                 if (r.error) toast(r.error, "error");
                 else toast(`Multi-Cam calibrated: baseline ${r.baseline_m}m, angle ${r.convergence_deg}°`, "ok");
               } catch (err) {
