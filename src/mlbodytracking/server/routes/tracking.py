@@ -122,6 +122,8 @@ async def calib_fov(request: Request, distance_m: float = 0.0, slot: int = 0):
             cfg_app.solve.fov_deg = solver.fov_deg
             w = int(getattr(solver, "last_frame_w", None) or cfg_app.camera.width)
             h = int(getattr(solver, "last_frame_h", None) or cfg_app.camera.height)
+            if cfg_app.solve.fov_profiles is None:
+                cfg_app.solve.fov_profiles = {}
             cfg_app.solve.fov_profiles[f"slot0:{w}x{h}"] = float(solver.fov_deg)
             cfg_app.save()
         pw = getattr(request.app.state, "pose_worker", None)
@@ -143,7 +145,16 @@ async def calib_fov(request: Request, distance_m: float = 0.0, slot: int = 0):
     est = getattr(pw, "estimator", None) if pw is not None else None
     if est is None:
         return JSONResponse({"error": "pose estimator not active"}, status_code=503)
-    _, _, obs = est.process(frame, draw=False, slot=slot)
+
+    def _infer_slot():
+        lock = getattr(pw, "_est_lock", None)
+        if lock is not None:
+            with lock:
+                cur_est = getattr(pw, "estimator", None)
+                return cur_est.process(frame, draw=False, slot=slot) if cur_est is not None else (None, {}, None)
+        return est.process(frame, draw=False, slot=slot)
+
+    _, _, obs = await asyncio.to_thread(_infer_slot)
     if obs is None or obs.k2d is None:
         return JSONResponse({"error": f"no person detected on camera slot {slot}"}, status_code=409)
     from mlbodytracking.solve.calib import calibrate_fov_geom
