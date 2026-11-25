@@ -112,6 +112,23 @@ def _clip_and_project_cv_segment(
     return (qa, qb) if ok else None
 
 
+def _draw_anchor_axes(img: np.ndarray, va: tuple[int, int],
+                      vf: tuple[int, int] | None, vr: tuple[int, int] | None,
+                      up: tuple[int, int] | None, w: int) -> None:
+    """Draw equal-length positive local anchor axes (right, up, fwd) in BGR."""
+    axes = (
+        (vr, (68, 68, 239), "right"),   # red
+        (up, (94, 197, 34), "up"),      # green
+        (vf, (248, 189, 56), "fwd"),    # sky blue
+    )
+    for pt, col, lbl in axes:
+        if pt is None:
+            continue
+        cv2.line(img, va, pt, col, w, cv2.LINE_AA)
+        cv2.putText(img, lbl, (pt[0] + 3, pt[1] + 3),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, col, 1, cv2.LINE_AA)
+
+
 def draw_floor_geometry(img: np.ndarray | None, solver,
                         overlay: dict | None = None) -> np.ndarray | None:
     """Preview overlay: the configured anchor (circle or axes) + the dashed
@@ -148,21 +165,16 @@ def draw_floor_geometry(img: np.ndarray | None, solver,
     size_m = float(ov["cam_anchor_size_cm"]) / 100.0
 
     if ov["cam_anchor_style"] == "axes":
-        # floor axes at the anchor: forward (long, arrowed), right, up — rotated
-        # by -yaw_offset_deg so forward reflects the calibrated person heading
+        # Equal-length positive local anchor axes (right, up, fwd)
         yaw_rad = math.radians(float(getattr(solver, "yaw_offset_deg", 0.0) or 0.0))
         c_y, s_y = math.cos(yaw_rad), math.sin(yaw_rad)
-        f_len = size_m * 2
-        vf = floor_pt(anchor + c_y * f_len, x=ax - s_y * f_len)
-        vr = floor_pt(anchor + s_y * size_m, x=ax + c_y * size_m)
-        up = world_to_pixel(ax, -h_cam + size_m, anchor, fw, fh, fx, fx, pitch, roll)
-        w = f_w + 1
-        if vf:
-            cv2.arrowedLine(img, va, vf, a_color, w, cv2.LINE_AA, tipLength=0.12)
-        if vr:
-            cv2.line(img, va, vr, a_color, w, cv2.LINE_AA)
-        if up and 0 <= up[1] < fh:
-            cv2.line(img, va, up, a_color, w, cv2.LINE_AA)
+        a_len = size_m * 1.8
+        vf = floor_pt(anchor + c_y * a_len, x=ax - s_y * a_len)
+        vr = floor_pt(anchor + s_y * a_len, x=ax + c_y * a_len)
+        up = world_to_pixel(ax, -h_cam + a_len, anchor, fw, fh, fx, fx, pitch, roll)
+        if up is not None and not (0 <= up[1] < fh):
+            up = None
+        _draw_anchor_axes(img, va, vf, vr, up, f_w + 1)
     else:
         # circle ON the floor plane: sample the world circle and project
         n = 28
@@ -239,17 +251,11 @@ def draw_secondary_floor_geometry(
     if ov["cam_anchor_style"] == "axes":
         yaw_rad = math.radians(float(getattr(solver, "yaw_offset_deg", 0.0) or 0.0))
         c_y, s_y = math.cos(yaw_rad), math.sin(yaw_rad)
-        f_len = size_m * 2
-        vf = proj1(to_cam1_cv(ax - s_y * f_len, -h_cam, anchor + c_y * f_len))
-        vr = proj1(to_cam1_cv(ax + c_y * size_m, -h_cam, anchor + s_y * size_m))
-        up = proj1(to_cam1_cv(ax, -h_cam + size_m, anchor))
-        w = f_w + 1
-        if vf:
-            cv2.arrowedLine(img, va, vf, a_color, w, cv2.LINE_AA, tipLength=0.12)
-        if vr:
-            cv2.line(img, va, vr, a_color, w, cv2.LINE_AA)
-        if up:
-            cv2.line(img, va, up, a_color, w, cv2.LINE_AA)
+        a_len = size_m * 1.8
+        vf = proj1(to_cam1_cv(ax - s_y * a_len, -h_cam, anchor + c_y * a_len))
+        vr = proj1(to_cam1_cv(ax + c_y * a_len, -h_cam, anchor + s_y * a_len))
+        up = proj1(to_cam1_cv(ax, -h_cam + a_len, anchor))
+        _draw_anchor_axes(img, va, vf, vr, up, f_w + 1)
     else:
         n = 28
         pts = [
