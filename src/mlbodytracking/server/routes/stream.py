@@ -94,8 +94,8 @@ async def video_cam_slot_mjpeg(slot: int, request: Request):
 
     state = request.app.state
     camera = get_camera(state)
-    runtime = getattr(state, "runtime", {}) or {}
-    multi_hub = runtime.get("multi_hub") if isinstance(runtime, dict) else None
+    runtime = getattr(state, "runtime", None)
+    multi_hub = runtime.get("multi_hub") if runtime is not None else None
     shutdown_event = getattr(state, "shutdown_event", None)
 
     def gen():
@@ -133,8 +133,8 @@ async def video_secondary_mjpeg(request: Request):
     min_interval = 1.0 / fps if fps > 0 else 0.0
 
     state = request.app.state
-    runtime = getattr(state, "runtime", {}) or {}
-    multi_hub = runtime.get("multi_hub") if isinstance(runtime, dict) else None
+    runtime = getattr(state, "runtime", None)
+    multi_hub = runtime.get("multi_hub") if runtime is not None else None
     shutdown_event = getattr(state, "shutdown_event", None)
 
     def gen():

@@ -65,6 +65,9 @@ export function CameraPanel({
   const [w, setW] = useState<string>("");
   const [h, setH] = useState<string>("");
   const [fovIn, setFovIn] = useState<string>("");
+  const [splitScale, setSplitScale] = useState<string>(() => localStorage.getItem("preview_scale") ?? "0.5");
+  const [splitFps, setSplitFps] = useState<string>(() => localStorage.getItem("preview_fps") ?? "10");
+  const [splitNonce, setSplitNonce] = useState<number>(0);
 
   const refreshDevices = async () => {
     setDevLoading(true);
@@ -455,43 +458,74 @@ export function CameraPanel({
 
       {/* Preview area: either Split Grid (all active cameras) or selected camera */}
       {splitGrid && slots.length > 1 ? (
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: slots.length >= 2 ? "1fr 1fr" : "1fr",
-            gap: 8,
-            marginBottom: 8,
-          }}
-        >
-          {slots.map((s) => (
-            <div key={s.slot} style={{ border: "1px solid #2b303b", borderRadius: 4, padding: 4 }}>
-              <div className="hint" style={{ marginBottom: 3 }}>
-                Cam #{s.slot} · {s.type === "scrcpy" ? "Phone" : deviceLabel(s.index)} ({s.fps.toFixed(0)} fps)
-              </div>
-              {s.opened ? (
-                <img
-                  src={s.slot === 0 ? "/video.mjpeg?scale=0.5&fps=10" : `/video_cam/${s.slot}.mjpeg?scale=0.5&fps=10`}
-                  alt={`cam ${s.slot}`}
-                  style={{ width: "100%", borderRadius: 3, display: "block" }}
-                />
-              ) : (
-                <div className="hint" style={{ padding: "24px 8px", textAlign: "center", background: "#14161b" }}>
-                  offline — check USB index
+        <div style={{ marginBottom: 8 }}>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "1fr 1fr",
+              gap: 8,
+              marginBottom: 6,
+            }}
+          >
+            {slots.map((s) => (
+              <div key={s.slot} style={{ border: "1px solid #2b303b", borderRadius: 4, padding: 4 }}>
+                <div className="hint" style={{ marginBottom: 3 }}>
+                  Cam #{s.slot} · {s.type === "scrcpy" ? "Phone" : deviceLabel(s.index)} ({s.fps.toFixed(1)} fps)
                 </div>
-              )}
-            </div>
-          ))}
+                {s.opened ? (
+                  <img
+                    src={
+                      s.slot === 0
+                        ? `/video.mjpeg?scale=${splitScale}&fps=${splitFps}&ts=${splitNonce}`
+                        : `/video_cam/${s.slot}.mjpeg?scale=${splitScale}&fps=${splitFps}&ts=${splitNonce}`
+                    }
+                    alt={`cam ${s.slot}`}
+                    style={{ width: "100%", borderRadius: 3, display: "block" }}
+                  />
+                ) : (
+                  <div className="hint" style={{ padding: "24px 8px", textAlign: "center", background: "#14161b" }}>
+                    offline — check USB index
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+          <div className="row">
+            <span className="hint">preview</span>
+            <select
+              value={splitScale}
+              onChange={(e) => {
+                localStorage.setItem("preview_scale", e.target.value);
+                setSplitScale(e.target.value);
+                setSplitNonce((n) => n + 1);
+              }}
+              title="preview resolution"
+            >
+              <option value="1">full</option>
+              <option value="0.5">½</option>
+              <option value="0.25">¼</option>
+            </select>
+            <select
+              value={splitFps}
+              onChange={(e) => {
+                localStorage.setItem("preview_fps", e.target.value);
+                setSplitFps(e.target.value);
+                setSplitNonce((n) => n + 1);
+              }}
+              title="max preview fps"
+            >
+              {["0", "5", "10", "15", "30"].map((f) => (
+                <option key={f} value={f}>
+                  {f === "0" ? "fps: all" : `${f} fps`}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       ) : slotId === 0 ? (
         <CameraPreview />
       ) : currentSlot?.opened ? (
-        <div style={{ marginBottom: 8 }}>
-          <img
-            src={`/video_cam/${slotId}.mjpeg?scale=0.5&fps=15`}
-            alt={`camera ${slotId}`}
-            style={{ width: "100%", borderRadius: 4, border: "1px solid #2b303b", display: "block" }}
-          />
-        </div>
+        <CameraPreview url={`/video_cam/${slotId}.mjpeg`} />
       ) : (
         <div className="hint" style={{ padding: "24px 8px", textAlign: "center", background: "#14161b", borderRadius: 4, marginBottom: 8 }}>
           Cam #{slotId} offline — select a working #id device above

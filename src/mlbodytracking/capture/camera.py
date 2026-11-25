@@ -74,6 +74,11 @@ class Camera:
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
         if self.height:
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+        if len(self.fourcc) == 4:
+            try:
+                cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*self.fourcc))
+            except Exception:
+                pass
         if self.target_fps > 0:
             cap.set(cv2.CAP_PROP_FPS, self.target_fps)
         if self._backend == cv2.CAP_DSHOW:

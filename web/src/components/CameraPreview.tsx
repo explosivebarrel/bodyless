@@ -14,13 +14,24 @@ const load = (key: string, fallback: string) =>
 /** memo: the parent re-renders at stream rate (frame-timing display);
  * this component renders only from its own state, so memo skips the
  * reconciliation entirely and the MJPEG <img> is never touched. */
-export const CameraPreview = memo(function CameraPreview() {
+export const CameraPreview = memo(function CameraPreview({
+  url = MJPEG_URL,
+  storagePrefix = "preview",
+}: {
+  url?: string;
+  storagePrefix?: string;
+}) {
   const [failed, setFailed] = useState(false);
   const [paused, setPaused] = useState(document.hidden);
   const [nonce, setNonce] = useState(0);
-  const [scale, setScale] = useState(() => load("preview_scale", "1"));
-  const [fps, setFps] = useState(() => load("preview_fps", "0"));
+  const [scale, setScale] = useState(() => load(`${storagePrefix}_scale`, "1"));
+  const [fps, setFps] = useState(() => load(`${storagePrefix}_fps`, "0"));
   const retryTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    setFailed(false);
+    setNonce((n) => n + 1);
+  }, [url]);
 
   useEffect(() => {
     const onVis = () => setPaused(document.hidden);
@@ -35,8 +46,8 @@ export const CameraPreview = memo(function CameraPreview() {
   }, [failed, nonce, paused]);
 
   const pick = (key: string, v: string) => {
-    localStorage.setItem(key, v);
-    if (key === "preview_scale") setScale(v);
+    localStorage.setItem(`${storagePrefix}_${key}`, v);
+    if (key === "scale") setScale(v);
     else setFps(v);
     setNonce((n) => n + 1); // reattach the stream with the new params
   };
@@ -50,20 +61,20 @@ export const CameraPreview = memo(function CameraPreview() {
         <img
           className="cam"
           alt="camera"
-          src={`${MJPEG_URL}?scale=${scale}&fps=${fps}&ts=${nonce}`}
+          src={`${url}?scale=${scale}&fps=${fps}&ts=${nonce}`}
           onError={() => setFailed(true)}
           onLoad={() => setFailed(false)}
         />
       )}
       <div className="row">
         <span className="hint">preview</span>
-        <select value={scale} onChange={(e) => pick("preview_scale", e.target.value)}
+        <select value={scale} onChange={(e) => pick("scale", e.target.value)}
                 title="preview resolution">
           <option value="1">full</option>
           <option value="0.5">½</option>
           <option value="0.25">¼</option>
         </select>
-        <select value={fps} onChange={(e) => pick("preview_fps", e.target.value)}
+        <select value={fps} onChange={(e) => pick("fps", e.target.value)}
                 title="max preview fps">
           {FPS_CAPS.map((f) => (
             <option key={f} value={f}>
