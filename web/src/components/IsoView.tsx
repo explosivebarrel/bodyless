@@ -77,7 +77,7 @@ export function IsoView({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const [yaw, setYaw] = useState(Math.PI * 0.25);
+  const [yaw, setYaw] = useState(Math.PI * 0.78);
   const [pitch, setPitch] = useState(0.45);
   const [zoom, setZoom] = useState(1);
   const [axes, setAxes] = useState(true);
@@ -200,9 +200,12 @@ export function IsoView({
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const view = (x: number, y: number, z: number): [number, number] => {
       const dx = x - pivot.x, dy = y - pivot.y, dz = z - pivot.z;
-      const x1 = dx * cy + dz * sy;
-      const z1 = -dx * sy + dz * cy;
-      return [x1, dy * cp - z1 * sp];
+      // Right-handed non-mirrored orbit basis:
+      // at yaw=0, +X is screen right, +Y is screen up, +Z goes into screen.
+      // At pitch > 0 (looking down from above), farther points (+z1) project higher (+vy).
+      const x1 = dx * cy - dz * sy;
+      const z1 = dx * sy + dz * cy;
+      return [x1, dy * cp + z1 * sp];
     };
 
     // Stable orthographic scale: 3D radius independent of viewing angles
@@ -228,6 +231,30 @@ export function IsoView({
       a = gridPt(-2.5, g);
       b = gridPt(2.5, g);
       ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    }
+
+    // World XYZ orientation gizmo at a corner of the floor grid (+X right, +Y up, +Z cam-forward)
+    {
+      const [ox, oy, oz] = [gx0 + c * (-2.5) - s * (-2.5), 0, gz0 + s * (-2.5) + c * (-2.5)];
+      const g0 = proj(ox, oy, oz);
+      const axisLen = 0.45;
+      const gizmoAxes: [number, number, number, string, string][] = [
+        [axisLen, 0, 0, "#ef4444", "X"],
+        [0, axisLen, 0, "#22c55e", "Y"],
+        [0, 0, axisLen, "#3b82f6", "Z"],
+      ];
+      ctx.lineWidth = 2;
+      for (const [ax, ay, az, col, lbl] of gizmoAxes) {
+        const gp = proj(ox + ax, oy + ay, oz + az);
+        ctx.strokeStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(g0[0], g0[1]);
+        ctx.lineTo(gp[0], gp[1]);
+        ctx.stroke();
+        ctx.fillStyle = col;
+        ctx.fillText(lbl, gp[0] + 3, gp[1] + 3);
+      }
+      ctx.lineWidth = 1;
     }
 
     // camera box + tilted view direction + FOV frustum (like a Unity
@@ -556,7 +583,7 @@ export function IsoView({
         }}
         onPointerUp={() => { drag.current = null; }}
         onDoubleClick={() => {
-          setYaw(Math.PI * 0.25);
+          setYaw(Math.PI * 0.78);
           setPitch(0.45);
           setZoom(1);
         }}
@@ -573,8 +600,8 @@ export function IsoView({
           type="button"
           className="chip"
           style={{ cursor: "pointer", fontSize: "0.8rem", padding: "2px 8px" }}
-          onClick={() => { setYaw(Math.PI * 0.25); setPitch(0.45); setZoom(1); }}
-          title="Сбросить в ракурс изометрии (45°)"
+          onClick={() => { setYaw(Math.PI * 0.78); setPitch(0.45); setZoom(1); }}
+          title="Сбросить в ракурс изометрии (вид на камеры)"
         >
           45° iso
         </button>
