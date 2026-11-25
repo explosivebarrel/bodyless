@@ -406,6 +406,20 @@ export const ModelPanel = memo(function ModelPanel({
                 </option>
               ))}
             </select>
+            <span className="hint">model</span>
+            <select
+              disabled={busy}
+              value={solve?.ihmr_model ?? "medium"}
+              onChange={(e) => applyDetector(`ihmr model ${e.target.value}`,
+                                            { detector: "instanthmr",
+                                              variant: e.target.value })}
+            >
+              {(caps.detectors.instanthmr?.variants ?? ["nano", "tiny", "small", "medium"]).map((id) => (
+                <option key={id} value={id}>
+                  {id}
+                </option>
+              ))}
+            </select>
             <span className="hint">TRT engine builds on first switch</span>
           </>
         )}

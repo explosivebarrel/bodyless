@@ -188,6 +188,8 @@ export interface SolveStatus {
   detector?: string;
   detector_engine?: string;
   mhmr_variant?: string;
+  ihmr_model?: string;
+  ihmr_fit?: number;
   det_precision?: string;
   det_cadence_mode?: string;
   det_interval_s?: number;

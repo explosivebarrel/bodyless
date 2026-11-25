@@ -17,6 +17,7 @@ DETECTOR_ENGINES = {
 DEFAULT_ENGINE = {"rtmw3d": "cuda", "multihmr": "pytorch",
                   "instanthmr": "cuda"}
 MESH_DETECTORS = ("multihmr", "instanthmr")
+IHMR_VARIANTS = ("nano", "tiny", "small", "medium")
 SOLVER_STRATEGIES = ("keypoint_dz", "kinematic", "mesh")
 
 
@@ -30,6 +31,7 @@ def capabilities() -> dict:
         if name == "multihmr":
             d["variants"] = sorted(MHMR_VARIANTS)
         if name == "instanthmr":
+            d["variants"] = list(IHMR_VARIANTS)
             d["fit_options"] = [1, 2]
             d["det_precisions"] = ["fp16", "fp32"]
             d["det_cadence_modes"] = ["periodic", "loss_only"]

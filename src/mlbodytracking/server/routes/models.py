@@ -136,6 +136,7 @@ def _build_estimator(cfg: Any, baked_decoder: bool | None = None) -> Any:
     if detector == "instanthmr":
         from mlbodytracking.pose.instanthmr import InstantHMRDetector
         return InstantHMRDetector(
+            model=getattr(cfg.pose, "ihmr_model", "medium"),
             device=device if device.startswith("cuda") else "cuda:0",
             fov_deg=cfg.solve.fov_deg,
             fit=cfg.pose.ihmr_fit,
@@ -238,7 +239,7 @@ async def config_device(request: Request):
 @router.post("/api/config/detector")
 async def config_detector(request: Request):
     """Switch the frame detector live (rtmw3d | multihmr | instanthmr)."""
-    from mlbodytracking.capabilities import DETECTOR_ENGINES, MESH_DETECTORS
+    from mlbodytracking.capabilities import DETECTOR_ENGINES, IHMR_VARIANTS, MESH_DETECTORS
     from mlbodytracking.pose.multihmr import MHMR_VARIANTS
     from mlbodytracking.solve.strategies import build_solver
 
@@ -250,9 +251,14 @@ async def config_detector(request: Request):
     if cfg is None:
         return JSONResponse({"error": "no config"}, status_code=503)
 
+    prev_engine = cfg.pose.detector_engine
+    prev_ihmr_model = getattr(cfg.pose, "ihmr_model", "medium")
     detector = (body or {}).get("detector", cfg.pose.detector)
     engine = (body or {}).get("engine", cfg.pose.detector_engine)
-    variant = (body or {}).get("variant", cfg.pose.mhmr_variant)
+    raw_variant = (body or {}).get("variant")
+    variant = raw_variant if raw_variant is not None else (
+        prev_ihmr_model if detector == "instanthmr" else cfg.pose.mhmr_variant
+    )
     det_precision = (body or {}).get("det_precision", cfg.pose.det_precision)
     det_cadence_mode = (body or {}).get("det_cadence_mode", cfg.pose.det_cadence_mode)
     det_interval_s = float((body or {}).get("det_interval_s", cfg.pose.det_interval_s))
@@ -272,14 +278,21 @@ async def config_detector(request: Request):
     if engine not in engine_vocab:
         engine = engine_vocab[0]
 
-    if variant not in MHMR_VARIANTS:
-        return JSONResponse(
-            {"error": f"variant must be one of {sorted(MHMR_VARIANTS)}"},
-            status_code=400)
+    if detector == "instanthmr":
+        if variant not in IHMR_VARIANTS:
+            return JSONResponse(
+                {"error": f"variant must be one of {list(IHMR_VARIANTS)}"},
+                status_code=400)
+        cfg.pose.ihmr_model = variant
+    else:
+        if variant not in MHMR_VARIANTS:
+            return JSONResponse(
+                {"error": f"variant must be one of {sorted(MHMR_VARIANTS)}"},
+                status_code=400)
+        cfg.pose.mhmr_variant = variant
 
     cfg.pose.detector = detector
     cfg.pose.detector_engine = engine
-    cfg.pose.mhmr_variant = variant
     cfg.pose.det_precision = det_precision
     cfg.pose.det_cadence_mode = det_cadence_mode
     cfg.pose.det_interval_s = det_interval_s
@@ -295,9 +308,10 @@ async def config_detector(request: Request):
             "note": "pose disabled — applies on restart"
         }
 
-    # Hot-path: update YOLOX parameters in-place if InstantHMR is already active
+    # Hot-path: update YOLOX parameters in-place if InstantHMR is already active with same engine & model
     if (detector == "instanthmr" and getattr(pose_worker.estimator, "name", None) == "instanthmr"
-            and engine == cfg.pose.detector_engine and hasattr(pose_worker.estimator, "update_detector_config")):
+            and engine == prev_engine and cfg.pose.ihmr_model == prev_ihmr_model
+            and hasattr(pose_worker.estimator, "update_detector_config")):
         pose_worker.estimator.update_detector_config(
             det_precision=det_precision,
             det_cadence_mode=det_cadence_mode,
