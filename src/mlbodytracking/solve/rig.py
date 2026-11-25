@@ -154,6 +154,7 @@ class MountSlot:
     twist_deg: float = 0.0
     pitch_deg: float = 0.0
     yaw_deg: float = 0.0
+    enabled: bool = True
 
     def to_dict(self) -> dict:
         return {
@@ -164,6 +165,7 @@ class MountSlot:
             "twist_deg": round(float(self.twist_deg), 1),
             "pitch_deg": round(float(self.pitch_deg), 1),
             "yaw_deg": round(float(self.yaw_deg), 1),
+            "enabled": bool(self.enabled),
         }
 
     @classmethod
@@ -176,6 +178,7 @@ class MountSlot:
             twist_deg=float(d.get("twist_deg", 0.0)),
             pitch_deg=float(d.get("pitch_deg", 0.0)),
             yaw_deg=float(d.get("yaw_deg", 0.0)),
+            enabled=bool(d.get("enabled", True)),
         )
 
     def compute_pose(self, bone_obj: Bone) -> Tuple[np.ndarray, np.ndarray]:
@@ -260,6 +263,8 @@ class RigConfig:
         return cfg
 
     def apply_preset(self, preset_name: str) -> None:
+        r_elb_on = bool(getattr(self.slots.get("r_elbow"), "enabled", False))
+        l_elb_on = bool(getattr(self.slots.get("l_elbow"), "enabled", False))
         self.preset = preset_name
         if preset_name == "vrchat":
             # Optimized for VRChat Humanoid IK:
@@ -276,6 +281,8 @@ class RigConfig:
                 "l_knee": MountSlot(bone="l_thigh", t=1.0, radius_cm=6.0, azimuth_deg=0.0),
                 "r_ankle": MountSlot(bone="r_shin", t=1.0, radius_cm=4.0, azimuth_deg=0.0),
                 "l_ankle": MountSlot(bone="l_shin", t=1.0, radius_cm=4.0, azimuth_deg=0.0),
+                "r_elbow": MountSlot(bone="r_upper_arm", t=1.0, radius_cm=3.0, azimuth_deg=180.0, enabled=r_elb_on),
+                "l_elbow": MountSlot(bone="l_upper_arm", t=1.0, radius_cm=3.0, azimuth_deg=180.0, enabled=l_elb_on),
             }
         elif preset_name == "slimevr":
             # Optimized for SlimeVR physical strap locations:
@@ -293,6 +300,8 @@ class RigConfig:
                 "l_knee": MountSlot(bone="l_thigh", t=0.50, radius_cm=7.0, azimuth_deg=0.0),
                 "r_ankle": MountSlot(bone="r_shin", t=0.50, radius_cm=5.0, azimuth_deg=0.0),
                 "l_ankle": MountSlot(bone="l_shin", t=0.50, radius_cm=5.0, azimuth_deg=0.0),
+                "r_elbow": MountSlot(bone="r_upper_arm", t=0.50, radius_cm=5.0, azimuth_deg=180.0, enabled=r_elb_on),
+                "l_elbow": MountSlot(bone="l_upper_arm", t=0.50, radius_cm=5.0, azimuth_deg=180.0, enabled=l_elb_on),
             }
         elif preset_name == "joints":
             # Pure anatomical joints: zero radius, exact joint positions
@@ -305,6 +314,8 @@ class RigConfig:
                 "l_knee": MountSlot(bone="l_thigh", t=1.0, radius_cm=0.0, azimuth_deg=0.0),
                 "r_ankle": MountSlot(bone="r_shin", t=1.0, radius_cm=0.0, azimuth_deg=0.0),
                 "l_ankle": MountSlot(bone="l_shin", t=1.0, radius_cm=0.0, azimuth_deg=0.0),
+                "r_elbow": MountSlot(bone="r_upper_arm", t=1.0, radius_cm=0.0, azimuth_deg=0.0, enabled=r_elb_on),
+                "l_elbow": MountSlot(bone="l_upper_arm", t=1.0, radius_cm=0.0, azimuth_deg=0.0, enabled=l_elb_on),
             }
 
 
@@ -315,7 +326,7 @@ class TrackerMounter:
     def mount(skeleton: Skeleton3D, config: RigConfig) -> List[TrackerPose]:
         trackers = []
         # Standard tracker slot ordering (matches OSC and test contracts)
-        order = ["hip", "chest", "r_foot", "r_ankle", "r_knee", "l_foot", "l_ankle", "l_knee"]
+        order = ["hip", "chest", "r_foot", "r_ankle", "r_knee", "l_foot", "l_ankle", "l_knee", "r_elbow", "l_elbow"]
         ordered_keys = [k for k in order if k in config.slots]
         for k in config.slots:
             if k not in ordered_keys:
@@ -323,6 +334,8 @@ class TrackerMounter:
 
         for name in ordered_keys:
             slot = config.slots[name]
+            if not getattr(slot, "enabled", True):
+                continue
             bone = skeleton.bones.get(slot.bone)
             if bone is None:
                 # Fallback to direct joint position if available

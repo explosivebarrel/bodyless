@@ -1145,9 +1145,10 @@ async def config_rig_slot(request: Request):
     twist_deg = float(body.get("twist_deg", existing.twist_deg))
     pitch_deg = float(body.get("pitch_deg", existing.pitch_deg))
     yaw_deg = float(body.get("yaw_deg", existing.yaw_deg))
+    enabled = bool(body.get("enabled", getattr(existing, "enabled", True)))
     cfg_app.rig.slots[slot_name] = MountSlot(
         bone=bone, t=t, radius_cm=radius_cm, azimuth_deg=azimuth_deg,
-        twist_deg=twist_deg, pitch_deg=pitch_deg, yaw_deg=yaw_deg
+        twist_deg=twist_deg, pitch_deg=pitch_deg, yaw_deg=yaw_deg, enabled=enabled
     )
     cfg_app.rig.preset = "custom"
     solver = get_solver(request.app.state)

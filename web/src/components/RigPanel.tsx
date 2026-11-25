@@ -4,7 +4,7 @@ import { toast } from "../toast";
 import { Panel } from "./Panel";
 
 const TRACKER_KEYS = [
-  "chest", "hip", "r_foot", "l_foot", "r_knee", "l_knee", "r_ankle", "l_ankle"
+  "chest", "hip", "r_foot", "l_foot", "r_knee", "l_knee", "r_ankle", "l_ankle", "r_elbow", "l_elbow"
 ] as const;
 
 const AVAILABLE_BONES = [
@@ -21,6 +21,8 @@ const TRACKER_LABELS: Record<string, string> = {
   l_knee: "L Knee (Pole Target)",
   r_ankle: "R Ankle (Lower Leg)",
   l_ankle: "L Ankle (Lower Leg)",
+  r_elbow: "R Elbow (OSC #7)",
+  l_elbow: "L Elbow (OSC #8)",
 };
 
 const PRESETS = [
@@ -44,13 +46,33 @@ export const RigPanel = memo(function RigPanel({
   const activePreset = rig?.preset ?? "vrchat";
   const slots = rig?.slots ?? {};
   const currentSlot: RigSlot = slots[selectedSlot] ?? {
-    bone: selectedSlot.includes("foot") ? "r_foot" : selectedSlot.includes("thigh") ? "r_thigh" : "spine",
-    t: 0.5,
-    radius_cm: 5.0,
-    azimuth_deg: 0.0,
+    bone: selectedSlot.includes("elbow")
+      ? (selectedSlot.startsWith("r_") ? "r_upper_arm" : "l_upper_arm")
+      : selectedSlot.includes("foot") ? "r_foot" : selectedSlot.includes("thigh") ? "r_thigh" : "spine",
+    t: selectedSlot.includes("elbow") ? 1.0 : 0.5,
+    radius_cm: selectedSlot.includes("elbow") ? 3.0 : 5.0,
+    azimuth_deg: selectedSlot.includes("elbow") ? 180.0 : 0.0,
     twist_deg: 0.0,
     pitch_deg: 0.0,
     yaw_deg: 0.0,
+    enabled: !selectedSlot.includes("elbow"),
+  };
+  const elbowsEnabled = Boolean(slots["r_elbow"]?.enabled || slots["l_elbow"]?.enabled);
+
+  const toggleElbows = async (enable: boolean) => {
+    try {
+      for (const name of ["r_elbow", "l_elbow"] as const) {
+        const s = slots[name] ?? {
+          bone: name === "r_elbow" ? "r_upper_arm" : "l_upper_arm",
+          t: 1.0, radius_cm: 3.0, azimuth_deg: 180.0,
+          twist_deg: 0.0, pitch_deg: 0.0, yaw_deg: 0.0,
+        };
+        await api.setRigSlot({ slot: name, ...s, enabled: enable });
+      }
+      toast(`Elbow trackers ${enable ? "enabled (OSC #7/#8)" : "disabled"}`, "ok");
+    } catch (e: any) {
+      toast(`Failed to toggle elbows: ${e.message}`, "error");
+    }
   };
 
   const handlePreset = async (presetId: string) => {
@@ -76,6 +98,7 @@ export const RigPanel = memo(function RigPanel({
         twist_deg: patch.twist_deg ?? currentSlot.twist_deg,
         pitch_deg: patch.pitch_deg ?? currentSlot.pitch_deg,
         yaw_deg: patch.yaw_deg ?? currentSlot.yaw_deg,
+        enabled: patch.enabled ?? currentSlot.enabled ?? true,
       });
     } catch (e: any) {
       toast(`Failed to update slot: ${e.message}`, "error");
@@ -116,9 +139,10 @@ export const RigPanel = memo(function RigPanel({
 
       <div className="sep" />
       <div className="section-title">Virtual Tracker Selection</div>
-      <div className="row" style={{ flexWrap: "wrap", gap: 4, marginBottom: 12 }}>
+      <div className="row" style={{ flexWrap: "wrap", gap: 4, marginBottom: 8 }}>
         {TRACKER_KEYS.map((k) => {
           const isSel = selectedSlot === k;
+          const isOff = slots[k]?.enabled === false;
           return (
             <button
               key={k}
@@ -128,18 +152,39 @@ export const RigPanel = memo(function RigPanel({
                 padding: "3px 8px",
                 background: isSel ? "#445577" : "#222",
                 border: isSel ? "1px solid #6699ff" : "1px solid #333",
-                color: isSel ? "#fff" : "#aaa",
+                color: isSel ? "#fff" : isOff ? "#666" : "#aaa",
+                opacity: isOff && !isSel ? 0.65 : 1,
               }}
             >
-              {k}
+              {k}{isOff ? " (off)" : ""}
             </button>
           );
         })}
       </div>
+      <div className="row" style={{ marginBottom: 10 }}>
+        <label className="check" title="Включить или отключить виртуальные трекеры локтей (VRChat OSC слоты #7 и #8)">
+          <input
+            type="checkbox"
+            checked={elbowsEnabled}
+            onChange={(e) => void toggleElbows(e.target.checked)}
+          />
+          Enable Elbow Trackers (r_elbow / l_elbow · OSC #7/#8)
+        </label>
+      </div>
 
       <div style={{ background: "#202020", padding: "10px 12px", borderRadius: 6, marginBottom: 8 }}>
-        <div style={{ fontWeight: 600, color: "#99ccff", marginBottom: 8 }}>
-          {TRACKER_LABELS[selectedSlot] ?? selectedSlot}
+        <div style={{ fontWeight: 600, color: "#99ccff", marginBottom: 8, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <span>{TRACKER_LABELS[selectedSlot] ?? selectedSlot}</span>
+          {selectedSlot.includes("elbow") && (
+            <label className="check" style={{ fontWeight: "normal", fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={currentSlot.enabled !== false}
+                onChange={(e) => void updateSlotField({ enabled: e.target.checked })}
+              />
+              enabled
+            </label>
+          )}
         </div>
 
         {/* Host Bone */}
@@ -177,6 +222,11 @@ export const RigPanel = memo(function RigPanel({
         {selectedSlot.includes("foot") && (
           <div className="hint" style={{ fontSize: 11, color: "#888", marginBottom: 6 }}>
             45% sits on the instep/laces (sole contact level). 0% sits at the high ankle joint.
+          </div>
+        )}
+        {selectedSlot.includes("elbow") && (
+          <div className="hint" style={{ fontSize: 11, color: "#888", marginBottom: 6 }}>
+            100% on upper_arm sits at the elbow joint; azimuth 180° offsets the pole target slightly backward.
           </div>
         )}
 

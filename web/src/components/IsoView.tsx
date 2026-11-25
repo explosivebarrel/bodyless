@@ -6,6 +6,7 @@ const SLOT_COLORS = ["#4ade80", "#f59e0b", "#c084fc", "#38bdf8", "#f472b6"];
 const COLORS: Record<string, string> = {
   hip: "#ff4444", chest: "#ffaa00", r_foot: "#44ff44", l_foot: "#44ffaa",
   r_knee: "#44aaff", l_knee: "#aa88ff", r_ankle: "#66d9ff", l_ankle: "#ff7dd4",
+  r_elbow: "#fb923c", l_elbow: "#f472b6",
 };
 
 const AXES_LEN = 0.18; // meters

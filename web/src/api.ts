@@ -6,6 +6,7 @@ export interface RigSlot {
   twist_deg: number;
   pitch_deg: number;
   yaw_deg: number;
+  enabled?: boolean;
 }
 
 export interface RigConfigState {

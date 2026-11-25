@@ -365,3 +365,23 @@ def test_thigh_basis_no_flip_when_raised_above_hip():
     # Expected cranial up is (hip - knee); dot with axis_y must be positive (no 180 flip)
     expected_up = world[12] - world[14]
     assert float(np.dot(r_thigh.axis_y, expected_up)) > 0.0
+
+
+def test_rig_elbows_disabled_by_default_and_mounted_when_enabled():
+    world = np.zeros((133, 3))
+    world[5] = [0.2, 1.45, 2.5]; world[6] = [-0.2, 1.45, 2.5]
+    world[7] = [0.45, 1.15, 2.5]; world[8] = [-0.45, 1.15, 2.5]
+    world[9] = [0.55, 0.85, 2.4]; world[10] = [-0.55, 0.85, 2.4]
+    world[11] = [0.1, 0.95, 2.5]; world[12] = [-0.1, 0.95, 2.5]
+    world[13] = [0.1, 0.55, 2.5]; world[14] = [-0.1, 0.55, 2.5]
+    world[15] = [0.1, 0.15, 2.5]; world[16] = [-0.1, 0.15, 2.5]
+
+    skel = build_skeleton_from_world(world)
+    cfg = RigConfig.default()
+    names_off = [t.name for t in TrackerMounter.mount(skel, cfg)]
+    assert "r_elbow" not in names_off and "l_elbow" not in names_off
+
+    cfg.slots["r_elbow"].enabled = True
+    cfg.slots["l_elbow"].enabled = True
+    names_on = [t.name for t in TrackerMounter.mount(skel, cfg)]
+    assert "r_elbow" in names_on and "l_elbow" in names_on
