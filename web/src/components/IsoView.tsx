@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { CameraSlotStatus, OverlayStyle, SecondaryCameraStatus, SkeletonState, Tracker } from "../api";
 
-const SLOT_COLORS = ["#4ade80", "#f59e0b", "#c084fc", "#38bdf8", "#f472b6"];
+const SLOT_COLORS = ["#22d3ee", "#f59e0b", "#e879f9", "#38bdf8", "#facc15"];
 
 const COLORS: Record<string, string> = {
-  hip: "#ff4444", chest: "#ffaa00", r_foot: "#44ff44", l_foot: "#44ffaa",
-  r_knee: "#44aaff", l_knee: "#aa88ff", r_ankle: "#66d9ff", l_ankle: "#ff7dd4",
-  r_elbow: "#fb923c", l_elbow: "#f472b6",
+  hip: "#f97316", chest: "#facc15", r_foot: "#2dd4bf", l_foot: "#38bdf8",
+  r_knee: "#60a5fa", l_knee: "#a78bfa", r_ankle: "#67e8f9", l_ankle: "#f472b6",
+  r_elbow: "#fbbf24", l_elbow: "#e879f9",
 };
 
 const AXES_LEN = 0.18; // meters
@@ -239,9 +239,9 @@ export function IsoView({
       const g0 = proj(ox, oy, oz);
       const axisLen = 0.45;
       const gizmoAxes: [number, number, number, string, string][] = [
-        [axisLen, 0, 0, "#ef4444", "X"],
-        [0, axisLen, 0, "#22c55e", "Y"],
-        [0, 0, axisLen, "#3b82f6", "Z"],
+        [axisLen, 0, 0, "#f472b6", "X"],
+        [0, axisLen, 0, "#22d3ee", "Y"],
+        [0, 0, axisLen, "#facc15", "Z"],
       ];
       ctx.lineWidth = 2;
       for (const [ax, ay, az, col, lbl] of gizmoAxes) {
@@ -313,9 +313,9 @@ export function IsoView({
       // rotated by -YAW so they show calibrated person orientation.
       const len = ((overlay?.iso_anchor_size_cm ?? 15) / 100) * 1.8;
       const anchorAxes: [number, number, number, string, string][] = [
-        [c * len, 0, s * len, "#ef4444", "right"],
-        [0, len, 0, "#22c55e", "up"],
-        [-s * len, 0, c * len, "#38bdf8", "fwd"],
+        [c * len, 0, s * len, "#f472b6", "right"],
+        [0, len, 0, "#22d3ee", "up"],
+        [-s * len, 0, c * len, "#facc15", "fwd"],
       ];
       ctx.lineWidth = floorW + 1;
       for (const [ax, ay, az, col, lbl] of anchorAxes) {
@@ -540,7 +540,7 @@ export function IsoView({
         const q = t._q;
         if (!q) continue;
         const m = quatToMat(q[0], q[1], q[2], q[3]);
-        for (const [col, color] of [[2, "#ffd24d"], [1, "#7dff7d"]] as const) {
+        for (const [col, color] of [[2, "#facc15"], [1, "#22d3ee"]] as const) {
           const tip = proj(t.x + m[0][col] * AXES_LEN,
                            t.y + m[1][col] * AXES_LEN,
                            t.z + m[2][col] * AXES_LEN);
@@ -596,7 +596,7 @@ export function IsoView({
         drag: orbit · wheel: zoom · dbl-click: reset
       </div>
       <div className="hint">
-        yellow = tracker forward, green = tracker up; the anchor pivot
+        yellow = tracker forward, cyan = tracker up; the anchor pivot
         follows Camera geometry, the skeleton pivot follows your hip
       </div>
       <div className="iso-controls">

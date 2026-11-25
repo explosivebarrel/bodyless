@@ -117,9 +117,9 @@ def _draw_anchor_axes(img: np.ndarray, va: tuple[int, int],
                       up: tuple[int, int] | None, w: int) -> None:
     """Draw equal-length positive local anchor axes (right, up, fwd) in BGR."""
     axes = (
-        (vr, (68, 68, 239), "right"),   # red
-        (up, (94, 197, 34), "up"),      # green
-        (vf, (248, 189, 56), "fwd"),    # sky blue
+        (vr, (182, 114, 244), "right"),  # magenta (#f472b6)
+        (up, (238, 211, 34), "up"),      # cyan (#22d3ee)
+        (vf, (21, 204, 250), "fwd"),     # yellow (#facc15)
     )
     for pt, col, lbl in axes:
         if pt is None:

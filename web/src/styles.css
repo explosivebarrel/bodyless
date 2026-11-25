@@ -4,11 +4,11 @@
   --border: #232b33;
   --text: #d7dee6;
   --muted: #7c8792;
-  --accent: #4cc38a;
+  --accent: #22d3ee;
   --blue: #58a6ff;
-  --ok: #4caf50;
-  --ok-text: #a5d6a7;
-  --bad: #e57373;
+  --ok: #06b6d4;
+  --ok-text: #67e8f9;
+  --bad: #f97316;
 }
 
 * { box-sizing: border-box; }

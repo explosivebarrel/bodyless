@@ -245,7 +245,7 @@ export function CameraPanel({
               onClick={() => setActiveSlot(s.slot)}
               title={`${shortName} (${s.opened ? `${s.fps} fps` : "offline"})`}
             >
-              <span style={{ color: s.opened ? "#4ade80" : "#f87171", marginRight: 5 }}>●</span>
+              <span style={{ color: s.opened ? "#22d3ee" : "#f97316", marginRight: 5 }}>●</span>
               {shortName}
             </button>
           );
@@ -369,7 +369,7 @@ export function CameraPanel({
             {!isPrimary && (
               <button
                 className="chip"
-                style={{ marginLeft: "auto", color: "#f87171" }}
+                style={{ marginLeft: "auto", color: "#fb923c" }}
                 onClick={() => void removeCamera(slotId)}
                 title="Удалить эту камеру"
               >
