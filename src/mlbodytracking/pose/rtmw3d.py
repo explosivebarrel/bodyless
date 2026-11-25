@@ -351,19 +351,25 @@ class PoseWorker:
             try:
                 draw = self.want_draw() if self.want_draw else True
                 sec_frame = None
+                sec_preview = None
                 skew_ms = None
                 if self.multi_hub is not None and self.multi_hub.secondary is not None:
-                    (f0, ts0), sec_pair, skew_ms = self.multi_hub.latest_synced(max_skew_ms=45.0)
+                    (f0, ts0), sec_pair, skew_ms = self.multi_hub.latest_synced(max_skew_ms=90.0)
                     if f0 is not None:
                         frame, ts = f0, ts0
                     if sec_pair is not None:
                         sec_frame = sec_pair[0]
+                        sec_preview = sec_frame
+                    elif draw:
+                        sec_preview = self.multi_hub.secondary.latest()[0]
                 with self._est_lock:
                     annotated, stats, raw = self.estimator.process(frame, draw=draw)
                     ann_sec = None
                     raw1 = None
-                    if sec_frame is not None and raw is not None and raw.keypoints is not None:
+                    if sec_frame is not None:
                         ann_sec, _, raw1 = self.estimator.process(sec_frame, draw=draw)
+                    elif draw and sec_preview is not None:
+                        ann_sec, _, _ = self.estimator.process(sec_preview, draw=True)
                 stats["queue_ms"] = round(max(queue_ms, 0.0), 1)
                 # frame_ts = when the source decoded this frame (wall clock):
                 # the frame hook measures end-to-end latency against it
@@ -398,7 +404,10 @@ class PoseWorker:
                 continue
             with self._lock:
                 self._annotated = annotated
-                self._annotated_sec = ann_sec
+                if self.multi_hub is None or self.multi_hub.secondary is None:
+                    self._annotated_sec = None
+                elif ann_sec is not None:
+                    self._annotated_sec = ann_sec
                 self._stats = stats
 
     def annotated(self):
