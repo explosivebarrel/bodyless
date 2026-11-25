@@ -251,7 +251,13 @@ class SkeletonSolver:
             return []
         if getattr(obs, "body_score", None) is not None and obs.body_score < 0.25:
             return []
-        return self.solve(obs.keypoints, obs.k2d, obs.frame_w, obs.frame_h)
+        return self.solve(
+            obs.keypoints,
+            obs.k2d,
+            obs.frame_w,
+            obs.frame_h,
+            world_pts=getattr(obs, "world_pts", None),
+        )
 
     # ---- geometry helpers -------------------------------------------------
 
@@ -338,7 +344,8 @@ class SkeletonSolver:
     # ---- main entry -------------------------------------------------------
 
     def solve(self, k3: np.ndarray, k2: np.ndarray,
-              frame_w: int, frame_h: int) -> list[TrackerPose]:
+              frame_w: int, frame_h: int,
+              world_pts: np.ndarray | None = None) -> list[TrackerPose]:
         """k3: (133,3) RTMW3D keypoints (crop px xy + root-relative meters z);
         k2: (133,2) original-image pixel coords. Returns 6 trackers."""
         fx = fy = focal_px(frame_w, frame_h, self.fov_deg)
@@ -399,6 +406,28 @@ class SkeletonSolver:
                                      max(Z_hip - dz[i], 0.3),
                                      frame_w, frame_h, fx, fy)
         pts[:, 1] += self.hip_y_offset
+        if world_pts is not None and np.size(world_pts) > 0:
+            wp = np.asarray(world_pts, dtype=float).reshape(-1, 3)
+            n_wp = min(len(wp), 133)
+            valid_wp = np.linalg.norm(wp[:n_wp], axis=1) > 1e-4
+            if np.any(valid_wp):
+                w = wp[:n_wp][valid_wp].copy()
+                w[:, 1] *= -1.0
+                p_rad = math.radians(self.camera_pitch_deg or 0.0)
+                r_rad = math.radians(self.camera_roll_deg or 0.0)
+                if r_rad != 0.0 or p_rad != 0.0:
+                    cr, sr = math.cos(r_rad), math.sin(r_rad)
+                    cp, sp = math.cos(p_rad), math.sin(p_rad)
+                    R_cam = np.array([
+                        [cr, -sr, 0.0],
+                        [cp * sr, cp * cr, -sp],
+                        [sp * sr, sp * cr, cp],
+                    ], dtype=float)
+                    w = w @ R_cam.T
+                w[:, 1] += (self.camera_height_m or 0.0) + self.hip_y_offset
+                pts[:n_wp][valid_wp] = w
+                if L_HIP < n_wp and R_HIP < n_wp and valid_wp[L_HIP] and valid_wp[R_HIP]:
+                    hip_world = (pts[L_HIP] + pts[R_HIP]) / 2.0
         shoulder_mid = (pts[L_SHOULDER] + pts[R_SHOULDER]) / 2.0
         self.last_metric = pts
         self.last_hip_mid = hip_world.copy()
