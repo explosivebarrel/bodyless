@@ -60,6 +60,7 @@ export function CalibrationPanel({
   const [anchor, setAnchor] = useState("");
   const [anchorXIn, setAnchorXIn] = useState("");
   const [floorOffsetCm, setFloorOffsetCm] = useState("");
+  const [geomSlot, setGeomSlot] = useState(0);
   const [fovSlot, setFovSlot] = useState(0);
   const [dzGainIn, setDzGainIn] = useState("");
   const [legDzGainIn, setLegDzGainIn] = useState("");
@@ -98,14 +99,34 @@ export function CalibrationPanel({
       .then(() => act(api.calibReset, () => "calibration reset"));
   };
 
-  const applyGeometry = () => {
+  const activeGeomSlot = cameras?.some((c) => c.slot === geomSlot) ? geomSlot : 0;
+  const geomCam = cameras?.find((c) => c.slot === activeGeomSlot);
+
+  const applyGeometry = async () => {
     const patch: Record<string, unknown> = {};
     const num = (input: string) =>
       input !== "" && !isNaN(parseFloat(input)) ? parseFloat(input) : null;
+
+    if (activeGeomSlot === 0) {
+      const hVal = num(camH), pVal = num(pitch), rVal = num(roll);
+      if (hVal !== null) patch["camera_height_m"] = hVal;
+      if (pVal !== null) patch["camera_pitch_deg"] = pVal;
+      if (rVal !== null) patch["camera_roll_deg"] = rVal;
+    } else {
+      const slotPatch: Record<string, unknown> = {};
+      const hVal = num(camH), pVal = num(pitch), rVal = num(roll);
+      if (hVal !== null) slotPatch["height_m"] = hVal;
+      if (pVal !== null) slotPatch["pitch_deg"] = pVal;
+      if (rVal !== null) slotPatch["roll_deg"] = rVal;
+      if (Object.keys(slotPatch).length > 0) {
+        await act(
+          () => api.configCameras({ action: "update", slot: activeGeomSlot, ...slotPatch }),
+          () => `Cam #${activeGeomSlot} geometry saved`,
+        );
+      }
+    }
+
     const pairs: [string, string][] = [
-      ["camera_height_m", camH],
-      ["camera_pitch_deg", pitch],
-      ["camera_roll_deg", roll],
       ["hip_height_m", hipH],
       ["hip_depth_m", anchor],
       ["anchor_x_m", anchorXIn],
@@ -122,15 +143,16 @@ export function CalibrationPanel({
     if (floorOffsetCm.trim() !== "" && !isNaN(parseFloat(floorOffsetCm))) {
       patch["hip_y_offset_m"] = parseFloat(floorOffsetCm) / 100.0;
     }
-    if (Object.keys(patch).length === 0) {
+    if (Object.keys(patch).length > 0) {
+      act(() => api.cameraGeometry(patch), () => {
+        const parts = Object.entries(patch).map(
+          ([k, v]) => `${GEOM_LABELS[k] ?? k} ${v as number}`);
+        return `applied: ${parts.join(" · ")}`;
+      });
+    } else if (activeGeomSlot === 0 || (num(camH) === null && num(pitch) === null && num(roll) === null)) {
       toast("nothing to apply — fill a field first", "error");
       return;
     }
-    act(() => api.cameraGeometry(patch), () => {
-      const parts = Object.entries(patch).map(
-        ([k, v]) => `${GEOM_LABELS[k] ?? k} ${v as number}`);
-      return `applied: ${parts.join(" · ")}`;
-    });
     setCamH(""); setPitch(""); setRoll(""); setHipH(""); setAnchor(""); setAnchorXIn(""); setFloorOffsetCm("");
     setDzGainIn(""); setLegDzGainIn(""); setLegDzMaxIn("");
     setKinZPriorIn(""); setKinFlipIn("");
@@ -258,7 +280,26 @@ export function CalibrationPanel({
       </div>
 
       <div className="sep" />
-      <div className="section-title">Camera geometry (Cam #0 · depth anchor)</div>
+      <div className="section-title" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span>Camera geometry (Cam #{activeGeomSlot} · depth anchor)</span>
+        {cameras && cameras.length > 1 && (
+          <select
+            value={activeGeomSlot}
+            onChange={(e) => {
+              setGeomSlot(Number(e.target.value));
+              setCamH("");
+              setPitch("");
+              setRoll("");
+            }}
+          >
+            {cameras.map((c) => (
+              <option key={c.slot} value={c.slot}>
+                Cam #{c.slot}{c.slot === 0 ? " (primary)" : ""}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
       <div className="row">
         <span className="hint">mode</span>
         <select
@@ -283,15 +324,21 @@ export function CalibrationPanel({
       <div className="row">
         <span className="hint">cam height</span>
         <input className="num" value={camH}
-               placeholder={camHeight != null ? String(camHeight) : "1.2"}
+               placeholder={activeGeomSlot === 0
+                 ? (camHeight != null ? String(camHeight) : "1.2")
+                 : (geomCam ? String(geomCam.height_m) : "1.2")}
                onChange={(e) => setCamH(e.target.value)} />
         <span className="hint">pitch °</span>
         <input className="num" value={pitch}
-               placeholder={pitchDeg != null ? String(pitchDeg) : "0"}
+               placeholder={activeGeomSlot === 0
+                 ? (pitchDeg != null ? String(pitchDeg) : "0")
+                 : (geomCam ? String(geomCam.pitch_deg) : "0")}
                onChange={(e) => setPitch(e.target.value)} />
         <span className="hint">roll °</span>
         <input className="num" value={roll}
-               placeholder={rollDeg != null ? String(rollDeg) : "0"}
+               placeholder={activeGeomSlot === 0
+                 ? (rollDeg != null ? String(rollDeg) : "0")
+                 : (geomCam ? String(geomCam.roll_deg) : "0")}
                onChange={(e) => setRoll(e.target.value)} />
       </div>
       <div className="row">
@@ -299,17 +346,17 @@ export function CalibrationPanel({
           onClick={() => {
             const cm = parseFloat(markerCm) || 16;
             act(
-              () => api.calibCameraAuto({ mode: "auto", marker_size_cm: cm, apply: true }),
+              () => api.calibCameraAuto({ mode: "auto", marker_size_cm: cm, apply: true, slot: activeGeomSlot }),
               (r) => {
                 const res = r as { method?: string; pitch_deg?: number; roll_deg?: number; camera_height_m?: number };
-                return `Auto-Calib (${res.method}): pitch ${res.pitch_deg}°, roll ${res.roll_deg}°`
+                return `Cam #${activeGeomSlot} (${res.method}): pitch ${res.pitch_deg}°, roll ${res.roll_deg}°`
                   + (res.camera_height_m != null ? `, height ${res.camera_height_m}m` : "");
               },
             );
           }}
-          title="Определить pitch, roll (и высоту по ArUco-маркеру) по картинке с камеры без IMU"
+          title="Определить pitch, roll (и высоту по ArUco-маркеру) выбранной камеры без IMU"
         >
-          📐 Auto-Calibrate (ArUco / Room)
+          📐 Auto-Calibrate Cam #{activeGeomSlot} (ArUco / Room)
         </button>
         <span className="hint">marker cm</span>
         <input
@@ -335,7 +382,24 @@ export function CalibrationPanel({
         </a>
       </div>
       {cameras && cameras.length > 1 && (
-        <div className="kv" style={{ flexWrap: "wrap", gap: "6px 12px", margin: "4px 0 6px" }}>
+        <div className="row" style={{ flexWrap: "wrap", gap: "6px 10px", margin: "4px 0 6px" }}>
+          <button
+            className="chip"
+            onClick={() => {
+              const cm = parseFloat(markerCm) || 16;
+              act(
+                () => api.calibMulticamAruco({ marker_size_cm: cm, marker_id: 0 }),
+                (raw) => {
+                  const r = raw as { calibrated_slots?: number[]; baseline_m?: number; convergence_deg?: number };
+                  const cSlots = r.calibrated_slots?.map((s) => `#${s}`).join(", ") ?? "all";
+                  return `Multi-Cam (${cSlots}): baseline ${r.baseline_m ?? "?"}m, angle ${r.convergence_deg ?? "?"}°`;
+                },
+              );
+            }}
+            title="Откалибровать все активные камеры одновременно по общему ArUco-маркеру ID 0 на полу"
+          >
+            📐 Calibrate Multi-Cam (ArUco)
+          </button>
           {cameras.map((c) => (
             <span key={c.slot} className="hint">
               <b>Cam #{c.slot}</b>:{" "}
@@ -464,9 +528,15 @@ export function CalibrationPanel({
                onChange={(e) => setFovDist(e.target.value)} />
         <span className="hint">m, face the camera</span>
         <button onClick={calibFov}>Calibrate FOV</button>
-        <span className="hint">
-          current fov {cameras?.find((c) => c.slot === fovSlot)?.fov_deg ?? fovDeg ?? "—"}°
-        </span>
+        {(() => {
+          const fc = cameras?.find((c) => c.slot === fovSlot);
+          return (
+            <span className="hint">
+              current fov {fc?.fov_deg ?? fovDeg ?? "—"}°
+              {fc?.size ? ` (${fc.size[0]}×${fc.size[1]})` : ""}
+            </span>
+          );
+        })()}
       </div>
       <div className="hint">
         Measures the real focal length from your torso size at a known

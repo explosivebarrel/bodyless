@@ -702,11 +702,12 @@ async def config_cameras(request: Request):
     reopen = False
     for k in ("enabled", "index", "width", "height", "dshow", "mirror_input",
               "rotate_deg", "autofocus", "focus", "manual_exposure", "exposure",
-              "gain", "fourcc", "fps", "fov_deg"):
+              "gain", "fourcc", "fps", "fov_deg", "height_m", "pitch_deg", "roll_deg"):
         if k in body:
             if k in ("index", "width", "height", "fps", "fourcc"):
                 reopen = True
-            setattr(sc, k, body[k])
+            val = float(body[k]) if k in ("fov_deg", "height_m", "pitch_deg", "roll_deg", "exposure", "gain", "fps") else body[k]
+            setattr(sc, k, val)
     prof_key = f"slot{slot}:{int(sc.width)}x{int(sc.height)}"
     if "fov_deg" in body:
         cfg_app.solve.fov_profiles[prof_key] = float(sc.fov_deg)

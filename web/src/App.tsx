@@ -202,6 +202,7 @@ export default function App() {
               aspect={status?.camera.width && status?.camera.height
                 ? status.camera.width / status.camera.height : null}
               secondaryCamera={status?.secondary_camera ?? null}
+              cameras={status?.cameras ?? null}
               onGear={() => setShowOverlayCfg(true)}
             />
           </Panel>

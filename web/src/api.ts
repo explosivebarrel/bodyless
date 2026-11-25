@@ -289,6 +289,7 @@ export interface CameraSlotStatus {
   roll_deg: number;
   height_m: number;
   calibrated: boolean;
+  pose_in_cam0?: SecondaryCameraStatus["pose_in_cam0"];
 }
 
 export interface CaptureDevice {
@@ -529,6 +530,8 @@ export const api = {
   calibMulticamAruco: (body?: { marker_size_cm?: number; marker_id?: number }) =>
     postJson<{
       method?: string;
+      calibrated_slots?: number[];
+      errors?: Record<string, string>;
       baseline_m?: number;
       convergence_deg?: number;
       skew_ms?: number;

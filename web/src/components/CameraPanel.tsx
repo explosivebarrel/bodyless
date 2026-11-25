@@ -451,6 +451,15 @@ export function CameraPanel({
               value={fovIn}
               placeholder={String(currentSlot.fov_deg)}
               onChange={(e) => setFovIn(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  const v = parseFloat(fovIn);
+                  if (!isNaN(v) && v >= 30 && v <= 160) {
+                    void updateSlot(slotId, { fov_deg: v }, `Cam #${slotId} FOV ${v}°`);
+                    setFovIn("");
+                  }
+                }
+              }}
               onBlur={() => {
                 const v = parseFloat(fovIn);
                 if (!isNaN(v) && v >= 30 && v <= 160) {
@@ -582,15 +591,22 @@ export function CameraPanel({
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "1fr 1fr",
+              gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
               gap: 8,
               marginBottom: 6,
             }}
           >
             {slots.map((s) => (
               <div key={s.slot} style={{ border: "1px solid #2b303b", borderRadius: 4, padding: 4 }}>
-                <div className="hint" style={{ marginBottom: 3 }}>
-                  Cam #{s.slot} · {s.type === "scrcpy" ? "Phone" : deviceLabel(s.index)} ({s.fps.toFixed(1)} fps)
+                <div className="hint" style={{ marginBottom: 3, display: "flex", justifyContent: "space-between" }}>
+                  <span>
+                    Cam #{s.slot} · {s.type === "scrcpy" ? "Phone" : deviceLabel(s.index)} ({s.fps.toFixed(1)} fps)
+                  </span>
+                  {s.slot >= 1 && (
+                    <span className={s.calibrated ? "ok" : "warn"}>
+                      {s.calibrated ? "✓" : "uncal"}
+                    </span>
+                  )}
                 </div>
                 {s.opened ? (
                   <MjpegImg
@@ -653,31 +669,48 @@ export function CameraPanel({
       )}
 
       {/* Multi-Cam calibration bar when 2+ cameras are active */}
-      {slots.length > 1 && (
-        <div className="row" style={{ marginBottom: 8, gap: 8, flexWrap: "wrap" }}>
-          <button
-            disabled={multiBusy}
-            onClick={async () => {
-              setMultiBusy(true);
-              try {
-                const r = await api.calibMulticamAruco({ marker_size_cm: getMarkerCm(), marker_id: 0 });
-                if (r.error) toast(r.error, "error");
-                else toast(`Multi-Cam calibrated: baseline ${r.baseline_m}m, angle ${r.convergence_deg}°`, "ok");
-              } catch (err) {
-                toast(String(err), "error");
-              } finally {
-                setMultiBusy(false);
-              }
-            }}
-            title="Откалибровать пару камер одновременно по общему ArUco-маркеру ID 0 на полу"
-          >
-            {multiBusy ? "…" : "📐 Calibrate Multi-Cam (ArUco)"}
-          </button>
-          <span className={status?.secondary_camera?.calibrated ? "ok" : "hint"}>
-            {status?.secondary_camera?.calibrated ? "Multi-Cam calibrated ✓" : "Needs ArUco multi-cam calibration"}
-          </span>
-        </div>
-      )}
+      {slots.length > 1 && (() => {
+        const extraSlots = slots.filter((s) => s.slot >= 1 && s.enabled);
+        const calCount = extraSlots.filter((s) => s.calibrated).length;
+        const allCal = extraSlots.length > 0 && calCount === extraSlots.length;
+        const uncal = extraSlots.filter((s) => !s.calibrated).map((s) => `#${s.slot}`);
+        return (
+          <div className="row" style={{ marginBottom: 8, gap: 8, flexWrap: "wrap" }}>
+            <button
+              disabled={multiBusy}
+              onClick={async () => {
+                setMultiBusy(true);
+                try {
+                  const r = await api.calibMulticamAruco({ marker_size_cm: getMarkerCm(), marker_id: 0 });
+                  if (r.error) {
+                    toast(r.error, "error");
+                  } else {
+                    const cSlots = r.calibrated_slots?.map((s) => `#${s}`).join(", ") ?? "all";
+                    const errCount = r.errors ? Object.keys(r.errors).length : 0;
+                    toast(
+                      `Multi-Cam (${cSlots}): baseline ${r.baseline_m ?? "?"}m, angle ${r.convergence_deg ?? "?"}°`
+                      + (errCount > 0 ? ` (${errCount} slot(s) missed marker)` : ""),
+                      errCount > 0 ? "info" : "ok",
+                    );
+                  }
+                } catch (err) {
+                  toast(String(err), "error");
+                } finally {
+                  setMultiBusy(false);
+                }
+              }}
+              title="Откалибровать все активные камеры одновременно по общему ArUco-маркеру ID 0 на полу"
+            >
+              {multiBusy ? "…" : "📐 Calibrate Multi-Cam (ArUco)"}
+            </button>
+            <span className={allCal ? "ok" : "warn"}>
+              {allCal
+                ? `Multi-Cam calibrated (${calCount}/${extraSlots.length}) ✓`
+                : `${calCount}/${extraSlots.length} calibrated (needs ArUco: Cam ${uncal.join(", ")})`}
+            </span>
+          </div>
+        );
+      })()}
 
       <div className="sep" />
       <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
