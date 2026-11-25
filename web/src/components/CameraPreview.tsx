@@ -52,6 +52,7 @@ export function MjpegImg({
 
   return (
     <img
+      key={src}
       ref={imgRef}
       className={className}
       alt={alt}
