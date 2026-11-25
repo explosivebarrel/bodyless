@@ -151,7 +151,15 @@ class RTMW3D:
             device=device,
         )
         self.kpt_thr = kpt_thr
-        if engine == "tensorrt":
+        from mlbodytracking.hardware import ort_providers_for_device
+        provs = ort_providers_for_device(device)
+        is_dml = isinstance(provs[0], tuple) and provs[0][0] == "DmlExecutionProvider"
+        if is_dml:
+            for m in (getattr(self.tracker, "det_model", None), getattr(self.tracker, "pose_model", None)):
+                sess = getattr(m, "session", None)
+                if sess is not None:
+                    sess.set_providers(provs)
+        elif engine == "tensorrt":
             self._apply_trt(trt_model_path or model_path, trt_cache_dir)
         self.providers = self._session_providers()
         self._warmup_trt()

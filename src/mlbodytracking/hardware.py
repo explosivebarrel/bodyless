@@ -303,3 +303,82 @@ def get_cached_gpu_summary(cache_ttl_s: float = 0.5) -> list[dict[str, Any]]:
         _cached_gpu_data = get_gpu_devices(include_live=True)
         _cached_gpu_time = now
     return _cached_gpu_data
+
+
+def get_dxgi_index_for_cuda(cuda_index: int) -> int:
+    """Map a CUDA device index (cuda:N) to its Windows DXGI adapter index for DirectML."""
+    try:
+        import ctypes.wintypes as wt
+
+        class _LUID(ctypes.Structure):
+            _fields_ = [("LowPart", wt.DWORD), ("HighPart", wt.LONG)]
+
+        class _DXGI_DESC1(ctypes.Structure):
+            _fields_ = [
+                ("Description", wt.WCHAR * 128),
+                ("VendorId", wt.UINT),
+                ("DeviceId", wt.UINT),
+                ("SubSysId", wt.UINT),
+                ("Revision", wt.UINT),
+                ("DedicatedVideoMemory", ctypes.c_size_t),
+                ("DedicatedSystemMemory", ctypes.c_size_t),
+                ("SharedSystemMemory", ctypes.c_size_t),
+                ("AdapterLuid", _LUID),
+                ("Flags", wt.UINT),
+            ]
+
+        devs = get_gpu_devices(include_live=False)
+        target_name = next((d["name"] for d in devs if d["index"] == cuda_index), "")
+        if not target_name:
+            return cuda_index
+
+        dxgi = ctypes.WinDLL("dxgi.dll")
+        iid = (ctypes.c_ubyte * 16).from_buffer_copy(
+            bytes.fromhex("78ae0a776ff2ba4da829253c83d1b387")
+        )
+        fac = ctypes.c_void_p()
+        if dxgi.CreateDXGIFactory1(iid, ctypes.byref(fac)) != 0:
+            return cuda_index
+        vt = ctypes.cast(
+            ctypes.cast(fac, ctypes.POINTER(ctypes.c_void_p))[0],
+            ctypes.POINTER(ctypes.c_void_p),
+        )
+        EnumAdapters1 = ctypes.WINFUNCTYPE(
+            ctypes.c_long, ctypes.c_void_p, wt.UINT, ctypes.POINTER(ctypes.c_void_p)
+        )(vt[12])
+        i = 0
+        while True:
+            ad = ctypes.c_void_p()
+            if EnumAdapters1(fac, i, ctypes.byref(ad)) != 0:
+                break
+            avt = ctypes.cast(
+                ctypes.cast(ad, ctypes.POINTER(ctypes.c_void_p))[0],
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            GetDesc1 = ctypes.WINFUNCTYPE(
+                ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(_DXGI_DESC1)
+            )(avt[10])
+            desc = _DXGI_DESC1()
+            if GetDesc1(ad, ctypes.byref(desc)) == 0:
+                if desc.Description.strip().lower() == target_name.strip().lower():
+                    return i
+            i += 1
+    except Exception as e:
+        log.debug("DXGI adapter mapping failed for cuda:%d: %s", cuda_index, e)
+    return cuda_index
+
+
+def ort_providers_for_device(device: str) -> list[Any]:
+    """Return ONNX Runtime providers for device (cuda:N / cpu), preferring CUDA then DirectML."""
+    if device == "cpu":
+        return ["CPUExecutionProvider"]
+    import onnxruntime as ort
+
+    avail = ort.get_available_providers()
+    dev_id = int(device.split(":")[-1]) if ":" in device else 0
+    if "CUDAExecutionProvider" in avail:
+        return [("CUDAExecutionProvider", {"device_id": dev_id}), "CPUExecutionProvider"]
+    if "DmlExecutionProvider" in avail:
+        dml_id = get_dxgi_index_for_cuda(dev_id)
+        return [("DmlExecutionProvider", {"device_id": dml_id}), "CPUExecutionProvider"]
+    return ["CPUExecutionProvider"]

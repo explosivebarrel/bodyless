@@ -181,8 +181,10 @@ class InstantHMRDetector:
     @property
     def providers(self) -> dict:
         """Status-payload compat with RTMW3D (main.py reads .providers)."""
+        det_sess = getattr(self._det, "session", None) if self._det is not None else None
+        det_ep = det_sess.get_providers()[0] if det_sess is not None else "loading"
         return {"pose_model": self.provider or f"loading ({self.device})",
-                "det_model": "CUDAExecutionProvider"}
+                "det_model": det_ep}
 
     def _ensure_loaded(self):
         if self._hmr is not None:
@@ -197,14 +199,23 @@ class InstantHMRDetector:
         t0 = time.perf_counter()
         self._hmr = InstantHMR(model_path, body_path, device=self.device,
                                max_batch=1)
+        from mlbodytracking.hardware import ort_providers_for_device
+        provs = ort_providers_for_device(self.device)
+        is_dml = isinstance(provs[0], tuple) and provs[0][0] == "DmlExecutionProvider"
+        if is_dml:
+            self._hmr.network.set_providers(provs)
+            if getattr(self._hmr, "body", None) is not None:
+                self._hmr.body.set_providers(provs)
         self._hmr.warmup(1)
-        self.provider = self._hmr.provider
+        self.provider = self._hmr.network.get_providers()[0]
         det_path = self._resolve_det_path()
         from mlbodytracking.pose.rtmlib_ext import CachedYOLOX
         self._det = CachedYOLOX(det_path,
                                 model_input_size=(640, 640),
                                 backend="onnxruntime", device=self.device,
                                 score_thr=self.det_score_thr)
+        if is_dml and getattr(self._det, "session", None) is not None:
+            self._det.session.set_providers(provs)
         log.info("InstantHMR loaded: %s (fit=%d) provider=%s, detector=%s (prec=%s, mode=%s, int=%.1fs, thr=%.2f) in %.1fs",
                  model_path.name, self.fit, self.provider,
                  Path(det_path).name, self.det_precision, self.det_cadence_mode,
