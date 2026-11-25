@@ -65,6 +65,34 @@ async def calib_yaw(request: Request):
     return res
 
 
+@router.post("/api/calib/manual")
+async def calib_manual(request: Request):
+    """Manually override scale_m and/or yaw_offset_deg and persist to config."""
+    solver = get_solver(request.app.state)
+    if solver is None:
+        return no_solver_response()
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body = body or {}
+    if "scale_m" in body and body["scale_m"] is not None:
+        sc = float(body["scale_m"])
+        if not (0.3 <= sc <= 3.0):
+            return JSONResponse({"error": "scale_m must be between 0.3 and 3.0"}, status_code=400)
+        solver.scale_m = sc
+    if "yaw_offset_deg" in body and body["yaw_offset_deg"] is not None:
+        yw = float(body["yaw_offset_deg"])
+        if not (-360.0 <= yw <= 360.0):
+            return JSONResponse({"error": "yaw_offset_deg must be between -360 and 360"}, status_code=400)
+        solver.yaw_offset_deg = yw
+    persist_solver_calibration(request.app.state)
+    return {
+        "scale_m": round(float(solver.scale_m), 3),
+        "yaw_offset_deg": round(float(solver.yaw_offset_deg), 1),
+    }
+
+
 @router.post("/api/calib/reset")
 async def calib_reset(request: Request):
     from mlbodytracking.solve.calib import reset_calibration

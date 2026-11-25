@@ -502,6 +502,8 @@ export const api = {
     post<{ user_height_m: number }>(`/api/config/anthro?height=${height}`),
   calibScale: () => post<{ error?: string; scale?: number }>("/api/calib/scale"),
   calibYaw: () => post<{ error?: string; yaw_deg?: number }>("/api/calib/yaw"),
+  calibManual: (body: { scale_m?: number; yaw_offset_deg?: number }) =>
+    postJson<{ scale_m: number; yaw_offset_deg: number }>("/api/calib/manual", body),
   calibReset: () => post<{ error?: string }>("/api/calib/reset"),
   calibCameraAuto: (body?: { mode?: "auto" | "aruco" | "verticals"; marker_size_cm?: number; apply?: boolean; slot?: number }) =>
     postJson<{

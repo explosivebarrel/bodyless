@@ -48,6 +48,8 @@ export function CalibrationPanel({
 }) {
   // input values: empty string = "leave as the server has it"
   const [h, setH] = useState("");
+  const [manualScale, setManualScale] = useState("");
+  const [manualYaw, setManualYaw] = useState("");
   const [camH, setCamH] = useState("");
   const [pitch, setPitch] = useState("");
   const [roll, setRoll] = useState("");
@@ -175,6 +177,49 @@ export function CalibrationPanel({
         </button>
         <button onClick={() => act(api.reloadConfig, () => "config reloaded")}>
           Reload config.json
+        </button>
+      </div>
+      <div className="row">
+        <span className="hint">scale</span>
+        <input
+          className="num"
+          value={manualScale}
+          placeholder={scaleM != null ? String(scaleM) : "1.0"}
+          onChange={(e) => setManualScale(e.target.value)}
+        />
+        <span className="hint">yaw °</span>
+        <input
+          className="num"
+          value={manualYaw}
+          placeholder={yawDeg != null ? String(yawDeg) : "0"}
+          onChange={(e) => setManualYaw(e.target.value)}
+        />
+        <button
+          onClick={() => {
+            const body: { scale_m?: number; yaw_offset_deg?: number } = {};
+            if (manualScale.trim() !== "") {
+              const v = parseFloat(manualScale);
+              if (isNaN(v)) { toast("invalid scale", "error"); return; }
+              body.scale_m = v;
+            }
+            if (manualYaw.trim() !== "") {
+              const v = parseFloat(manualYaw);
+              if (isNaN(v)) { toast("invalid yaw", "error"); return; }
+              body.yaw_offset_deg = v;
+            }
+            if (Object.keys(body).length === 0) return;
+            act(
+              () => api.calibManual(body),
+              (r) => {
+                const res = r as { scale_m: number; yaw_offset_deg: number };
+                setManualScale("");
+                setManualYaw("");
+                return `manual calib: scale ${res.scale_m}, yaw ${res.yaw_offset_deg}°`;
+              },
+            );
+          }}
+        >
+          Apply
         </button>
       </div>
       {steamvrEnabled && (
