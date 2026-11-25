@@ -71,6 +71,8 @@ class MeshSolver(SolverStrategy):
         self._z_hist: deque[float] = deque(maxlen=60)
         self._last_frame_w: int | None = None
         self._last_frame_h: int | None = None
+        self._prev_world: np.ndarray | None = None
+        self._prev_world_t: float = 0.0
 
     @classmethod
     def from_config(cls, cfg_solve, anthro, rig_cfg: RigConfig | None = None):
@@ -106,6 +108,8 @@ class MeshSolver(SolverStrategy):
     def reset(self) -> None:
         self._ground.reset()
         self.last_metric = None
+        self._prev_world = None
+        self._prev_world_t = 0.0
         self.scale_m = 1.0
         self.yaw_offset_deg = 0.0
         self.hip_y_offset = 0.0
@@ -191,6 +195,61 @@ class MeshSolver(SolverStrategy):
         self.floor_min_y_m = float(getattr(cfg, "floor_min_y_m", 0.02))
         self.apply_camera_geometry(cfg)
 
+    def _stabilize_limbs(self, world: np.ndarray, now_t: float) -> np.ndarray:
+        """Clamp implausible bone-length stretches and single-frame limb teleports on occlusion."""
+        h_u = float(self.user_height_m or 1.75)
+        # (parent_idx, child_idx, nominal_ratio, min_scale, max_scale, follow_indices)
+        bones = (
+            (11, 13, 0.245, 0.55, 1.45, ()),          # l_hip -> l_knee
+            (12, 14, 0.245, 0.55, 1.45, ()),          # r_hip -> r_knee
+            (13, 15, 0.245, 0.55, 1.45, (20, 22)),    # l_knee -> l_ankle (+ toes/heel)
+            (14, 16, 0.245, 0.55, 1.45, (17, 19)),    # r_knee -> r_ankle (+ toes/heel)
+            (5, 7, 0.185, 0.50, 1.50, ()),            # l_shoulder -> l_elbow
+            (6, 8, 0.185, 0.50, 1.50, ()),            # r_shoulder -> r_elbow
+            (7, 9, 0.155, 0.50, 1.50, ()),            # l_elbow -> l_wrist
+            (8, 10, 0.155, 0.50, 1.50, ()),           # r_elbow -> r_wrist
+        )
+        for p_idx, c_idx, ratio, s_min, s_max, followers in bones:
+            p_pt = world[p_idx]
+            c_pt = world[c_idx]
+            if np.linalg.norm(p_pt) < 1e-4 or np.linalg.norm(c_pt) < 1e-4:
+                continue
+            vec = c_pt - p_pt
+            d = float(np.linalg.norm(vec))
+            nom = ratio * h_u
+            lo, hi = nom * s_min, nom * s_max
+            if 1e-4 < d < lo or d > hi:
+                target_d = lo if d < lo else hi
+                new_c = p_pt + (vec / d) * target_d
+                delta_c = new_c - c_pt
+                world[c_idx] = new_c
+                for f_idx in followers:
+                    if np.linalg.norm(world[f_idx]) > 1e-4:
+                        world[f_idx] += delta_c
+
+        if self._prev_world is not None and 0.0 <= (now_t - self._prev_world_t) < 0.25:
+            dt = max(now_t - self._prev_world_t, 1.0 / 60.0)
+            max_step = max(0.28, 6.5 * dt)
+            limb_joints = (
+                (7, ()), (8, ()), (9, ()), (10, ()),
+                (13, ()), (14, ()),
+                (15, (20, 22)), (16, (17, 19)),
+            )
+            for j_idx, followers in limb_joints:
+                diff = world[j_idx] - self._prev_world[j_idx]
+                dist = float(np.linalg.norm(diff))
+                if dist > max_step:
+                    clamped = self._prev_world[j_idx] + (diff / dist) * max_step
+                    shift = clamped - world[j_idx]
+                    world[j_idx] = clamped
+                    for f_idx in followers:
+                        if np.linalg.norm(world[f_idx]) > 1e-4:
+                            world[f_idx] += shift
+
+        self._prev_world = world.copy()
+        self._prev_world_t = now_t
+        return world
+
     def solve_obs(self, obs: Observation) -> list:
         j3d = obs.world_pts
         if j3d is None or np.size(j3d) == 0:
@@ -218,6 +277,7 @@ class MeshSolver(SolverStrategy):
             world = world @ R_cam.T
 
         world[:, 1] += (self.camera_height_m or 0.0) + self.hip_y_offset
+        world = self._stabilize_limbs(world, time.monotonic())
         self.last_metric = world
         self.last_obs = obs
         self._last_frame_w = obs.frame_w

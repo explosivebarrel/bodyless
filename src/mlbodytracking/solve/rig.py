@@ -43,7 +43,8 @@ class Bone:
                        preferred_forward: Optional[np.ndarray] = None,
                        lateral_hint: Optional[np.ndarray] = None,
                        horizontal: Optional[bool] = None,
-                       keep_direction: bool = False) -> "Bone":
+                       keep_direction: bool = False,
+                       reverse_direction: bool = False) -> "Bone":
         start = np.asarray(start, dtype=float)
         end = np.asarray(end, dtype=float)
         delta = end - start
@@ -60,6 +61,8 @@ class Bone:
             # Longitudinal bone axis (cranial: pointing up along the body)
             if length < 1e-4:
                 y = np.array([0.0, 1.0, 0.0])
+            elif reverse_direction:
+                y = -delta / length
             else:
                 y = delta / length if (keep_direction or delta[1] >= 0) else -delta / length
             y = _unit(y)
@@ -400,24 +403,29 @@ def build_skeleton_from_world(world: np.ndarray) -> Skeleton3D:
         ankle_pt = pts[f"{side}_ankle"]
         toe_pt = pts[f"{side}_toe"]
 
-        # Knee forward direction from leg bend plane
+        # Knee forward direction from leg bend plane with smooth blend near straight leg
+        # so small tracking noise around 2-3 cm never snaps knee_fwd sideways.
         v_leg = _unit(hip_pt - ankle_pt)
         bend_vec = knee_pt - (ankle_pt + (v_leg @ (knee_pt - ankle_pt)) * v_leg)
         bend_dist = float(np.linalg.norm(bend_vec))
-        if bend_dist > 0.025:
-            knee_fwd = _unit(bend_vec)
-            if knee_fwd @ body_fwd < 0:
-                knee_fwd = -knee_fwd
+        if bend_dist > 1e-4:
+            raw_knee_fwd = _unit(bend_vec)
+            if raw_knee_fwd @ body_fwd < 0:
+                raw_knee_fwd = -raw_knee_fwd
+            w_bend = min(1.0, bend_dist / 0.10)
+            knee_fwd = _unit(w_bend * raw_knee_fwd + (1.0 - w_bend) * body_fwd)
         else:
             knee_fwd = body_fwd
 
-        # Thigh: Hip -> Knee
+        # Thigh: Hip -> Knee (cranial up is always knee -> hip = -delta)
         bones[f"{side}_thigh"] = Bone.from_endpoints(
-            f"{side}_thigh", hip_pt, knee_pt, preferred_forward=knee_fwd, lateral_hint=lateral_right, horizontal=False)
+            f"{side}_thigh", hip_pt, knee_pt, preferred_forward=knee_fwd,
+            lateral_hint=lateral_right, horizontal=False, reverse_direction=True)
 
-        # Shin: Knee -> Ankle
+        # Shin: Knee -> Ankle (cranial up is always ankle -> knee = -delta)
         bones[f"{side}_shin"] = Bone.from_endpoints(
-            f"{side}_shin", knee_pt, ankle_pt, preferred_forward=knee_fwd, lateral_hint=lateral_right, horizontal=False)
+            f"{side}_shin", knee_pt, ankle_pt, preferred_forward=knee_fwd,
+            lateral_hint=lateral_right, horizontal=False, reverse_direction=True)
 
         # Foot: Ankle -> Toe (always horizontal anatomical basis)
         bones[f"{side}_foot"] = Bone.from_endpoints(
@@ -431,9 +439,11 @@ def build_skeleton_from_world(world: np.ndarray) -> Skeleton3D:
         wri_pt = pts[f"{side}_wrist"]
         if np.linalg.norm(elb_pt - sh_pt) > 0.05:
             bones[f"{side}_upper_arm"] = Bone.from_endpoints(
-                f"{side}_upper_arm", sh_pt, elb_pt, preferred_forward=body_fwd, lateral_hint=lateral_right)
+                f"{side}_upper_arm", sh_pt, elb_pt, preferred_forward=body_fwd,
+                lateral_hint=lateral_right, horizontal=False, reverse_direction=True)
         if np.linalg.norm(wri_pt - elb_pt) > 0.05:
             bones[f"{side}_forearm"] = Bone.from_endpoints(
-                f"{side}_forearm", elb_pt, wri_pt, preferred_forward=body_fwd, lateral_hint=lateral_right)
+                f"{side}_forearm", elb_pt, wri_pt, preferred_forward=body_fwd,
+                lateral_hint=lateral_right, horizontal=False, reverse_direction=True)
 
     return Skeleton3D(joints=pts, bones=bones)

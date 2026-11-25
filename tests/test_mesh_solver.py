@@ -241,3 +241,28 @@ def test_yaw_offset_rotates_quats_in_degrees():
     restored = {t.name: t for t in undo_yaw(list(t45.values()), 45.0, True, True)}
     diff = R.from_quat(restored["hip"].quat_xyzw) * R.from_quat(t0["hip"].quat_xyzw).inv()
     assert np.linalg.norm(diff.as_rotvec()) < 1e-5
+
+
+def test_mesh_solver_clamps_bone_stretch_and_limb_teleport():
+    from mlbodytracking.solve.contracts import Observation
+    from mlbodytracking.solve.mesh_solver import MeshSolver
+
+    wp = np.zeros((133, 3), dtype=float)
+    wp[5] = [0.2, -0.4, 2.5]; wp[6] = [-0.2, -0.4, 2.5]
+    wp[11] = [0.1, 0.1, 2.5]; wp[12] = [-0.1, 0.1, 2.5]
+    wp[13] = [0.1, 0.52, 2.5]; wp[14] = [-0.1, 0.52, 2.5]
+    wp[15] = [0.1, 0.94, 2.5]; wp[16] = [-0.1, 0.94, 2.5]
+
+    solver = MeshSolver(user_height_m=1.75, ground_constraint=False)
+    solver.solve_obs(Observation(world_pts=wp.copy(), frame_w=1280, frame_h=720))
+
+    # Next frame: occlude right knee/ankle -> 1.5 m stretch + teleport
+    wp2 = wp.copy()
+    wp2[14] = [-0.1, 1.80, 3.8]
+    wp2[16] = [-0.1, 2.30, 3.8]
+    solver.solve_obs(Observation(world_pts=wp2, frame_w=1280, frame_h=720))
+
+    thigh_len = float(np.linalg.norm(solver.last_metric[14] - solver.last_metric[12]))
+    # Nominal thigh = 0.245 * 1.75 = 0.429m; clamped <= 1.45x (~0.622m) and step <= 0.28m
+    assert thigh_len <= 0.65, thigh_len
+    assert float(np.linalg.norm(solver.last_metric[14] - wp[14] * np.array([1, -1, 1]))) < 0.35

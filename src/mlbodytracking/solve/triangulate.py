@@ -182,7 +182,7 @@ def _solve_n_rays(origins: list[np.ndarray], dirs: list[np.ndarray], weights: li
 def triangulate_multiview(
     views: list[dict[str, Any]],
     score_thr: float = 0.25,
-    max_reproj_px: float = 45.0,
+    max_reproj_px: float = 28.0,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
     """Triangulate N 2D keypoints from M >= 2 calibrated views into Camera 0 OpenCV 3D space.
 

@@ -349,3 +349,19 @@ def test_spine_no_180deg_flip_when_lying_or_all_fours():
     spine_fours = skel_fours.bones["spine"]
     # Chest anterior (+axis_z) must face DOWN (-Y), not +Y
     assert spine_fours.axis_z[1] < -0.8
+
+
+def test_thigh_basis_no_flip_when_raised_above_hip():
+    """Raising the knee above the hip (high kick) must keep axis_y pointing knee -> hip."""
+    world = np.zeros((133, 3))
+    world[5] = [0.2, 1.45, 2.5]; world[6] = [-0.2, 1.45, 2.5]
+    world[11] = [0.1, 0.95, 2.5]; world[12] = [-0.1, 0.95, 2.5]
+    # Right knee raised above hip (+0.20m) and forward (-0.35m)
+    world[13] = [0.1, 0.55, 2.5]; world[14] = [-0.1, 1.15, 2.15]
+    world[15] = [0.1, 0.15, 2.5]; world[16] = [-0.1, 0.90, 2.00]
+
+    skel = build_skeleton_from_world(world)
+    r_thigh = skel.bones["r_thigh"]
+    # Expected cranial up is (hip - knee); dot with axis_y must be positive (no 180 flip)
+    expected_up = world[12] - world[14]
+    assert float(np.dot(r_thigh.axis_y, expected_up)) > 0.0
