@@ -78,7 +78,7 @@ def main() -> None:
                         fov_deg=config.solve.fov_deg,
                         fit=config.pose.ihmr_fit,
                         det_model_path=config.pose.det_model_path,
-                        det_frequency=config.pose.det_frequency,
+                        det_frequency=max(150, int(config.pose.det_interval_s * 30)),
                         det_precision=config.pose.det_precision,
                         det_cadence_mode=config.pose.det_cadence_mode,
                         det_interval_s=config.pose.det_interval_s,

@@ -128,7 +128,7 @@ class PoseConfig:
     # (~40 ms, walking noise halves). Model size fixed to medium.
     ihmr_fit: int = 1
     device: str = "cuda:0"        # onnxruntime execution device (cuda:0, cuda:1, etc.)
-    det_frequency: int = 4        # run person detector every N frames
+    det_frequency: int = 15       # run person detector every N frames (RTMW3D; auto-resets on loss)
     det_precision: str = "fp16"       # fp16 | fp32 (for yolox detector)
     det_cadence_mode: str = "periodic" # periodic | loss_only
     det_interval_s: float = 2.0       # check cadence in seconds when periodic

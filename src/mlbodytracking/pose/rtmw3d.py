@@ -326,6 +326,9 @@ class RTMW3D:
         self._since_infer = 0
 
         detected = keypoints is not None and len(keypoints) > 0
+        if not detected and hasattr(self.tracker, "frame_cnt"):
+            # Re-run detector immediately on next frame when person is lost
+            self.tracker.frame_cnt = 0
         stats = {
             "infer_ms": round(infer_ms, 1),
             "detected": bool(detected),
@@ -407,10 +410,15 @@ class PoseWorker:
                     annotated, stats, raw = self.estimator.process(frame, draw=draw, slot=0)
                     ann_sec = None
                     raw1 = None
+                    sec_stats = None
                     if sec_frame is not None:
-                        ann_sec, _, raw1 = self.estimator.process(sec_frame, draw=draw, slot=1)
+                        ann_sec, sec_stats, raw1 = self.estimator.process(sec_frame, draw=draw, slot=1)
                     elif draw and sec_preview is not None:
-                        ann_sec, _, _ = self.estimator.process(sec_preview, draw=True, slot=1)
+                        ann_sec, sec_stats, _ = self.estimator.process(sec_preview, draw=True, slot=1)
+                    if sec_stats:
+                        for k in ("infer_ms", "pose_ms", "det_ms"):
+                            if k in sec_stats and sec_stats[k] is not None:
+                                stats[k] = round(float(stats.get(k) or 0.0) + float(sec_stats[k]), 1)
                 stats["queue_ms"] = round(max(queue_ms, 0.0), 1)
                 # frame_ts = when the source decoded this frame (wall clock):
                 # the frame hook measures end-to-end latency against it
