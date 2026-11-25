@@ -257,9 +257,9 @@ class MeshSolver(SolverStrategy):
                 rel = pos - hip
                 rel_rot = np.array([c * rel[0] + s * rel[2], rel[1],
                                     -s * rel[0] + c * rel[2]])
-                hip_rel_x = hip[0]
+                hip_rel_x = hip[0] - self.anchor_x_m
                 hip_rel_z = hip[2] - anchor_z
-                hip_rot_x = c * hip_rel_x + s * hip_rel_z
+                hip_rot_x = c * hip_rel_x + s * hip_rel_z + self.anchor_x_m
                 hip_rot_z = -s * hip_rel_x + c * hip_rel_z + anchor_z
                 hip_rot = np.array([hip_rot_x, hip[1], hip_rot_z])
                 pos = hip_rot if absolute else hip_rot + rel_rot
