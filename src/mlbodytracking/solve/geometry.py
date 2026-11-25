@@ -90,6 +90,7 @@ def draw_floor_geometry(img: np.ndarray | None, solver,
     ov = apply_overlay(None, overlay)
     h_cam = getattr(solver, "camera_height_m", None)
     anchor = getattr(solver, "hip_depth_m", None)
+    ax = float(getattr(solver, "anchor_x_m", 0.0) or 0.0)
     if not h_cam or not anchor or anchor <= 0.2:
         return img
 
@@ -99,10 +100,10 @@ def draw_floor_geometry(img: np.ndarray | None, solver,
     pitch = getattr(solver, "camera_pitch_deg", 0.0) or 0.0
     roll = getattr(solver, "camera_roll_deg", 0.0) or 0.0
 
-    def floor_pt(d: float, x: float = 0.0) -> tuple[int, int] | None:
+    def floor_pt(d: float, x: float = ax) -> tuple[int, int] | None:
         return world_to_pixel(x, -h_cam, d, fw, fh, fx, fx, pitch, roll)
 
-    va = floor_pt(anchor)
+    va = floor_pt(anchor, ax)
     if va is None or not (0 <= va[1] < fh):
         return img
 
@@ -117,9 +118,9 @@ def draw_floor_geometry(img: np.ndarray | None, solver,
         yaw_rad = math.radians(float(getattr(solver, "yaw_offset_deg", 0.0) or 0.0))
         c_y, s_y = math.cos(yaw_rad), math.sin(yaw_rad)
         f_len = size_m * 2
-        vf = floor_pt(anchor + c_y * f_len, x=-s_y * f_len)
-        vr = floor_pt(anchor + s_y * size_m, x=c_y * size_m)
-        up = world_to_pixel(0, -h_cam + size_m, anchor, fw, fh, fx, fx, pitch, roll)
+        vf = floor_pt(anchor + c_y * f_len, x=ax - s_y * f_len)
+        vr = floor_pt(anchor + s_y * size_m, x=ax + c_y * size_m)
+        up = world_to_pixel(ax, -h_cam + size_m, anchor, fw, fh, fx, fx, pitch, roll)
         w = f_w + 1
         if vf:
             cv2.arrowedLine(img, va, vf, a_color, w, cv2.LINE_AA, tipLength=0.12)
@@ -131,19 +132,19 @@ def draw_floor_geometry(img: np.ndarray | None, solver,
         # circle ON the floor plane: sample the world circle and project
         n = 28
         pts = [floor_pt(anchor + size_m * math.sin(t),
-                        x=size_m * math.cos(t))
+                        x=ax + size_m * math.cos(t))
                for t in (2 * math.pi * i / n for i in range(n))]
         if all(pts):
             cv2.polylines(img, [np.array(pts, dtype=np.int32)], True,
                           a_color, f_w + 1, cv2.LINE_AA)
 
-    pr = floor_pt(anchor, x=size_m)
+    pr = floor_pt(anchor, x=ax + size_m)
     rad = max(8, int(math.hypot(pr[0] - va[0], pr[1] - va[1]))) if pr else 12
     cv2.putText(img, "anchor", (va[0] + rad + 4, va[1] + 4),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.45, a_color, 1, cv2.LINE_AA)
 
     # dashed floor line: camera ground point -> anchor
-    v0 = floor_pt(0.15)
+    v0 = floor_pt(0.15, 0.0)
     cx = fw / 2.0
     y0 = fh - 1 if v0 is None else min(v0[1], fh - 1)
     dashed_line(img, (int(round(cx)), int(round(y0))), va, f_color, f_w,

@@ -42,7 +42,8 @@ class Bone:
     def from_endpoints(cls, name: str, start: np.ndarray, end: np.ndarray,
                        preferred_forward: Optional[np.ndarray] = None,
                        lateral_hint: Optional[np.ndarray] = None,
-                       horizontal: Optional[bool] = None) -> "Bone":
+                       horizontal: Optional[bool] = None,
+                       keep_direction: bool = False) -> "Bone":
         start = np.asarray(start, dtype=float)
         end = np.asarray(end, dtype=float)
         delta = end - start
@@ -60,7 +61,7 @@ class Bone:
             if length < 1e-4:
                 y = np.array([0.0, 1.0, 0.0])
             else:
-                y = -delta / length if delta[1] < 0 else delta / length
+                y = delta / length if (keep_direction or delta[1] >= 0) else -delta / length
             y = _unit(y)
 
             # Forward axis (z): Gram-Schmidt projection of preferred_forward
@@ -388,9 +389,9 @@ def build_skeleton_from_world(world: np.ndarray) -> Skeleton3D:
 
     bones: Dict[str, Bone] = {}
 
-    # 1. Spine: Pelvis -> Neck
+    # 1. Spine: Pelvis -> Neck (keep_direction=True prevents 180 deg flip when lying down / on all fours)
     bones["spine"] = Bone.from_endpoints("spine", pelvis, neck, preferred_forward=body_fwd,
-                                         lateral_hint=lateral_right)
+                                         lateral_hint=lateral_right, keep_direction=True)
 
     # 2. Legs
     for side in ("r", "l"):

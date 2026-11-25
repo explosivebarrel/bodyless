@@ -105,7 +105,7 @@ async def calib_reset(request: Request):
 
 
 @router.post("/api/calib/fov")
-async def calib_fov(request: Request, distance_m: float = 0.0):
+async def calib_fov(request: Request, distance_m: float = 0.0, slot: int = 0):
     """FOV from the anchor point: user stands at a KNOWN distance,
     the torso pixel height pins the focal length (zoom-independent)."""
     solver = get_solver(request.app.state)
@@ -114,17 +114,130 @@ async def calib_fov(request: Request, distance_m: float = 0.0):
         return no_solver_response()
     if not (0.5 <= distance_m <= 10.0):
         return JSONResponse({"error": "distance_m 0.5..10 required"}, status_code=400)
-    res = solver.calibrate_fov(float(distance_m))
-    if "error" in res:
-        return JSONResponse(res, status_code=409)
-    if cfg_app is not None:
-        cfg_app.solve.fov_deg = solver.fov_deg
-        cfg_app.save()
+    if slot == 0:
+        res = solver.calibrate_fov(float(distance_m))
+        if "error" in res:
+            return JSONResponse(res, status_code=409)
+        if cfg_app is not None:
+            cfg_app.solve.fov_deg = solver.fov_deg
+            w = int(getattr(solver, "last_frame_w", None) or cfg_app.camera.width)
+            h = int(getattr(solver, "last_frame_h", None) or cfg_app.camera.height)
+            cfg_app.solve.fov_profiles[f"slot0:{w}x{h}"] = float(solver.fov_deg)
+            cfg_app.save()
+        pw = getattr(request.app.state, "pose_worker", None)
+        est = getattr(pw, "estimator", None) if pw is not None else None
+        if est is not None and hasattr(est, "fov_deg") and cfg_app is not None:
+            est.fov_deg = cfg_app.solve.fov_deg
+        return res
+
+    # Secondary/extra camera slot FOV calibration
+    runtime = getattr(request.app.state, "runtime", None)
+    multi_hub = runtime.get("multi_hub") if runtime else None
+    src = multi_hub.get_slot(slot) if multi_hub is not None else None
+    if src is None:
+        return JSONResponse({"error": f"camera slot {slot} not active"}, status_code=409)
+    frame, _ = src.latest()
+    if frame is None:
+        return JSONResponse({"error": f"no frame yet from camera slot {slot}"}, status_code=409)
     pw = getattr(request.app.state, "pose_worker", None)
     est = getattr(pw, "estimator", None) if pw is not None else None
-    if est is not None and hasattr(est, "fov_deg") and cfg_app is not None:
-        est.fov_deg = cfg_app.solve.fov_deg
+    if est is None:
+        return JSONResponse({"error": "pose estimator not active"}, status_code=503)
+    _, _, obs = est.process(frame, draw=False, slot=slot)
+    if obs is None or obs.k2d is None:
+        return JSONResponse({"error": f"no person detected on camera slot {slot}"}, status_code=409)
+    from mlbodytracking.solve.calib import calibrate_fov_geom
+    fh, fw = frame.shape[:2]
+    sc = (
+        cfg_app.secondary_camera
+        if (cfg_app is not None and slot == 1)
+        else (cfg_app.extra_cameras[slot - 2] if (cfg_app is not None and 0 <= slot - 2 < len(cfg_app.extra_cameras)) else None)
+    )
+    res = calibrate_fov_geom(
+        k2d=obs.k2d,
+        frame_w=fw,
+        frame_h=fh,
+        anchor_dist_m=float(distance_m),
+        user_height_m=float(solver.user_height_m),
+        cam_height_m=float(sc.height_m if sc is not None else solver.camera_height_m),
+        cam_pitch_deg=float(sc.pitch_deg if sc is not None else 0.0),
+    )
+    if "error" in res:
+        return JSONResponse(res, status_code=409)
+    if sc is not None and cfg_app is not None:
+        sc.fov_deg = float(res["fov_deg"])
+        cfg_app.solve.fov_profiles[f"slot{slot}:{fw}x{fh}"] = float(res["fov_deg"])
+        cfg_app.save()
     return res
+
+
+@router.post("/api/calib/anchor_auto")
+async def calib_anchor_auto(request: Request):
+    """Compute optimal 3D floor anchor (anchor_x_m, hip_depth_m) from calibrated cameras."""
+    import numpy as np
+    solver = get_solver(request.app.state)
+    cfg_app = get_config(request.app.state)
+    runtime = getattr(request.app.state, "runtime", None)
+    if solver is None or cfg_app is None:
+        return no_solver_response()
+
+    # Cam 0 in floor world frame (X right, Y up, Z fwd)
+    h0 = float(solver.camera_height_m or 1.2)
+    p0 = math.radians(float(solver.camera_pitch_deg or 0.0))
+    r0 = math.radians(float(solver.camera_roll_deg or 0.0))
+    cr, sr = math.cos(r0), math.sin(r0)
+    cp, sp = math.cos(p0), math.sin(p0)
+    right0 = np.array([cr, sr * cp, sr * sp])
+    up0 = np.array([-sr, cr * cp, cr * sp])
+    fwd0 = np.array([0.0, -sp, cp])
+    cam0_pos = np.array([0.0, h0, 0.0])
+
+    # Collect (origin_xz, dir_xz) on the horizontal plane (or ray intersection near y=0.5)
+    rays = [(cam0_pos, fwd0)]
+    ext = runtime.get("triangulate_extrinsics") if runtime else None
+    if ext is not None and len(ext) >= 2:
+        R_1to0, t_1to0 = ext[0], ext[1]
+        t_cv = np.asarray(t_1to0, dtype=float).ravel()
+        f_cv = np.asarray(R_1to0[:, 2], dtype=float).ravel()
+        cam1_pos = cam0_pos + t_cv[0] * right0 - t_cv[1] * up0 + t_cv[2] * fwd0
+        fwd1 = f_cv[0] * right0 - f_cv[1] * up0 + f_cv[2] * fwd0
+        rays.append((cam1_pos, fwd1 / max(1e-6, float(np.linalg.norm(fwd1)))))
+
+    if len(rays) >= 2:
+        # Closest point in XZ to all 2D ray lines
+        A = np.zeros((2, 2), dtype=float)
+        b = np.zeros(2, dtype=float)
+        for o, d in rays:
+            d2 = np.array([d[0], d[2]], dtype=float)
+            nrm = float(np.linalg.norm(d2))
+            if nrm < 1e-4:
+                continue
+            d2 /= nrm
+            P = np.eye(2) - np.outer(d2, d2)
+            o2 = np.array([o[0], o[2]], dtype=float)
+            A += P
+            b += P @ o2
+        if np.linalg.cond(A) < 1e4:
+            xz = np.linalg.solve(A, b)
+            ax, az = float(xz[0]), float(xz[1])
+        else:
+            ax, az = 0.0, float(solver.hip_depth_m or 2.5)
+    else:
+        # Single camera: intersect ray with waist plane y=0.8m (or floor y=0)
+        dy = float(fwd0[1])
+        t_hit = (0.8 - h0) / dy if dy < -0.05 else 2.5
+        t_hit = max(0.8, min(5.0, t_hit))
+        ax = 0.0
+        az = float(fwd0[2] * t_hit)
+
+    ax = round(float(max(-4.0, min(4.0, ax))), 2)
+    az = round(float(max(0.5, min(6.0, az))), 2)
+    cfg_app.solve.anchor_x_m = ax
+    cfg_app.solve.hip_depth_m = az
+    solver.anchor_x_m = ax
+    solver.hip_depth_m = az
+    cfg_app.save()
+    return {"anchor_x_m": ax, "hip_depth_m": az}
 
 
 @router.get("/api/calib/aruco_marker.png")
@@ -442,6 +555,12 @@ async def config_cameras(request: Request):
             if w > 0 and h > 0:
                 cfg_app.camera.width = w
                 cfg_app.camera.height = h
+                prof_key = f"slot0:{w}x{h}"
+                if "fov_deg" not in body and prof_key in getattr(cfg_app.solve, "fov_profiles", {}):
+                    restored = float(cfg_app.solve.fov_profiles[prof_key])
+                    cfg_app.solve.fov_deg = restored
+                    if solver is not None:
+                        solver.fov_deg = restored
                 if not need_switch:
                     camera.apply_resolution(w, h)
         if "rotate_deg" in body:
@@ -476,6 +595,8 @@ async def config_cameras(request: Request):
             cfg_app.solve.fov_deg = fov
             if solver is not None:
                 solver.fov_deg = fov
+            prof_key = f"slot0:{cfg_app.camera.width}x{cfg_app.camera.height}"
+            cfg_app.solve.fov_profiles[prof_key] = fov
         if need_switch:
             cfg_app.source.type = "opencv"
             camera.switch(build_source(cfg_app))
@@ -496,6 +617,11 @@ async def config_cameras(request: Request):
             if k in ("index", "width", "height", "fps", "fourcc"):
                 reopen = True
             setattr(sc, k, body[k])
+    prof_key = f"slot{slot}:{int(sc.width)}x{int(sc.height)}"
+    if "fov_deg" in body:
+        cfg_app.solve.fov_profiles[prof_key] = float(sc.fov_deg)
+    elif ("width" in body or "height" in body) and prof_key in getattr(cfg_app.solve, "fov_profiles", {}):
+        sc.fov_deg = float(cfg_app.solve.fov_profiles[prof_key])
     cfg_app.save()
     if multi_hub is not None:
         src = multi_hub.get_slot(slot)
@@ -634,6 +760,8 @@ async def camera_geometry(request: Request):
         "camera_pitch_deg": (-90.0, 90.0),
         "camera_roll_deg": (-90.0, 90.0),
         "hip_depth_m": (0.5, 8.0),
+        "anchor_x_m": (-4.0, 4.0),
+        "floor_min_y_m": (-0.2, 0.3),
         "dz_gain": (0.5, 4.0),
         "leg_dz_gain": (0.0, 2.0),
         "leg_dz_max_m": (0.05, 1.0),
@@ -669,6 +797,19 @@ async def camera_geometry(request: Request):
             setattr(cfg, k, v)
             setattr(s, k, v)
             applied[k] = v
+    if "hip_y_offset_m" in body and body["hip_y_offset_m"] is not None:
+        try:
+            hy = float(min(0.5, max(-0.5, float(body["hip_y_offset_m"]))))
+            cfg.hip_y_offset_m = hy
+            s.hip_y_offset = hy
+            applied["hip_y_offset_m"] = hy
+        except (TypeError, ValueError):
+            pass
+    if "floor_clamp" in body:
+        fc = bool(body["floor_clamp"])
+        cfg.floor_clamp = fc
+        s.floor_clamp = fc
+        applied["floor_clamp"] = fc
     if body.get("depth_mode") in ("body_size", "ground", "fixed"):
         cfg.depth_mode = body["depth_mode"]
         s.depth_mode = body["depth_mode"]

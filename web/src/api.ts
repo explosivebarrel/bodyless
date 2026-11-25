@@ -175,6 +175,10 @@ export interface SolveStatus {
   hip_height_m?: number;
   hip_height_auto?: boolean;
   hip_depth_m?: number;
+  anchor_x_m?: number;
+  hip_y_offset_m?: number;
+  floor_clamp?: boolean;
+  floor_min_y_m?: number;
   dz_gain?: number;
   leg_dz_gain?: number;
   leg_dz_max_m?: number;
@@ -568,9 +572,11 @@ export const api = {
       "/api/config/model", patch),
   cameraGeometry: (patch: Record<string, unknown>) =>
     postJson<{ applied: Record<string, unknown> }>("/api/config/camera-geometry", patch),
-  calibFov: (distance: number) =>
+  calibFov: (distance: number, slot = 0) =>
     post<{ fov_deg?: number; spread_deg?: number; error?: string }>(
-      `/api/calib/fov?distance_m=${distance}`),
+      `/api/calib/fov?distance_m=${distance}&slot=${slot}`),
+  calibAnchorAuto: () =>
+    post<{ anchor_x_m: number; hip_depth_m: number }>("/api/calib/anchor_auto"),
   phoneTilt: () =>
     get<{ serial: string; gravity: [number, number, number]; pitch_deg_est: number; roll_deg_est: number | null; note?: string }>("/api/source/phone-tilt"),
   steamvrCalibrate: () =>

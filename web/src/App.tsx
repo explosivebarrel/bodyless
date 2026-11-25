@@ -189,6 +189,7 @@ export default function App() {
               trackers={trackers}
               skeleton={status?.skeleton ?? null}
               anchorM={solve?.hip_depth_m}
+              anchorX={solve?.anchor_x_m}
               camHeight={solve?.camera_height_m}
               hipHeight={solve?.hip_height_m}
               camPitch={solve?.camera_pitch_deg}
@@ -221,6 +222,9 @@ export default function App() {
           hipHeight={solve?.hip_height_m}
           hipHeightAuto={solve?.hip_height_auto}
           anchorM={solve?.hip_depth_m}
+          anchorX={solve?.anchor_x_m}
+          hipYOffsetM={solve?.hip_y_offset_m}
+          floorClamp={solve?.floor_clamp}
           dzGain={solve?.dz_gain}
           legDzGain={solve?.leg_dz_gain}
           legDzMax={solve?.leg_dz_max_m}

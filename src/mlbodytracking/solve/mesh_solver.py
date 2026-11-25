@@ -60,7 +60,10 @@ class MeshSolver(SolverStrategy):
         self.camera_roll_deg: float | None = None
         self.hip_height_m = None
         self.hip_depth_m: float | None = None
+        self.anchor_x_m: float = 0.0
         self.anchor_relative: bool = False
+        self.floor_clamp: bool = False
+        self.floor_min_y_m: float = 0.02
         self._ground = FootGroundConstraint()
         self.last_metric: np.ndarray | None = None
         # FOV calibration inputs: the regressor's pelvis depth scales
@@ -82,6 +85,9 @@ class MeshSolver(SolverStrategy):
                 rig_config=rig_cfg)
         s.segments_m = dict(getattr(anthro, "segments_m", {}) or {})
         s.anchor_relative = getattr(cfg_solve, "anchor_relative", False)
+        s.anchor_x_m = float(getattr(cfg_solve, "anchor_x_m", 0.0))
+        s.floor_clamp = bool(getattr(cfg_solve, "floor_clamp", False))
+        s.floor_min_y_m = float(getattr(cfg_solve, "floor_min_y_m", 0.02))
         s.apply_camera_geometry(cfg_solve)
         return s
 
@@ -179,7 +185,10 @@ class MeshSolver(SolverStrategy):
         self.user_height_m = cfg.user_height_m
         self.fov_deg = cfg.fov_deg
         self.hip_y_offset = getattr(cfg, "hip_y_offset_m", 0.0)
+        self.anchor_x_m = float(getattr(cfg, "anchor_x_m", 0.0))
         self.anchor_relative = getattr(cfg, "anchor_relative", False)
+        self.floor_clamp = bool(getattr(cfg, "floor_clamp", False))
+        self.floor_min_y_m = float(getattr(cfg, "floor_min_y_m", 0.02))
         self.apply_camera_geometry(cfg)
 
     def solve_obs(self, obs: Observation) -> list:
@@ -257,7 +266,7 @@ class MeshSolver(SolverStrategy):
 
             # Anchor-relative offset if enabled
             if self.anchor_relative:
-                pos = np.array([pos[0], pos[1], pos[2] - anchor_z])
+                pos = np.array([pos[0] - self.anchor_x_m, pos[1], pos[2] - anchor_z])
 
             if quat is not None:
                 q = R.from_quat(quat) if len(quat) == 4 else R.from_matrix(np.asarray(quat))
@@ -312,4 +321,8 @@ class MeshSolver(SolverStrategy):
         if self.ground_constraint:
             # mutates the list in place (None return)
             self._ground.apply(out, time.monotonic())
+        if self.floor_clamp:
+            for t in out:
+                if t.position[1] < self.floor_min_y_m:
+                    t.position[1] = self.floor_min_y_m
         return out

@@ -163,7 +163,11 @@ class SolveConfig:
     camera_roll_deg: float = 0.0    # camera rotation about the view axis
     hip_height_m: float | None = None  # hips above the floor; None = derived
     # from the measured leg segment + ankle height (0.039*H), overridable
-    hip_depth_m: float = 2.5        # fixed mode / fallback depth
+    hip_depth_m: float = 2.5        # fixed mode / fallback depth (anchor Z)
+    anchor_x_m: float = 0.0         # horizontal lateral anchor X (for multi-cam center)
+    floor_clamp: bool = False       # clamp all trackers to y >= floor_min_y_m
+    floor_min_y_m: float = 0.02     # min height above floor when floor_clamp=True
+    fov_profiles: dict[str, float] = field(default_factory=dict)  # "slot{N}:{W}x{H}" -> fov_deg
     yaw_offset_deg: float = 0.0
     swap_feet: bool = False
     max_offset_m: float = 1.5       # clamp runaway tracker offsets (extrapolated 2D)

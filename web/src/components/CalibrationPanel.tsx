@@ -19,8 +19,8 @@ const GEOM_LABELS: Record<string, string> = {
 export function CalibrationPanel({
   height, steamvrEnabled, steamvrConnected, steamvrCalibrated,
   scaleM, yawDeg, depthMode, fovDeg, camHeight, pitchDeg, rollDeg,
-  hipHeight, hipHeightAuto, anchorM, dzGain, legDzGain, legDzMax,
-  kinZPrior, kinFlipDeg, cameras,
+  hipHeight, hipHeightAuto, anchorM, anchorX, hipYOffsetM, floorClamp,
+  dzGain, legDzGain, legDzMax, kinZPrior, kinFlipDeg, cameras,
   collapsible = true, defaultOpen = true,
 }: {
   height: number | undefined;
@@ -39,6 +39,9 @@ export function CalibrationPanel({
   hipHeight?: number;
   hipHeightAuto?: boolean;
   anchorM?: number;
+  anchorX?: number;
+  hipYOffsetM?: number;
+  floorClamp?: boolean;
   dzGain?: number;
   legDzGain?: number;
   legDzMax?: number;
@@ -55,6 +58,9 @@ export function CalibrationPanel({
   const [roll, setRoll] = useState("");
   const [hipH, setHipH] = useState("");
   const [anchor, setAnchor] = useState("");
+  const [anchorXIn, setAnchorXIn] = useState("");
+  const [floorOffsetCm, setFloorOffsetCm] = useState("");
+  const [fovSlot, setFovSlot] = useState(0);
   const [dzGainIn, setDzGainIn] = useState("");
   const [legDzGainIn, setLegDzGainIn] = useState("");
   const [legDzMaxIn, setLegDzMaxIn] = useState("");
@@ -102,6 +108,7 @@ export function CalibrationPanel({
       ["camera_roll_deg", roll],
       ["hip_height_m", hipH],
       ["hip_depth_m", anchor],
+      ["anchor_x_m", anchorXIn],
       ["dz_gain", dzGainIn],
       ["leg_dz_gain", legDzGainIn],
       ["leg_dz_max_m", legDzMaxIn],
@@ -112,6 +119,9 @@ export function CalibrationPanel({
       const v = num(input);
       if (v !== null) patch[key] = v;
     }
+    if (floorOffsetCm.trim() !== "" && !isNaN(parseFloat(floorOffsetCm))) {
+      patch["hip_y_offset_m"] = parseFloat(floorOffsetCm) / 100.0;
+    }
     if (Object.keys(patch).length === 0) {
       toast("nothing to apply — fill a field first", "error");
       return;
@@ -121,7 +131,7 @@ export function CalibrationPanel({
         ([k, v]) => `${GEOM_LABELS[k] ?? k} ${v as number}`);
       return `applied: ${parts.join(" · ")}`;
     });
-    setCamH(""); setPitch(""); setRoll(""); setHipH(""); setAnchor("");
+    setCamH(""); setPitch(""); setRoll(""); setHipH(""); setAnchor(""); setAnchorXIn(""); setFloorOffsetCm("");
     setDzGainIn(""); setLegDzGainIn(""); setLegDzMaxIn("");
     setKinZPriorIn(""); setKinFlipIn("");
   };
@@ -132,11 +142,11 @@ export function CalibrationPanel({
       toast("invalid anchor distance", "error");
       return;
     }
-    act(() => api.calibFov(d), (raw) => {
+    act(() => api.calibFov(d, fovSlot), (raw) => {
       const r = raw as { fov_deg?: number; spread_deg?: number; error?: string };
       if (r.error) return r.error;
       const spread = r.spread_deg ?? 0;
-      return `FOV calibrated: ${r.fov_deg}°`
+      return `Cam #${fovSlot} FOV calibrated: ${r.fov_deg}°`
         + (spread > 5 ? ` — spread ${spread}° is wide: stand still, try again`
                       : ` (spread ${spread}°)`);
     });
@@ -354,10 +364,26 @@ export function CalibrationPanel({
             auto
           </button>
         )}
-        <span className="hint">anchor m</span>
+        <span className="hint">anchor X</span>
+        <input className="num" value={anchorXIn}
+               placeholder={anchorX != null ? String(anchorX) : "0"}
+               onChange={(e) => setAnchorXIn(e.target.value)} />
+        <span className="hint">anchor Z</span>
         <input className="num" value={anchor}
                placeholder={anchorM != null ? String(anchorM) : "2.5"}
                onChange={(e) => setAnchor(e.target.value)} />
+        <button
+          className="chip"
+          onClick={() =>
+            act(api.calibAnchorAuto, (raw) => {
+              const r = raw as { anchor_x_m?: number; hip_depth_m?: number };
+              return `Anchor auto-centered: X ${r.anchor_x_m}m, Z ${r.hip_depth_m}m`;
+            })
+          }
+          title="Вычислить 3D-якорь на полу в точке схождения лучей всех откалиброванных камер"
+        >
+          Auto-Center
+        </button>
         <span className="hint">dz gain</span>
         <input className="num" value={dzGainIn}
                placeholder={dzGain != null ? String(dzGain) : "1.0"}
@@ -383,6 +409,29 @@ export function CalibrationPanel({
         <span className="hint">kinematic strategy only</span>
       </div>
       <div className="row">
+        <label className="check" title="Запретить трекерам проваливаться ниже пола (y >= 2см)">
+          <input
+            type="checkbox"
+            checked={floorClamp ?? false}
+            onChange={(e) =>
+              act(
+                () => api.cameraGeometry({ floor_clamp: e.target.checked }),
+                () => `Floor clamp ${e.target.checked ? "ON" : "OFF"}`,
+              )
+            }
+          />
+          Floor clamp (y ≥ 0)
+        </label>
+        <span className="hint">floor offset, cm</span>
+        <input
+          className="num"
+          value={floorOffsetCm}
+          placeholder={hipYOffsetM != null ? String(Math.round(hipYOffsetM * 100)) : "0"}
+          onChange={(e) => setFloorOffsetCm(e.target.value)}
+          title="Сдвиг уровня пола по высоте в см (+ вверх, - вниз)"
+        />
+      </div>
+      <div className="row">
         <button onClick={applyGeometry}>Apply</button>
         <span className="hint">empty fields stay unchanged</span>
       </div>
@@ -401,12 +450,23 @@ export function CalibrationPanel({
       <div className="sep" />
       <div className="section-title">FOV calibration (zoom-proof)</div>
       <div className="row">
+        {cameras && cameras.length > 1 && (
+          <select value={fovSlot} onChange={(e) => setFovSlot(Number(e.target.value))}>
+            {cameras.map((c) => (
+              <option key={c.slot} value={c.slot}>
+                Cam #{c.slot}
+              </option>
+            ))}
+          </select>
+        )}
         <span className="hint">stand at</span>
         <input className="num" value={fovDist} placeholder="2.5"
                onChange={(e) => setFovDist(e.target.value)} />
         <span className="hint">m, face the camera</span>
         <button onClick={calibFov}>Calibrate FOV</button>
-        <span className="hint">current fov {fovDeg ?? "—"}°</span>
+        <span className="hint">
+          current fov {cameras?.find((c) => c.slot === fovSlot)?.fov_deg ?? fovDeg ?? "—"}°
+        </span>
       </div>
       <div className="hint">
         Measures the real focal length from your torso size at a known

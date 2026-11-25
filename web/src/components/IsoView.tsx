@@ -35,12 +35,13 @@ function quatToMat(qx: number, qy: number, qz: number, qw: number) {
  * distance. All geometry comes from the solve block — nulls fall back to
  * defaults instead of poisoning the math with NaN. */
 export function IsoView({
-  trackers, skeleton, anchorM, camHeight, hipHeight, camPitch, camRoll, yawDeg,
+  trackers, skeleton, anchorM, anchorX, camHeight, hipHeight, camPitch, camRoll, yawDeg,
   yawRotates, anchorRelative, overlay, fovDeg, aspect, secondaryCamera, onGear,
 }: {
   trackers: Tracker[];
   skeleton?: SkeletonState | null;
   anchorM?: number | null;
+  anchorX?: number | null;
   camHeight?: number | null;
   hipHeight?: number | null;
   camPitch?: number | null;
@@ -81,6 +82,7 @@ export function IsoView({
   // fresh boot may still report null for a frame or two)
   const CAM = { x: 0, y: camHeight ?? 1.2, z: 0 };
   const ANCHOR_M = anchorM && anchorM > 0.2 ? anchorM : 2.5;
+  const ANCHOR_X = anchorX ?? 0;
   const PITCH = ((camPitch ?? 0) * Math.PI) / 180;
   const ROLL = ((camRoll ?? 0) * Math.PI) / 180;
   // the yaw calibration rotates the OUTPUT positions/orientations (VRChat
@@ -258,7 +260,7 @@ export function IsoView({
     // solid vertical drop from the camera to its ground projection
     ctx.lineWidth = floorW;
     ctx.strokeStyle = floorColor;
-    const fa = proj(0, 0, ANCHOR_M);
+    const fa = proj(ANCHOR_X, 0, ANCHOR_M);
     const fg = proj(0, 0, 0);
     ctx.setLineDash(dashOn > 0 ? [dashOn, dashOff || 1] : []);
     ctx.beginPath(); ctx.moveTo(fg[0], fg[1]); ctx.lineTo(fa[0], fa[1]); ctx.stroke();
@@ -268,9 +270,9 @@ export function IsoView({
       // by -YAW so forward reflects the calibrated "person forward" direction.
       const aLen = ((overlay?.iso_anchor_size_cm ?? 15) / 100) * 2.2;
       const rLen = aLen / 2.2;
-      const dir = proj(-s * aLen, 0, ANCHOR_M + c * aLen);
-      const rgt = proj(c * rLen, 0, ANCHOR_M + s * rLen);
-      const up = proj(0, rLen, ANCHOR_M);
+      const dir = proj(ANCHOR_X - s * aLen, 0, ANCHOR_M + c * aLen);
+      const rgt = proj(ANCHOR_X + c * rLen, 0, ANCHOR_M + s * rLen);
+      const up = proj(ANCHOR_X, rLen, ANCHOR_M);
       ctx.strokeStyle = anchorColor;
       ctx.lineWidth = floorW + 1;
       ctx.beginPath(); ctx.moveTo(fa[0], fa[1]); ctx.lineTo(dir[0], dir[1]); ctx.stroke();
@@ -286,7 +288,7 @@ export function IsoView({
       ctx.beginPath();
       for (let i = 0; i <= n; i++) {
         const t = (2 * Math.PI * i) / n;
-        const [x, y] = proj(rad * Math.cos(t), 0, ANCHOR_M + rad * Math.sin(t));
+        const [x, y] = proj(ANCHOR_X + rad * Math.cos(t), 0, ANCHOR_M + rad * Math.sin(t));
         if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       }
       ctx.stroke();
@@ -487,7 +489,7 @@ export function IsoView({
       ctx.fillStyle = "#ddd";
       ctx.fillText(t.name, x + 8, y + 3);
     }
-  }, [trackers, skeleton, yaw, pitch, zoom, axes, pivotMode, ANCHOR_M, camHeight,
+  }, [trackers, skeleton, yaw, pitch, zoom, axes, pivotMode, ANCHOR_M, ANCHOR_X, camHeight,
       hipHeight, PITCH, ROLL, YAW, yawRotates, overlay, fovDeg, aspect, secondaryCamera, size]);
 
   return (

@@ -126,7 +126,10 @@ class SkeletonSolver:
         self.camera_roll_deg = camera_roll_deg   # rotation about view axis
         self.hip_height_m = hip_height_m       # hips above the floor, standing
         self.hip_depth_m = hip_depth_m         # fallback depth (mode "fixed")
+        self.anchor_x_m = 0.0
         self.anchor_relative = anchor_relative
+        self.floor_clamp = False
+        self.floor_min_y_m = 0.02
         self.yaw_offset_deg = yaw_offset_deg
         self.swap_feet = swap_feet
         self.max_offset_m = max_offset_m       # clamp runaway extrapolation
@@ -229,6 +232,9 @@ class SkeletonSolver:
         self.leg_dz_gain = c.leg_dz_gain
         self.leg_dz_max_m = c.leg_dz_max_m
         self.anchor_relative = getattr(c, "anchor_relative", False)
+        self.anchor_x_m = float(getattr(c, "anchor_x_m", 0.0))
+        self.floor_clamp = bool(getattr(c, "floor_clamp", False))
+        self.floor_min_y_m = float(getattr(c, "floor_min_y_m", 0.02))
         # scale_m is calibration state, NOT applied here: reload must not
         # wipe an in-session scale/yaw calibration
         # keep the vote's anthropometry in sync with the applied config
@@ -577,9 +583,15 @@ class SkeletonSolver:
 
         if self.anchor_relative:
             for t in out:
+                t.position[0] -= self.anchor_x_m
                 t.position[2] -= self.hip_depth_m
 
         if self.ground_constraint:
             self._ground.apply(out, time.monotonic())
+
+        if self.floor_clamp:
+            for t in out:
+                if t.position[1] < self.floor_min_y_m:
+                    t.position[1] = self.floor_min_y_m
 
         return out
