@@ -328,18 +328,22 @@ class InstantHMRDetector:
                 p = preds[0]
                 # camera-centric metric joints (joints_3d_local + cam_trans)
                 j3d_mhr = p.joints_3d_local + p.cam_trans      # (70, 3)
-                j2d = np.asarray(p.joints_2d, dtype=np.float32)
+                j2d_raw = np.asarray(p.joints_2d, dtype=np.float32)
                 # names -> COCO slots; pelvis slot stays zero (MeshSolver
                 # derives the hip from the hips midpoint)
                 j3d = np.zeros((133, 3), dtype=np.float32)
+                j2d = np.zeros((133, 2), dtype=np.float32)
                 names = self._joint_names()
                 for name, slot in MHR_TO_SLOTS.items():
-                    j3d[slot] = j3d_mhr[names[name]]
+                    idx = names[name]
+                    j3d[slot] = j3d_mhr[idx]
+                    if idx < len(j2d_raw):
+                        j2d[slot] = j2d_raw[idx]
                 body_score = float(p.confidence)
 
                 # Smooth keypoint box tracking for subsequent frames
-                if body_score >= self.det_score_thr and j2d is not None and len(j2d) > 0:
-                    self._box_cache = keypoint_box(j2d, w, h)
+                if body_score >= self.det_score_thr and j2d_raw is not None and len(j2d_raw) > 0:
+                    self._box_cache = keypoint_box(j2d_raw, w, h)
                     self._consecutive_misses = 0
                 else:
                     self._consecutive_misses += 1

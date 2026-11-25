@@ -482,7 +482,7 @@ class PoseWorker:
                         from mlbodytracking.solve.triangulate import triangulate_multiview
                         w_pts, valid, tri_stats = triangulate_multiview(views)
                         if tri_stats["triangulated"] >= 8:
-                            if obs.world_pts is not None:
+                            if obs.world_pts is not None and len(obs.world_pts) == len(w_pts) and valid.any():
                                 delta = np.median(w_pts[valid] - obs.world_pts[valid], axis=0)
                                 merged = obs.world_pts.copy() + delta
                                 merged[valid] = w_pts[valid]
