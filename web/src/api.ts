@@ -297,6 +297,14 @@ export interface CaptureDevice {
   label: string;
 }
 
+export interface CameraMode {
+  width: number;
+  height: number;
+  fps: number;
+  formats: string[];
+  label: string;
+}
+
 export interface Status {
   version: string;
   uptime_s: number;
@@ -590,6 +598,8 @@ export const api = {
   reloadConfig: () => post<Record<string, unknown>>("/api/config/reload"),
   anthroMeasure: () => post<{ measuring: boolean; frames_needed: number }>("/api/anthro/measure"),
   sourceDevices: () => get<{ devices: CaptureDevice[] }>("/api/source/devices"),
+  cameraModes: (index: number, name?: string) =>
+    get<{ modes: CameraMode[] }>(`/api/camera/modes?index=${index}${name ? `&name=${encodeURIComponent(name)}` : ""}`),
   sourceSwitch: (patch: Partial<SourceConfigState> & { camera_index?: number }) =>
     postJson<{ current: string; info: SourceInfo }>("/api/source/switch", patch),
   configCameras: (body: Record<string, unknown>) =>

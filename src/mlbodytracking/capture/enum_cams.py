@@ -160,3 +160,68 @@ def list_capture_devices() -> list[dict[str, Any]]:
             out.append({"index": i, "name": f"Camera {i}", "label": f"#{i} Camera {i}"})
         cap.release()
     return out
+
+
+_MODE_CACHE: dict[str, list[dict[str, Any]]] = {}
+
+
+def list_camera_modes(index: int, name: str | None = None) -> list[dict[str, Any]]:
+    """Query supported (width, height, fps, formats) modes for a capture device."""
+    import re
+    import shutil
+    import subprocess
+
+    dev_name = name
+    if not dev_name and os.name == "nt":
+        for d in list_capture_devices():
+            if d["index"] == index:
+                dev_name = d["name"]
+                break
+
+    cache_key = f"{index}:{dev_name or ''}"
+    if cache_key in _MODE_CACHE:
+        return _MODE_CACHE[cache_key]
+
+    modes_map: dict[tuple[int, int, int], set[str]] = {}
+    if os.name == "nt" and dev_name and shutil.which("ffmpeg"):
+        try:
+            proc = subprocess.run(
+                ["ffmpeg", "-hide_banner", "-f", "dshow", "-list_options", "true", "-i", f"video={dev_name}"],
+                capture_output=True,
+                text=True,
+                timeout=4,
+            )
+            txt = (proc.stdout or "") + "\n" + (proc.stderr or "")
+            pat = re.compile(r"(?:pixel_format|vcodec)=([^\s]+).*?max s=(\d+)x(\d+)\s+fps=([0-9.]+)")
+            for m in pat.finditer(txt):
+                fmt, w, h, fps = m.group(1), int(m.group(2)), int(m.group(3)), int(round(float(m.group(4))))
+                if w > 0 and h > 0 and fps > 0:
+                    modes_map.setdefault((w, h, fps), set()).add(fmt)
+        except Exception:
+            pass
+
+    if modes_map:
+        out = [
+            {
+                "width": w,
+                "height": h,
+                "fps": fps,
+                "formats": sorted(fmts),
+                "label": f"{w}×{h} · {fps} fps",
+            }
+            for (w, h, fps), fmts in sorted(
+                modes_map.items(),
+                key=lambda kv: (kv[0][0] * kv[0][1], kv[0][2]),
+                reverse=True,
+            )
+        ]
+    else:
+        out = [
+            {"width": 1920, "height": 1080, "fps": 30, "formats": [], "label": "1920×1080 · 30 fps"},
+            {"width": 1280, "height": 720, "fps": 30, "formats": [], "label": "1280×720 · 30 fps"},
+            {"width": 640, "height": 480, "fps": 30, "formats": [], "label": "640×480 · 30 fps"},
+            {"width": 640, "height": 360, "fps": 30, "formats": [], "label": "640×360 · 30 fps"},
+        ]
+
+    _MODE_CACHE[cache_key] = out
+    return out

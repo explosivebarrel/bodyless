@@ -30,6 +30,14 @@ async def source_devices():
     return {"devices": devs}
 
 
+@router.get("/api/camera/modes")
+async def camera_modes(index: int = 0, name: str | None = None):
+    """List hardware-supported (width, height, fps) modes for a camera."""
+    from mlbodytracking.capture.enum_cams import list_camera_modes
+    modes = await asyncio.to_thread(list_camera_modes, index, name)
+    return {"modes": modes}
+
+
 @router.get("/api/source")
 async def source_get(request: Request):
     camera = get_camera(request.app.state)

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   api,
+  type CameraMode,
   type CameraSlotStatus,
   type CaptureDevice,
   type ResolutionState,
@@ -90,6 +91,20 @@ export function CameraPanel({
   const slotId = currentSlot?.slot ?? 0;
   const isPrimary = slotId === 0;
   const activeType = isPrimary ? (pickedType ?? cam?.kind ?? "opencv") : "opencv";
+
+  const [modes, setModes] = useState<CameraMode[]>([]);
+  useEffect(() => {
+    if (!currentSlot || activeType === "scrcpy") {
+      setModes([]);
+      return;
+    }
+    const dev = devices.find((d) => d.index === currentSlot.index);
+    let cancelled = false;
+    api.cameraModes(currentSlot.index, dev?.name)
+      .then((r) => { if (!cancelled) setModes(r.modes ?? []); })
+      .catch(() => { if (!cancelled) setModes([]); });
+    return () => { cancelled = true; };
+  }, [currentSlot?.index, activeType, devices]);
 
   const deviceLabel = (idx: number) => {
     const found = devices.find((d) => d.index === idx);
@@ -463,7 +478,38 @@ export function CameraPanel({
 
           {activeType !== "scrcpy" && (
             <>
-              <div className="row" style={{ marginTop: 6, gap: 6 }}>
+              <div className="row" style={{ marginTop: 6, gap: 6, flexWrap: "wrap" }}>
+                {modes.length > 0 && (
+                  <>
+                    <span className="hint">mode</span>
+                    <select
+                      value={
+                        currentSlot.size
+                          ? `${currentSlot.size[0]}x${currentSlot.size[1]}@${Math.round(currentSlot.fps || 30)}`
+                          : ""
+                      }
+                      onChange={(e) => {
+                        const m = modes.find((x) => `${x.width}x${x.height}@${x.fps}` === e.target.value);
+                        if (!m) return;
+                        void updateSlot(
+                          slotId,
+                          { width: m.width, height: m.height, fps: m.fps },
+                          `Cam #${slotId} → ${m.label}`,
+                        );
+                      }}
+                      title="Аппаратные режимы (разрешение и max FPS), поддерживаемые камерой"
+                    >
+                      <option value="" disabled>
+                        {currentSlot.size ? `${currentSlot.size[0]}×${currentSlot.size[1]}` : "select mode…"}
+                      </option>
+                      {modes.map((m) => (
+                        <option key={`${m.width}x${m.height}@${m.fps}`} value={`${m.width}x${m.height}@${m.fps}`}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
                 <span className="hint">size</span>
                 <input className="num" value={w} onChange={(e) => setW(e.target.value)} placeholder="1280" />
                 <span>×</span>
