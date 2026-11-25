@@ -146,6 +146,24 @@ class Camera:
         self.height = height
         self._reopen = True
 
+    def apply_capture_settings(
+        self,
+        width: int | None = None,
+        height: int | None = None,
+        fourcc: str | None = None,
+        target_fps: int | None = None,
+    ) -> None:
+        """Update capture format/size/fps and reopen cleanly in the capture thread."""
+        if width is not None and width > 0:
+            self.width = int(width)
+        if height is not None and height > 0:
+            self.height = int(height)
+        if fourcc is not None:
+            self.fourcc = str(fourcc).strip().upper()
+        if target_fps is not None:
+            self.target_fps = int(target_fps) if target_fps else 0
+        self._reopen = True
+
     def actual_size(self) -> tuple[int, int] | None:
         return self._actual
 
@@ -161,16 +179,21 @@ class Camera:
                 self._cap = None
                 self._reopen = False
                 self._actual = None
+                time.sleep(0.05)
             if self._cap is None:
                 if not self._open():
                     time.sleep(self._reconnect_s)
                     continue
             ok, frame = self._cap.read()
-            if not ok:
+            if not ok or frame is None or frame.size == 0:
                 log.warning("camera #%d: read() failed — reopening", self.index)
                 self._cap.release()
                 self._cap = None
                 continue
+            if frame.ndim == 2:
+                frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+            elif frame.ndim == 3 and frame.shape[2] == 2:
+                frame = cv2.cvtColor(frame, cv2.COLOR_YUV2BGR_YUY2)
             rot = self.rotate_deg
             if rot == 90:
                 frame = cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)

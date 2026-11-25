@@ -640,7 +640,10 @@ async def config_cameras(request: Request):
             need_switch = True
         if "fourcc" in body and str(body["fourcc"]) != getattr(cfg_app.camera, "fourcc", "MJPG"):
             cfg_app.camera.fourcc = str(body["fourcc"])
-            need_switch = True
+            if not need_switch and getattr(camera, "kind", "opencv") == "opencv" and hasattr(camera, "apply_capture_settings"):
+                camera.apply_capture_settings(fourcc=cfg_app.camera.fourcc)
+            else:
+                need_switch = True
         if "width" in body and "height" in body:
             w, h = int(body["width"]), int(body["height"])
             if w > 0 and h > 0:
@@ -702,13 +705,16 @@ async def config_cameras(request: Request):
     )
     if sc is None:
         return JSONResponse({"error": f"camera slot {slot} not found"}, status_code=404)
-    reopen = False
+    reopen_same = False
+    switch_new = False
     for k in ("enabled", "index", "width", "height", "dshow", "mirror_input",
               "rotate_deg", "autofocus", "focus", "manual_exposure", "exposure",
               "gain", "fourcc", "fps", "fov_deg", "height_m", "pitch_deg", "roll_deg"):
         if k in body:
-            if k in ("index", "width", "height", "fps", "fourcc"):
-                reopen = True
+            if k in ("index", "enabled"):
+                switch_new = True
+            elif k in ("width", "height", "fps", "fourcc"):
+                reopen_same = True
             val = float(body[k]) if k in ("fov_deg", "height_m", "pitch_deg", "roll_deg", "exposure", "gain", "fps") else body[k]
             setattr(sc, k, val)
     prof_key = f"slot{slot}:{int(sc.width)}x{int(sc.height)}"
@@ -721,9 +727,18 @@ async def config_cameras(request: Request):
     cfg_app.save()
     if multi_hub is not None:
         src = multi_hub.get_slot(slot)
-        if reopen or src is None:
+        if switch_new or src is None:
             multi_hub.set_slot(slot, build_secondary_source(sc))
         else:
+            if reopen_same and hasattr(src, "apply_capture_settings"):
+                src.apply_capture_settings(
+                    width=int(sc.width),
+                    height=int(sc.height),
+                    fourcc=str(getattr(sc, "fourcc", "MJPG")),
+                    target_fps=int(getattr(sc, "fps", 30)),
+                )
+            elif reopen_same:
+                multi_hub.set_slot(slot, build_secondary_source(sc))
             if "rotate_deg" in body and hasattr(src, "rotate_deg"):
                 src.rotate_deg = int(sc.rotate_deg) % 360
             if "mirror_input" in body:

@@ -113,6 +113,10 @@ class SourceHub:
     def apply_resolution(self, width: int, height: int) -> None:
         self._source.apply_resolution(width, height)
 
+    def apply_capture_settings(self, **kwargs) -> None:
+        if hasattr(self._source, "apply_capture_settings"):
+            self._source.apply_capture_settings(**kwargs)
+
     @property
     def mirror_input(self) -> bool:
         return self._source.mirror_input
