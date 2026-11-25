@@ -166,6 +166,92 @@ async def calib_camera_auto(request: Request):
     return res
 
 
+@router.post("/api/calib/multicam_aruco")
+async def calib_multicam_aruco(request: Request):
+    """Calibrate primary + secondary cameras from a shared floor ArUco marker."""
+    from mlbodytracking.solve.cam_calib import calibrate_multicam_aruco
+    from mlbodytracking.solve.triangulate import relative_extrinsics
+
+    runtime = getattr(request.app.state, "runtime", None)
+    cfg_app = get_config(request.app.state)
+    solver = get_solver(request.app.state)
+    multi_hub = runtime.get("multi_hub") if runtime else None
+    if multi_hub is None or multi_hub.secondary is None:
+        return JSONResponse({"error": "secondary camera is not active"}, status_code=409)
+
+    (f0, _), sec_pair, skew = multi_hub.latest_synced(max_skew_ms=250.0)
+    if f0 is None or sec_pair is None or sec_pair[0] is None:
+        return JSONResponse({"error": "both cameras must deliver a frame simultaneously"}, status_code=409)
+    f1, _ = sec_pair
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body = body or {}
+    marker_size_cm = float(body.get("marker_size_cm", 16.0))
+    marker_id = int(body.get("marker_id", 0))
+
+    fov0 = float(getattr(solver, "fov_deg", None) or (cfg_app.solve.fov_deg if cfg_app else 100.0))
+    fov1 = float(cfg_app.secondary_camera.fov_deg if cfg_app else 80.0)
+
+    res = calibrate_multicam_aruco(
+        f0, f1, fov0_deg=fov0, fov1_deg=fov1,
+        marker_size_m=marker_size_cm / 100.0, marker_id=marker_id,
+    )
+    if "error" in res:
+        return JSONResponse(res, status_code=409)
+
+    c0, c1 = res["cam0"], res["cam1"]
+    R10, t10, _, _ = relative_extrinsics(c0["rvec"], c0["tvec"], c1["rvec"], c1["tvec"])
+    if runtime is not None:
+        runtime["triangulate_extrinsics"] = (R10, t10, fov0, fov1)
+    if cfg_app is not None:
+        cfg_app.solve.camera_pitch_deg = float(c0["pitch_deg"])
+        cfg_app.solve.camera_roll_deg = float(c0["roll_deg"])
+        cfg_app.solve.camera_height_m = float(c0["camera_height_m"])
+        cfg_app.secondary_camera.pitch_deg = float(c1["pitch_deg"])
+        cfg_app.secondary_camera.roll_deg = float(c1["roll_deg"])
+        cfg_app.secondary_camera.height_m = float(c1["camera_height_m"])
+        cfg_app.secondary_camera.cam0_rvec = list(c0["rvec"])
+        cfg_app.secondary_camera.cam0_tvec = list(c0["tvec"])
+        cfg_app.secondary_camera.rvec = list(c1["rvec"])
+        cfg_app.secondary_camera.tvec = list(c1["tvec"])
+        cfg_app.save()
+    if solver is not None:
+        solver.camera_pitch_deg = float(c0["pitch_deg"])
+        solver.camera_roll_deg = float(c0["roll_deg"])
+        solver.camera_height_m = float(c0["camera_height_m"])
+
+    res["skew_ms"] = skew
+    res["applied"] = True
+    return res
+
+
+@router.post("/api/config/secondary-camera")
+async def config_secondary_camera(request: Request):
+    """Enable, disable, or reconfigure the secondary camera and hot-swap it live."""
+    from mlbodytracking.capture.multi import build_secondary_source
+
+    runtime = getattr(request.app.state, "runtime", None)
+    cfg_app = get_config(request.app.state)
+    if cfg_app is None:
+        return JSONResponse({"error": "no config"}, status_code=503)
+
+    body = (await request.json()) or {}
+    sc = cfg_app.secondary_camera
+    for k in ("enabled", "index", "width", "height", "dshow", "mirror_input",
+              "rotate_deg", "autofocus", "focus", "fourcc", "fps", "fov_deg"):
+        if k in body:
+            setattr(sc, k, body[k])
+    cfg_app.save()
+
+    multi_hub = runtime.get("multi_hub") if runtime else None
+    if multi_hub is not None:
+        multi_hub.set_secondary(build_secondary_source(sc))
+    return {"saved": True, "enabled": sc.enabled, "index": sc.index, "rotate_deg": sc.rotate_deg}
+
+
 @router.post("/api/anthro/measure")
 async def anthro_measure(request: Request):
     solver = get_solver(request.app.state)

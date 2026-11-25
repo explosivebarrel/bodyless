@@ -29,6 +29,17 @@ def main() -> None:
              config.source.type, config.camera.index, config.camera.width,
              config.camera.height, config.camera.dshow)
     source = SourceHub(build_source(config))
+    from mlbodytracking.capture.multi import MultiCameraHub, build_secondary_source
+    multi_hub = MultiCameraHub(source, build_secondary_source(config.secondary_camera))
+    tri_ext = None
+    sec_cfg = config.secondary_camera
+    if (len(sec_cfg.cam0_rvec) == 3 and len(sec_cfg.cam0_tvec) == 3
+            and len(sec_cfg.rvec) == 3 and len(sec_cfg.tvec) == 3):
+        from mlbodytracking.solve.triangulate import relative_extrinsics
+        R10, t10, _, _ = relative_extrinsics(
+            sec_cfg.cam0_rvec, sec_cfg.cam0_tvec, sec_cfg.rvec, sec_cfg.tvec
+        )
+        tri_ext = (R10, t10, float(config.solve.fov_deg), float(sec_cfg.fov_deg))
 
     pose_worker = None
     solver = None
@@ -38,7 +49,9 @@ def main() -> None:
     runtime = AppContext({
         "config": config, "solver": None, "sender": None,
         "steamvr": None, "slimevr": None, "filters": None,
-        "camera": source, "pattern": None, "telemetry": None,
+        "camera": source, "multi_hub": multi_hub,
+        "triangulate_extrinsics": tri_ext,
+        "pattern": None, "telemetry": None,
         "anthro_collect": None, "anthro_result": None,
         "preview_clients": 0, "pipeline": None
     })
@@ -205,7 +218,8 @@ def main() -> None:
 
                 pose_worker = PoseWorker(
                     source, estimator, frame_hook=frame_hook,
-                    want_draw=lambda: runtime.get("preview_clients", 0) > 0)
+                    want_draw=lambda: runtime.get("preview_clients", 0) > 0,
+                    multi_hub=multi_hub, runtime=runtime)
                 log.info("pose: enabled, providers=%s",
                          getattr(estimator, "providers", None))
             except Exception:
@@ -243,6 +257,7 @@ def main() -> None:
             runtime["slimevr"].close()
         if runtime.get("steamvr") is not None and hasattr(runtime["steamvr"], "close"):
             runtime["steamvr"].close()
+        multi_hub.close()
         source.close()
 
 

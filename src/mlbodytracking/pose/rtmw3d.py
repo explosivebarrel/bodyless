@@ -322,11 +322,13 @@ class PoseWorker:
     """
 
     def __init__(self, camera, estimator: PoseEstimator, frame_hook=None,
-                 want_draw=None):
+                 want_draw=None, multi_hub=None, runtime=None):
         self.camera = camera
         self.estimator = estimator
         self.frame_hook = frame_hook
         self.want_draw = want_draw
+        self.multi_hub = multi_hub
+        self.runtime = runtime
         self._lock = threading.Lock()
         self._est_lock = threading.Lock()
         self._stop = threading.Event()
@@ -347,12 +349,45 @@ class PoseWorker:
             queue_ms = (now_t - ts) * 1000.0 if ts > 0 else 0.0
             try:
                 draw = self.want_draw() if self.want_draw else True
+                sec_frame = None
+                skew_ms = None
+                if self.multi_hub is not None and self.multi_hub.secondary is not None:
+                    (f0, ts0), sec_pair, skew_ms = self.multi_hub.latest_synced(max_skew_ms=45.0)
+                    if f0 is not None:
+                        frame, ts = f0, ts0
+                    if sec_pair is not None:
+                        sec_frame = sec_pair[0]
                 with self._est_lock:
                     annotated, stats, raw = self.estimator.process(frame, draw=draw)
+                    raw1 = None
+                    if sec_frame is not None and raw is not None and raw.keypoints is not None:
+                        _, _, raw1 = self.estimator.process(sec_frame, draw=False)
                 stats["queue_ms"] = round(max(queue_ms, 0.0), 1)
                 # frame_ts = when the source decoded this frame (wall clock):
                 # the frame hook measures end-to-end latency against it
                 obs = replace(raw, frame_ts=ts) if raw is not None else raw
+                if (obs is not None and raw1 is not None and raw1.keypoints is not None
+                        and self.runtime is not None):
+                    ext = self.runtime.get("triangulate_extrinsics")
+                    if ext is not None:
+                        from mlbodytracking.solve.triangulate import triangulate_keypoints
+                        h0, w0 = frame.shape[:2]
+                        h1, w1 = sec_frame.shape[:2]
+                        R_10, t_10, fov0, fov1 = ext
+                        w_pts, valid, tri_stats = triangulate_keypoints(
+                            obs.keypoints, obs.scores, w0, h0, fov0,
+                            raw1.keypoints, raw1.scores, w1, h1, fov1,
+                            R_10, t_10,
+                        )
+                        if tri_stats["triangulated"] >= 8:
+                            if obs.world_pts is not None:
+                                merged = obs.world_pts.copy()
+                                merged[valid] = w_pts[valid]
+                                w_pts = merged
+                            obs = replace(obs, world_pts=w_pts)
+                        stats["triangulated"] = tri_stats["triangulated"]
+                        stats["reproj_px"] = tri_stats["mean_reproj_px"]
+                        stats["cam_skew_ms"] = skew_ms
                 if self.frame_hook is not None:
                     annotated, stats = self.frame_hook(frame, annotated, stats, obs)
             except Exception:  # keep the worker alive on single-frame failures

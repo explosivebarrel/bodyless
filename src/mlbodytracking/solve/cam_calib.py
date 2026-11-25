@@ -274,3 +274,37 @@ def generate_aruco_sheet_png(marker_id: int = 0, size_px: int = 720) -> bytes:
     if not ok:
         raise RuntimeError("PNG encode failed")
     return buf.tobytes()
+
+
+def calibrate_multicam_aruco(
+    frame0_bgr: np.ndarray,
+    frame1_bgr: np.ndarray,
+    fov0_deg: float = 100.0,
+    fov1_deg: float = 80.0,
+    marker_size_m: float = 0.16,
+    marker_id: int = 0,
+) -> dict[str, Any]:
+    """Calibrate two cameras simultaneously from a shared floor ArUco marker.
+
+    Returns pitch/roll/height for both cameras plus relative baseline and convergence angle.
+    """
+    res0 = calibrate_from_aruco_floor(frame0_bgr, fov_deg=fov0_deg, marker_size_m=marker_size_m, marker_id=marker_id)
+    if "error" in res0:
+        return {"error": f"camera 0: {res0['error']}"}
+
+    res1 = calibrate_from_aruco_floor(frame1_bgr, fov_deg=fov1_deg, marker_size_m=marker_size_m, marker_id=marker_id)
+    if "error" in res1:
+        return {"error": f"camera 1: {res1['error']}"}
+
+    from mlbodytracking.solve.triangulate import relative_extrinsics
+    _, _, baseline_m, convergence_deg = relative_extrinsics(
+        res0["rvec"], res0["tvec"], res1["rvec"], res1["tvec"]
+    )
+    return {
+        "method": "multicam_aruco",
+        "marker_id": marker_id,
+        "cam0": res0,
+        "cam1": res1,
+        "baseline_m": baseline_m,
+        "convergence_deg": convergence_deg,
+    }

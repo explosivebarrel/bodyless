@@ -56,6 +56,8 @@ class SecondaryCameraConfig:
     roll_deg: float = 0.0
     height_m: float = 2.5
     # Camera-to-floor-marker extrinsics (from ArUco multi-cam calibration)
+    cam0_rvec: list[float] = field(default_factory=list)
+    cam0_tvec: list[float] = field(default_factory=list)
     rvec: list[float] = field(default_factory=list)
     tvec: list[float] = field(default_factory=list)
 
