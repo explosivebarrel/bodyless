@@ -434,8 +434,9 @@ class PoseWorker:
                 # frame_ts = when the source decoded this frame (wall clock):
                 # the frame hook measures end-to-end latency against it
                 obs = replace(raw, frame_ts=ts) if raw is not None else raw
-                if (obs is not None and raw1 is not None and raw1.keypoints is not None
-                        and self.runtime is not None):
+                k0 = obs.k2d if (obs is not None and obs.k2d is not None) else (obs.keypoints if obs is not None else None)
+                k1 = raw1.k2d if (raw1 is not None and raw1.k2d is not None) else (raw1.keypoints if raw1 is not None else None)
+                if k0 is not None and k1 is not None and self.runtime is not None:
                     ext = self.runtime.get("triangulate_extrinsics")
                     if ext is not None:
                         from mlbodytracking.solve.triangulate import triangulate_keypoints
@@ -443,13 +444,15 @@ class PoseWorker:
                         h1, w1 = sec_frame.shape[:2]
                         R_10, t_10, fov0, fov1 = ext
                         w_pts, valid, tri_stats = triangulate_keypoints(
-                            obs.keypoints, obs.scores, w0, h0, fov0,
-                            raw1.keypoints, raw1.scores, w1, h1, fov1,
+                            k0, obs.scores, w0, h0, fov0,
+                            k1, raw1.scores, w1, h1, fov1,
                             R_10, t_10,
                         )
                         if tri_stats["triangulated"] >= 8:
                             if obs.world_pts is not None:
-                                merged = obs.world_pts.copy()
+                                # Shift non-triangulated monocular joints by median offset so they don't jump
+                                delta = np.median(w_pts[valid] - obs.world_pts[valid], axis=0)
+                                merged = obs.world_pts.copy() + delta
                                 merged[valid] = w_pts[valid]
                                 w_pts = merged
                             obs = replace(obs, world_pts=w_pts)
