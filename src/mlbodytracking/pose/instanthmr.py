@@ -131,6 +131,8 @@ class InstantHMRDetector:
         self._last_det_time = 0.0
         self._last_score: float = 0.0
         self._consecutive_misses = 0
+        self._active_slot = 0
+        self._slot_states: dict[int, dict[str, Any]] = {}
         self._hmr = None
         self._det = None
         self.provider = None  # status payload (main.py reads .providers)
@@ -267,8 +269,34 @@ class InstantHMRDetector:
         ], dtype=np.float32)
         return self._box_cache, self._last_score, True
 
-    def process(self, frame_bgr: np.ndarray, draw: bool = False
+    def _switch_slot(self, slot: int) -> None:
+        if slot == self._active_slot:
+            return
+        self._slot_states[self._active_slot] = {
+            "_box_cache": self._box_cache,
+            "_since_det": self._since_det,
+            "_last_det_time": self._last_det_time,
+            "_last_score": self._last_score,
+            "_consecutive_misses": self._consecutive_misses,
+        }
+        st = self._slot_states.get(slot)
+        if st is None:
+            self._box_cache = None
+            self._since_det = 0
+            self._last_det_time = 0.0
+            self._last_score = 0.0
+            self._consecutive_misses = 0
+        else:
+            self._box_cache = st["_box_cache"]
+            self._since_det = st["_since_det"]
+            self._last_det_time = st["_last_det_time"]
+            self._last_score = st["_last_score"]
+            self._consecutive_misses = st["_consecutive_misses"]
+        self._active_slot = slot
+
+    def process(self, frame_bgr: np.ndarray, draw: bool = False, slot: int = 0
                 ) -> tuple[np.ndarray | None, dict, Observation]:
+        self._switch_slot(slot)
         self._ensure_loaded()
         h, w = frame_bgr.shape[:2]
 

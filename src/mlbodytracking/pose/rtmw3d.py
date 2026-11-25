@@ -167,6 +167,8 @@ class RTMW3D:
         self._skipped_frames = 0
         self._frames = 0
         self._last_diff = 0.0
+        self._active_slot = 0
+        self._slot_states: dict[int, dict] = {}
         log.info("RTMW3D loaded: providers=%s motion_gate=%s frac=%.4f",
                  self.providers, motion_gate_enabled, motion_gate_frac)
 
@@ -266,13 +268,52 @@ class RTMW3D:
         stats["motion_skip"] = True
         return stats, self._last_raw
 
-    def process(self, frame_bgr: np.ndarray, draw: bool = False
+    def _switch_slot(self, slot: int) -> None:
+        if slot == self._active_slot:
+            return
+        self._slot_states[self._active_slot] = {
+            "_prev_gray": self._prev_gray,
+            "_last_raw": self._last_raw,
+            "_last_stats": getattr(self, "_last_stats", {}),
+            "_last_kpts": self._last_kpts,
+            "_since_infer": self._since_infer,
+            "_last_diff": self._last_diff,
+            "bboxes": getattr(self.tracker, "bboxes", None),
+            "frame_cnt": getattr(self.tracker, "frame_cnt", 0),
+        }
+        st = self._slot_states.get(slot)
+        if st is None:
+            self._prev_gray = None
+            self._last_raw = None
+            self._last_stats = {}
+            self._last_kpts = None
+            self._since_infer = 0
+            self._last_diff = 0.0
+            if hasattr(self.tracker, "bboxes"):
+                self.tracker.bboxes = None
+            if hasattr(self.tracker, "frame_cnt"):
+                self.tracker.frame_cnt = 0
+        else:
+            self._prev_gray = st["_prev_gray"]
+            self._last_raw = st["_last_raw"]
+            self._last_stats = st["_last_stats"]
+            self._last_kpts = st["_last_kpts"]
+            self._since_infer = st["_since_infer"]
+            self._last_diff = st["_last_diff"]
+            if hasattr(self.tracker, "bboxes"):
+                self.tracker.bboxes = st["bboxes"]
+            if hasattr(self.tracker, "frame_cnt"):
+                self.tracker.frame_cnt = st["frame_cnt"]
+        self._active_slot = slot
+
+    def process(self, frame_bgr: np.ndarray, draw: bool = False, slot: int = 0
                 ) -> tuple[np.ndarray | None, dict, Observation]:
         """frame (BGR) -> (annotated frame | None, stats dict, raw data dict).
 
         draw=False skips the annotated-frame copy entirely (nothing previews
         right now). Static-scene frames reuse the last pose: stats carry
         infer_ms=0 + motion_skip=True, raw is the cached keypoints."""
+        self._switch_slot(slot)
         self._frames += 1
         reuse = self._reuse_if_static(frame_bgr)
         if reuse is not None:
@@ -363,13 +404,13 @@ class PoseWorker:
                     elif draw:
                         sec_preview = self.multi_hub.secondary.latest()[0]
                 with self._est_lock:
-                    annotated, stats, raw = self.estimator.process(frame, draw=draw)
+                    annotated, stats, raw = self.estimator.process(frame, draw=draw, slot=0)
                     ann_sec = None
                     raw1 = None
                     if sec_frame is not None:
-                        ann_sec, _, raw1 = self.estimator.process(sec_frame, draw=draw)
+                        ann_sec, _, raw1 = self.estimator.process(sec_frame, draw=draw, slot=1)
                     elif draw and sec_preview is not None:
-                        ann_sec, _, _ = self.estimator.process(sec_preview, draw=True)
+                        ann_sec, _, _ = self.estimator.process(sec_preview, draw=True, slot=1)
                 stats["queue_ms"] = round(max(queue_ms, 0.0), 1)
                 # frame_ts = when the source decoded this frame (wall clock):
                 # the frame hook measures end-to-end latency against it
