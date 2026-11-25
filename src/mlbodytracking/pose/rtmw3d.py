@@ -278,7 +278,7 @@ class RTMW3D:
             "_last_kpts": self._last_kpts,
             "_since_infer": self._since_infer,
             "_last_diff": self._last_diff,
-            "bboxes": getattr(self.tracker, "bboxes", None),
+            "bboxes": getattr(self.tracker, "bboxes_last_frame", None),
             "frame_cnt": getattr(self.tracker, "frame_cnt", 0),
         }
         st = self._slot_states.get(slot)
@@ -289,8 +289,8 @@ class RTMW3D:
             self._last_kpts = None
             self._since_infer = 0
             self._last_diff = 0.0
-            if hasattr(self.tracker, "bboxes"):
-                self.tracker.bboxes = None
+            if hasattr(self.tracker, "bboxes_last_frame"):
+                self.tracker.bboxes_last_frame = []
             if hasattr(self.tracker, "frame_cnt"):
                 self.tracker.frame_cnt = 0
         else:
@@ -300,8 +300,8 @@ class RTMW3D:
             self._last_kpts = st["_last_kpts"]
             self._since_infer = st["_since_infer"]
             self._last_diff = st["_last_diff"]
-            if hasattr(self.tracker, "bboxes"):
-                self.tracker.bboxes = st["bboxes"]
+            if hasattr(self.tracker, "bboxes_last_frame"):
+                self.tracker.bboxes_last_frame = st["bboxes"] if st["bboxes"] is not None else []
             if hasattr(self.tracker, "frame_cnt"):
                 self.tracker.frame_cnt = st["frame_cnt"]
         self._active_slot = slot
