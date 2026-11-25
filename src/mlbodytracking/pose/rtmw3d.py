@@ -395,7 +395,7 @@ class PoseWorker:
         while not self._stop.is_set():
             frame, ts = self.camera.latest()
             if frame is None or ts == self._last_ts:
-                time.sleep(0.005)
+                time.sleep(0.001)
                 continue
             self._last_ts = ts
             now_t = time.time()
