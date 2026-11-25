@@ -84,6 +84,10 @@ class CUDADriver:
                 self._lib.cuDeviceGetAttribute(ctypes.byref(sm_count), 16, dev)
                 total_mem = ctypes.c_size_t()
                 self._lib.cuDeviceTotalMem_v2(ctypes.byref(total_mem), dev)
+                pci_buf = ctypes.create_string_buffer(32)
+                pci_id = None
+                if self._lib.cuDeviceGetPCIBusId(pci_buf, 32, dev) == 0:
+                    pci_id = pci_buf.value.decode("utf-8", errors="ignore") or None
                 devs.append({
                     "index": i,
                     "name": name_buf.value.decode("utf-8", errors="ignore"),
@@ -91,6 +95,7 @@ class CUDADriver:
                     "minor": minor.value,
                     "sm_count": sm_count.value,
                     "total_mb": total_mem.value // (1024**2),
+                    "pci_bus_id": pci_id,
                 })
             return devs
         except Exception as e:
@@ -131,11 +136,22 @@ class NVMLDriver:
         return 0
 
     def query_metrics(self, index: int) -> dict[str, Any]:
+        return self._query_metrics(index, pci_bus_id=None)
+
+    def query_metrics_by_pci(self, index: int, pci_bus_id: str | None = None) -> dict[str, Any]:
+        return self._query_metrics(index, pci_bus_id=pci_bus_id)
+
+    def _query_metrics(self, index: int, pci_bus_id: str | None = None) -> dict[str, Any]:
         if not self.available:
             return {}
         try:
             handle = ctypes.c_void_p()
-            if self._lib.nvmlDeviceGetHandleByIndex_v2(index, ctypes.byref(handle)) != 0:
+            rc = -1
+            if pci_bus_id:
+                rc = self._lib.nvmlDeviceGetHandleByPciBusId_v2(pci_bus_id.encode("ascii"), ctypes.byref(handle))
+            if rc != 0:
+                rc = self._lib.nvmlDeviceGetHandleByIndex_v2(index, ctypes.byref(handle))
+            if rc != 0:
                 return {}
 
             util = _NVMLUtilization()
@@ -232,7 +248,8 @@ def get_gpu_devices(include_live: bool = True) -> list[dict[str, Any]]:
 
             live_metrics: dict[str, Any] = {}
             if include_live:
-                live_metrics = nvml.query_metrics(i)
+                pci_id = raw.get("pci_bus_id")
+                live_metrics = nvml.query_metrics_by_pci(i, pci_id) if pci_id else nvml.query_metrics(i)
 
             rec_precision = "fp32" if is_pascal_or_older else "fp16"
             if is_pascal_or_older:
