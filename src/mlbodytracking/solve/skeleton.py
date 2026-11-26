@@ -431,6 +431,10 @@ class SkeletonSolver:
                     ], dtype=float)
                     w = w @ R_cam.T
                 w[:, 1] += (self.camera_height_m or 0.0) + self.hip_y_offset
+                # Shift monocular fallback points to align with triangulated 3D space
+                # so occluded/un-triangulated joints don't tear away from the pelvis.
+                delta_wp = np.median(w - pts[:n_wp][valid_wp], axis=0)
+                pts += delta_wp
                 pts[:n_wp][valid_wp] = w
                 if L_HIP < n_wp and R_HIP < n_wp and valid_wp[L_HIP] and valid_wp[R_HIP]:
                     hip_world = (pts[L_HIP] + pts[R_HIP]) / 2.0
