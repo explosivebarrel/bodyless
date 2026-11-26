@@ -214,6 +214,27 @@ class InstantHMRDetector:
                     hmr.network.set_providers(provs)
                     if getattr(hmr, "body", None) is not None:
                         hmr.body.set_providers(provs)
+                elif getattr(hmr, "_binding", None) is not None and self._cuda_dev_id() != 0:
+                    # Upstream InstantHMR._bind_cuda_graph hardcodes CUDA device 0;
+                    # rebind its IOBinding buffers to the selected GPU (e.g. cuda:1).
+                    import onnxruntime as ort
+                    dev_id = self._cuda_dev_id()
+                    n_c, s_sz = hmr.n_crops, hmr.input_size
+                    shapes = {
+                        "image": ((n_c, s_sz, s_sz, 3), np.uint8),
+                        "cliff_cond": ((n_c, 3), np.float32),
+                        "crop_box": ((n_c, 4), np.float32),
+                        "cam": ((1, 3), np.float32),
+                    }
+                    hmr._inputs = {
+                        k: ort.OrtValue.ortvalue_from_numpy(np.zeros(*v), "cuda", dev_id)
+                        for k, v in shapes.items()
+                    }
+                    hmr._binding = hmr.network.io_binding()
+                    for k, v in hmr._inputs.items():
+                        hmr._binding.bind_ortvalue_input(k, v)
+                    for k in ("mhr_params", "shape_params", "cam_trans", "joints_2d"):
+                        hmr._binding.bind_output(k, "cuda", dev_id)
                 hmr.warmup(1)
                 self.provider = hmr.network.get_providers()[0]
                 self._hmr = hmr
