@@ -391,15 +391,17 @@ def build_skeleton_from_world(world: np.ndarray, knee_blend_m: float = 0.10) -> 
     body_fwd = _unit(np.cross(torso_up, to_left))
     lateral_right = -to_left
 
-    # Synthesize toes if model doesn't provide them (norm too close to zero or not offset from ankle)
+    # Synthesize toes if model doesn't provide them or triangulation threw an outlier
     for side in ("r", "l"):
         ankle = pts[f"{side}_ankle"]
         toe = pts[f"{side}_toe"]
         heel = pts[f"{side}_heel"]
-        if np.linalg.norm(toe) < 0.05 or np.linalg.norm(toe - ankle) < 0.05:
+        toe_d = float(np.linalg.norm(toe - ankle))
+        heel_d = float(np.linalg.norm(heel - ankle))
+        if np.linalg.norm(toe) < 0.05 or toe_d < 0.05 or toe_d > 0.35:
             # Synthetic toe: 18cm forward (anterior) from ankle, slightly down
             pts[f"{side}_toe"] = ankle + body_fwd * 0.18 + np.array([0.0, -0.06, 0.0])
-        if np.linalg.norm(heel) < 0.05 or np.linalg.norm(heel - ankle) < 0.03:
+        if np.linalg.norm(heel) < 0.05 or heel_d < 0.03 or heel_d > 0.22:
             # Synthetic heel: 6cm backward (posterior) from ankle, slightly down
             pts[f"{side}_heel"] = ankle - body_fwd * 0.06 - np.array([0.0, 0.04, 0.0])
 

@@ -108,7 +108,8 @@ class InstantHMRDetector:
     name = "instanthmr"
 
     def __init__(self, repo_path: str = IHMR_REPO, model: str = "medium",
-                 fit: int = 1, device: str = "cuda", fov_deg: float = 113.0,
+                 fit: int = 1, device: str = "cuda", engine: str = "cuda",
+                 fov_deg: float = 113.0,
                  det_model_path: str = "models/yolox_m_640x640.onnx",
                  det_frequency: int = 8,
                  det_precision: str = "fp16",
@@ -119,7 +120,8 @@ class InstantHMRDetector:
         self.repo = repo_path
         self.model = model
         self.fit = fit
-        self.device = device  # cuda | tensorrt | cpu
+        self.device = device  # cuda:N | cpu
+        self.engine = engine  # cuda | tensorrt
         self.fov_deg = fov_deg
         self.det_model_path = det_model_path
         self.det_precision = det_precision  # fp16 | fp32
@@ -214,6 +216,54 @@ class InstantHMRDetector:
                     hmr.network.set_providers(provs)
                     if getattr(hmr, "body", None) is not None:
                         hmr.body.set_providers(provs)
+                elif self.engine == "tensorrt":
+                    import onnxruntime as ort
+                    if "TensorrtExecutionProvider" not in ort.get_available_providers():
+                        raise RuntimeError("TensorRT requested, but TensorrtExecutionProvider is not available")
+                    dev_id = self._cuda_dev_id()
+                    cache_dir = str(Path("models/trt_cache") / f"instanthmr-{self.model}-fit{self.fit}-gpu{dev_id}")
+                    Path(cache_dir).mkdir(parents=True, exist_ok=True)
+                    img_sz = int(getattr(hmr, "input_size", 288))
+                    n_c = int(getattr(hmr, "n_crops", 0))
+                    if n_c == 0:
+                        min_s = f"image:1x3x{img_sz}x{img_sz},cliff_cond:1x3"
+                        max_s = f"image:2x3x{img_sz}x{img_sz},cliff_cond:2x3"
+                    else:
+                        min_s = f"image:{n_c}x{img_sz}x{img_sz}x3,cliff_cond:{n_c}x3,crop_box:{n_c}x4,cam:1x3"
+                        max_s = min_s
+                    trt_opts = {
+                        "device_id": dev_id,
+                        "trt_fp16_enable": True,
+                        "trt_max_workspace_size": 1024 * (1 << 20),
+                        "trt_engine_cache_enable": True,
+                        "trt_engine_cache_path": cache_dir,
+                        "trt_timing_cache_enable": True,
+                        "trt_timing_cache_path": cache_dir,
+                        "trt_profile_min_shapes": min_s,
+                        "trt_profile_opt_shapes": max_s,
+                        "trt_profile_max_shapes": max_s,
+                    }
+                    trt_provs = [
+                        ("TensorrtExecutionProvider", trt_opts),
+                        ("CUDAExecutionProvider", {"device_id": dev_id}),
+                        "CPUExecutionProvider",
+                    ]
+                    hmr.network.set_providers(trt_provs)
+                    if getattr(hmr, "_binding", None) is not None and dev_id != 0:
+                        hmr._inputs = {
+                            k: ort.OrtValue.ortvalue_from_numpy(np.zeros(*v), "cuda", dev_id)
+                            for k, v in {
+                                "image": ((n_c, img_sz, img_sz, 3), np.uint8),
+                                "cliff_cond": ((n_c, 3), np.float32),
+                                "crop_box": ((n_c, 4), np.float32),
+                                "cam": ((1, 3), np.float32),
+                            }.items()
+                        }
+                        hmr._binding = hmr.network.io_binding()
+                        for k, v in hmr._inputs.items():
+                            hmr._binding.bind_ortvalue_input(k, v)
+                        for k in ("mhr_params", "shape_params", "cam_trans", "joints_2d"):
+                            hmr._binding.bind_output(k, "cuda", dev_id)
                 elif getattr(hmr, "_binding", None) is not None and self._cuda_dev_id() != 0:
                     # Upstream InstantHMR._bind_cuda_graph hardcodes CUDA device 0;
                     # rebind its IOBinding buffers to the selected GPU (e.g. cuda:1).

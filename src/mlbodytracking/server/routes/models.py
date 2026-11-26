@@ -138,6 +138,7 @@ def _build_estimator(cfg: Any, baked_decoder: bool | None = None) -> Any:
         return InstantHMRDetector(
             model=getattr(cfg.pose, "ihmr_model", "medium"),
             device=device if device.startswith("cuda") else "cuda:0",
+            engine=cfg.pose.detector_engine,
             fov_deg=cfg.solve.fov_deg,
             fit=cfg.pose.ihmr_fit,
             det_model_path=cfg.pose.det_model_path,
@@ -265,6 +266,8 @@ async def config_detector(request: Request):
     det_cadence_mode = (body or {}).get("det_cadence_mode", cfg.pose.det_cadence_mode)
     det_interval_s = float((body or {}).get("det_interval_s", cfg.pose.det_interval_s))
     det_score_thr = float((body or {}).get("det_score_thr", cfg.pose.det_score_thr))
+    if "det_frequency" in (body or {}):
+        cfg.pose.det_frequency = max(1, min(300, int((body or {})["det_frequency"])))
 
     if detector not in ("rtmw3d", "multihmr", "instanthmr"):
         return JSONResponse(

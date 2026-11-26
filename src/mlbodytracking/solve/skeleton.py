@@ -446,7 +446,7 @@ class SkeletonSolver:
         self.last_frame_h = frame_h
 
         from mlbodytracking.solve.rig import build_skeleton_from_world, TrackerMounter
-        skeleton = build_skeleton_from_world(pts)
+        skeleton = build_skeleton_from_world(pts, knee_blend_m=float(getattr(self, "knee_blend_m", 0.10)))
         self.last_skeleton = skeleton
 
         # torso vector, median-filtered and pitch-clamped: RTMW3D shoulder z

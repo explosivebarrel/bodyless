@@ -423,8 +423,8 @@ export function TelemetryCharts({ records }: TelemetryChartsProps) {
         </div>
 
         {fps != null && (
-          <div className="hud-badge">
-            <span className="hud-label">Capture FPS</span>
+          <div className="hud-badge" title="Фактическая частота обработки кадров в PoseWorker (при движении ограничена скоростью нейросети)">
+            <span className="hud-label">Solve FPS</span>
             <span className="hud-val green">{fps.toFixed(1)}</span>
           </div>
         )}

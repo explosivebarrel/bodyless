@@ -199,6 +199,7 @@ export interface SolveStatus {
   det_cadence_mode?: string;
   det_interval_s?: number;
   det_score_thr?: number;
+  det_frequency?: number;
 }
 
 export interface FilterStatus {
@@ -561,6 +562,7 @@ export const api = {
       det_cadence_mode?: string;
       det_interval_s?: number;
       det_score_thr?: number;
+      det_frequency?: number;
       ihmr_fit?: number;
     }
   ) =>

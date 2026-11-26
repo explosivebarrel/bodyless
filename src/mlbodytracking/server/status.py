@@ -174,9 +174,12 @@ def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
             # non-RTMW3D detectors (multihmr/instanthmr): generic block
             "precision": cfg.pose.model_precision,
             "engine": cfg.pose.detector_engine,
-            "pose_file": getattr(est, "ckpt_path",
-                                 None) and os.path.basename(est.ckpt_path)
-            or getattr(est, "model", cfg.pose.detector),
+            "pose_file": (
+                f"instanthmr-{getattr(est, 'model', 'medium')}-fit{getattr(est, 'fit', 1)}"
+                if getattr(est, "name", None) == "instanthmr"
+                else (getattr(est, "ckpt_path", None) and os.path.basename(est.ckpt_path)
+                      or getattr(est, "model", cfg.pose.detector))
+            ),
             "gate": est.gate_stats() if hasattr(est, "gate_stats") else None,
             "requested_precision": cfg.pose.model_precision,
         } if (pose_worker is not None and cfg is not None
@@ -214,6 +217,7 @@ def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
                    "det_cadence_mode": getattr(cfg.pose, "det_cadence_mode", "periodic"),
                    "det_interval_s": getattr(cfg.pose, "det_interval_s", 2.0),
                    "det_score_thr": getattr(cfg.pose, "det_score_thr", 0.35),
+                   "det_frequency": int(getattr(cfg.pose, "det_frequency", 8)),
                    "mirror_trackers": cfg.solve.mirror_trackers,
                    "anchor_relative": getattr(sv, "anchor_relative", False),
                    "yaw_rotates_output": getattr(sv, "yaw_rotates_position", True),

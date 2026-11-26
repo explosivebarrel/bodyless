@@ -75,7 +75,7 @@ export const ModelPanel = memo(function ModelPanel({
   model?: ModelState | null;
   timing?: Record<string, TimingBlock> | null;
   solve?: SolveStatus | null;
-  pose?: { infer_ms?: number } | null;
+  pose?: { infer_ms?: number; providers?: Record<string, string | null> } | null;
   hardware?: HardwareStatus | null;
 }) {
   const [models, setModels] = useState<ModelInfo[] | null>(null);
@@ -551,6 +551,22 @@ export const ModelPanel = memo(function ModelPanel({
             <option key={p} value={p}>{p}</option>
           ))}
         </select>
+        <span className="hint">det every</span>
+        <select
+          disabled={busy}
+          value={solve?.det_frequency ?? 8}
+          onChange={(e) =>
+            applyDetector(`rtmw3d det every ${e.target.value}f`, {
+              detector: "rtmw3d",
+              det_frequency: Number(e.target.value),
+            })
+          }
+          title="Как часто RTMW3D перезапускает 2D-детектор YOLOX (больше = реже пики задержки)"
+        >
+          {[8, 30, 60, 120].map((n) => (
+            <option key={n} value={n}>{n}f</option>
+          ))}
+        </select>
         <span className="hint">engine</span>
         <select
           disabled={busy}
@@ -600,13 +616,33 @@ export const ModelPanel = memo(function ModelPanel({
       </div>
 
       <div className="sep" />
-      <div className="hint">
-        {model
-          ? `loaded: ${model.pose_file}` + (model.input_size && model.input_size.length >= 2
-            ? ` · input ${model.input_size[1]}×${model.input_size[0]}`
-            : "") + " · switching reloads the session live"
-          : "pose disabled"}
-      </div>
+      {(() => {
+        const activeEp = pose?.providers?.pose_model ?? null;
+        const reqEng = detector === "rtmw3d" ? (model?.engine ?? "cuda") : (solve?.detector_engine ?? "cuda");
+        const mismatch = Boolean(
+          activeEp && !activeEp.startsWith("loading") && (
+            (reqEng === "tensorrt" && !activeEp.includes("Tensorrt")) ||
+            (reqEng === "cuda" && activeEp === "CPUExecutionProvider")
+          )
+        );
+        return (
+          <div className="hint">
+            {model
+              ? `loaded: ${model.pose_file}`
+                + (model.input_size && model.input_size.length >= 2
+                  ? ` · input ${model.input_size[1]}×${model.input_size[0]}`
+                  : "")
+                + (activeEp ? ` · provider: ${activeEp}` : "")
+                + " · switching reloads the session live"
+              : "pose disabled"}
+            {mismatch && (
+              <span className="bad" style={{ marginLeft: 8 }}>
+                ⚠ requested {reqEng}, active: {activeEp}
+              </span>
+            )}
+          </div>
+        );
+      })()}
       <div className="kv">
         <span>infer p1/p99</span>
         <span>{fmtTiming(timing?.infer_ms, pose?.infer_ms)}</span>
