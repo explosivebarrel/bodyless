@@ -243,7 +243,10 @@ def get_gpu_devices(include_live: bool = True) -> list[dict[str, Any]]:
                 (f"SM {major}.{minor}", 128, 4 if major >= 7 else 0, "Unknown"),
             )
             cuda_cores = sm_count * cores_per_sm
-            tensor_cores = sm_count * tc_per_sm
+            is_gtx16 = "GTX 16" in raw.get("name", "").upper()
+            tensor_cores = 0 if is_gtx16 else (sm_count * tc_per_sm)
+            if is_gtx16:
+                tc_desc = "Отсутствуют (GTX Turing: быстрый FP16 без Tensor Cores)"
             is_pascal_or_older = major <= 6
 
             live_metrics: dict[str, Any] = {}
