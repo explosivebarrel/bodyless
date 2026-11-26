@@ -25,6 +25,7 @@ import logging
 import math
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -135,6 +136,7 @@ class InstantHMRDetector:
         self._slot_states: dict[int, dict[str, Any]] = {}
         self._hmr = None
         self._det = None
+        self._load_lock = threading.Lock()
         self.provider = None  # status payload (main.py reads .providers)
         self.overlay: dict = apply_overlay(None, overlay)
 
@@ -187,41 +189,50 @@ class InstantHMRDetector:
                 "det_model": det_ep}
 
     def _ensure_loaded(self):
-        if self._hmr is not None:
+        if self._hmr is not None and self._det is not None:
             return
-        from mlbodytracking.ort_setup import setup_cuda_dlls
-        setup_cuda_dlls()
-        sys.path.insert(0, self.repo)
-        from instanthmr import InstantHMR, resolve_model
-        from instanthmr.models import resolve_body
-        model_path = resolve_model(self.model, fit=self.fit)
-        body_path = resolve_body(model_path)
-        t0 = time.perf_counter()
-        from mlbodytracking.hardware import ort_providers_for_device
-        provs = ort_providers_for_device(self.device)
-        is_dml = isinstance(provs[0], tuple) and provs[0][0] == "DmlExecutionProvider"
-        init_dev = "cpu" if is_dml else self.device
-        self._hmr = InstantHMR(model_path, body_path, device=init_dev,
-                               max_batch=1 if is_dml else 4)
-        if is_dml:
-            self._hmr.network.set_providers(provs)
-            if getattr(self._hmr, "body", None) is not None:
-                self._hmr.body.set_providers(provs)
-        self._hmr.warmup(1)
-        self.provider = self._hmr.network.get_providers()[0]
-        det_path = self._resolve_det_path()
-        from mlbodytracking.pose.rtmlib_ext import CachedYOLOX
-        self._det = CachedYOLOX(det_path,
-                                model_input_size=(640, 640),
-                                backend="onnxruntime", device=self.device,
-                                score_thr=self.det_score_thr)
-        if is_dml and getattr(self._det, "session", None) is not None:
-            self._det.session.set_providers(provs)
-        log.info("InstantHMR loaded: %s (fit=%d) provider=%s, detector=%s (prec=%s, mode=%s, int=%.1fs, thr=%.2f) in %.1fs",
-                 model_path.name, self.fit, self.provider,
-                 Path(det_path).name, self.det_precision, self.det_cadence_mode,
-                 self.det_interval_s, self.det_score_thr,
-                 time.perf_counter() - t0)
+        with self._load_lock:
+            if self._hmr is not None and self._det is not None:
+                return
+            from mlbodytracking.ort_setup import setup_cuda_dlls
+            setup_cuda_dlls()
+            sys.path.insert(0, self.repo)
+            from mlbodytracking.hardware import ort_providers_for_device
+            provs = ort_providers_for_device(self.device)
+            is_dml = isinstance(provs[0], tuple) and provs[0][0] == "DmlExecutionProvider"
+            t0 = time.perf_counter()
+
+            if self._hmr is None:
+                from instanthmr import InstantHMR, resolve_model
+                from instanthmr.models import resolve_body
+                model_path = resolve_model(self.model, fit=self.fit)
+                body_path = resolve_body(model_path)
+                init_dev = "cpu" if is_dml else self.device
+                hmr = InstantHMR(model_path, body_path, device=init_dev,
+                                 max_batch=1 if is_dml else 4)
+                if is_dml:
+                    hmr.network.set_providers(provs)
+                    if getattr(hmr, "body", None) is not None:
+                        hmr.body.set_providers(provs)
+                hmr.warmup(1)
+                self.provider = hmr.network.get_providers()[0]
+                self._hmr = hmr
+
+            if self._det is None:
+                det_path = self._resolve_det_path()
+                from mlbodytracking.pose.rtmlib_ext import CachedYOLOX
+                det = CachedYOLOX(det_path,
+                                  model_input_size=(640, 640),
+                                  backend="onnxruntime", device=self.device,
+                                  score_thr=self.det_score_thr)
+                if is_dml and getattr(det, "session", None) is not None:
+                    det.session.set_providers(provs)
+                self._det = det
+                log.info("InstantHMR loaded: %s (fit=%d) provider=%s, detector=%s (prec=%s, mode=%s, int=%.1fs, thr=%.2f) in %.1fs",
+                         self.model, self.fit, self.provider,
+                         Path(det_path).name, self.det_precision, self.det_cadence_mode,
+                         self.det_interval_s, self.det_score_thr,
+                         time.perf_counter() - t0)
 
     def _focal_px(self, w: float, h: float = 0.0) -> float:
         return focal_px(int(w), int(h) if h > 0 else int(w), self.fov_deg)
@@ -246,6 +257,8 @@ class InstantHMRDetector:
         self._since_det = 1
         self._last_det_time = now
 
+        if self._det is None:
+            return None, 0.0, False
         if hasattr(self._det, "detect"):
             boxes, scores = self._det.detect(frame_bgr)
         else:
@@ -604,3 +617,4 @@ class InstantHMRDetector:
     def close(self) -> None:
         self._hmr = None
         self._det = None
+        self._load_lock = threading.Lock()
