@@ -31,7 +31,8 @@ def _secondary_pose_in_cam0(rt: dict | None) -> dict | None:
 
 
 def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
-                         runtime=None, started: float = 0.0) -> dict:
+                         runtime=None, started: float = 0.0,
+                         include_telemetry: bool = True) -> dict:
     """Single status shape for REST and WebSocket — the frontend types both
     as one `Status`, so they must never diverge again. Everything the UI
     renders rides here; the only REST polls left are action responses."""
@@ -253,7 +254,7 @@ def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
                                and runtime["pattern"].active()),
             "recording": tel.recording if tel is not None else False,
         },
-        "telemetry": ({"records": tel.recent(240),
+        "telemetry": ({"records": tel.recent(240) if include_telemetry else [],
                        "recording": tel.recording}
                       if tel is not None else
                       {"records": [], "recording": False}),

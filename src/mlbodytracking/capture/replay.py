@@ -328,28 +328,31 @@ class ReplayManager:
         def _play_loop() -> None:
             idx = 0
             dt_default = 1.0 / max(1.0, fps)
-            while not self._play_stop.is_set():
-                with self._lock:
-                    paused = self._play_paused
-                if paused:
-                    time.sleep(0.03)
-                    continue
+            try:
+                while not self._play_stop.is_set():
+                    with self._lock:
+                        paused = self._play_paused
+                    if paused:
+                        time.sleep(0.03)
+                        continue
 
-                now = time.time()
-                for s, rc in replay_cams.items():
-                    frames = slot_frames[s]
-                    rc.push_frame(frames[idx % len(frames)], now)
+                    now = time.time()
+                    for s, rc in replay_cams.items():
+                        frames = slot_frames[s]
+                        rc.push_frame(frames[idx % len(frames)], now)
 
-                with self._lock:
-                    self._play_idx = idx
+                    with self._lock:
+                        self._play_idx = idx
 
-                next_idx = (idx + 1) % total
-                if timestamps and next_idx > 0 and next_idx < len(timestamps):
-                    dt = max(0.005, min(0.5, timestamps[next_idx] - timestamps[idx]))
-                else:
-                    dt = dt_default
-                idx = next_idx
-                time.sleep(dt)
+                    next_idx = (idx + 1) % total
+                    if timestamps and next_idx > 0 and next_idx < len(timestamps):
+                        dt = max(0.005, min(0.5, timestamps[next_idx] - timestamps[idx]))
+                    else:
+                        dt = dt_default
+                    idx = next_idx
+                    time.sleep(dt)
+            finally:
+                slot_frames.clear()
 
         self._play_thread = threading.Thread(target=_play_loop, name="replay-play", daemon=True)
         self._play_thread.start()

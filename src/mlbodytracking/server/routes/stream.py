@@ -199,7 +199,8 @@ async def websocket_status(websocket: WebSocket):
                 pose_worker=pose_worker,
                 solver=solver,
                 runtime=runtime,
-                started=started
+                started=started,
+                include_telemetry=False,
             )
             tel = (runtime or {}).get("telemetry")
             if tel is not None:
