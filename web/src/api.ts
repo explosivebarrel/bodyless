@@ -193,6 +193,8 @@ export interface SolveStatus {
   ihmr_fit?: number;
   reproj_max_px?: number;
   limb_max_step_m?: number;
+  multicam_sync_mode?: "sync" | "latest";
+  multicam_max_skew_ms?: number;
   bone_len_tol?: number;
   knee_blend_m?: number;
   det_precision?: string;
@@ -442,6 +444,7 @@ export interface TelemetryRecord {
   r_foot_y?: number;
   mode?: string;
   detected?: boolean;
+  cam_skew_ms?: number;
 }
 
 export interface TelemetryState {
@@ -621,6 +624,9 @@ export const api = {
     postJson<{ current: string; info: SourceInfo }>("/api/source/switch", patch),
   configCameras: (body: Record<string, unknown>) =>
     postJson<{ saved: boolean; action?: string; slot?: number }>("/api/config/cameras", body),
+  configMulticamSync: (body: { mode?: "sync" | "latest"; max_skew_ms?: number }) =>
+    postJson<{ saved: boolean; multicam_sync_mode: string; multicam_max_skew_ms: number }>(
+      "/api/config/multicam-sync", body),
   sourceCameras: () =>
     get<{ cameras: PhoneCamera[]; serial?: string; error?: string }>("/api/source/cameras"),
   adbDevices: () => get<AdbState>("/api/source/adb"),

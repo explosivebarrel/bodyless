@@ -342,6 +342,54 @@ export const ModelPanel = memo(function ModelPanel({
       )}
 
       <div className="sep" />
+      <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 6 }}>
+        <span className="hint">Presets</span>
+        <button
+          className={`chip ${detector === "rtmw3d" && (solve?.detector_engine ?? "cuda") === "tensorrt" ? "on" : ""}`}
+          disabled={busy}
+          onClick={() =>
+            run("preset: Fast (RTMW3D TRT)", async () => {
+              await api.detectorApply("rtmw3d", "tensorrt");
+              return api.strategyApply("keypoint_dz");
+            })
+          }
+          title="Минимальная задержка (~10–15 мс): RTMW3D + TensorRT + keypoint_dz"
+        >
+          ⚡ Fast (RTMW3D TRT)
+        </button>
+        <button
+          className={`chip ${detector === "instanthmr" && (solve?.detector_engine ?? "cuda") === "tensorrt" && (solve?.ihmr_model ?? "medium") === "tiny" ? "on" : ""}`}
+          disabled={busy}
+          onClick={() =>
+            run("preset: Balanced (InstantHMR Tiny TRT)", async () => {
+              await api.detectorApply("instanthmr", "tensorrt", undefined, {
+                ihmr_model: "tiny",
+                ihmr_fit: 0,
+              } as Record<string, unknown>);
+              return api.strategyApply("mesh");
+            })
+          }
+          title="Баланс скорости и 3D-сетки: InstantHMR Tiny + TensorRT (fit=0) + mesh"
+        >
+          ⚖️ Balanced (IHMR Tiny)
+        </button>
+        <button
+          className={`chip ${detector === "instanthmr" && (solve?.detector_engine ?? "cuda") === "tensorrt" && (solve?.ihmr_model ?? "medium") === "medium" ? "on" : ""}`}
+          disabled={busy}
+          onClick={() =>
+            run("preset: Quality (InstantHMR Medium TRT)", async () => {
+              await api.detectorApply("instanthmr", "tensorrt", undefined, {
+                ihmr_model: "medium",
+                ihmr_fit: 0,
+              } as Record<string, unknown>);
+              return api.strategyApply("mesh");
+            })
+          }
+          title="Максимальная стабильность позы: InstantHMR Medium + TensorRT (fit=0) + mesh"
+        >
+          🎯 Quality (IHMR Med)
+        </button>
+      </div>
       <div className="section-title">Detector (frame → 3D)</div>
       <div className="row">
         <span className="hint">type</span>

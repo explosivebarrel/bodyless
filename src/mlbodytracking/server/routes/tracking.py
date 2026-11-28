@@ -1167,6 +1167,35 @@ async def config_rig_slot(request: Request):
     return cfg_app.rig.to_dict()
 
 
+@router.post("/api/config/multicam-sync")
+async def config_multicam_sync(request: Request):
+    """Configure multi-camera frame pairing mode (sync | latest) and max skew ms."""
+    cfg_app = get_config(request.app.state)
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    if cfg_app is None or not isinstance(body, dict):
+        return JSONResponse({"error": "no runtime config / body"}, status_code=400)
+    sv = cfg_app.solve
+    if "mode" in body:
+        mode = str(body["mode"]).strip().lower()
+        if mode not in ("sync", "latest"):
+            return JSONResponse({"error": f"unknown sync mode {mode!r} (sync | latest)"}, status_code=400)
+        sv.multicam_sync_mode = mode
+    if "max_skew_ms" in body and body["max_skew_ms"] is not None:
+        try:
+            sv.multicam_max_skew_ms = float(max(10.0, min(500.0, float(body["max_skew_ms"]))))
+        except (TypeError, ValueError):
+            return JSONResponse({"error": "invalid max_skew_ms"}, status_code=400)
+    cfg_app.save()
+    return {
+        "saved": True,
+        "multicam_sync_mode": sv.multicam_sync_mode,
+        "multicam_max_skew_ms": sv.multicam_max_skew_ms,
+    }
+
+
 @router.post("/api/config/overlay")
 async def config_overlay(request: Request, body: dict = None):
     cfg_app = get_config(request.app.state)

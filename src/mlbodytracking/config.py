@@ -199,6 +199,8 @@ class SolveConfig:
     # chair is a valid planted pose, but wobbly seated mesh ankles made the
     # freeze/release flapping worse than the noise it removes
     ground_constraint: bool = True
+    multicam_sync_mode: str = "sync"     # sync | latest
+    multicam_max_skew_ms: float = 90.0   # max timestamp skew when multicam_sync_mode == "sync"
 
 
 @dataclass

@@ -259,13 +259,44 @@ export function CameraPanel({
           + Add Camera
         </button>
         {slots.length > 1 && (
-          <button
-            className={splitGrid ? "chip on" : "chip"}
-            onClick={() => setSplitGrid((v) => !v)}
-            title="Показать превью всех активных камер одновременно"
-          >
-            ⊞ Split View
-          </button>
+          <>
+            <button
+              className={splitGrid ? "chip on" : "chip"}
+              onClick={() => setSplitGrid((v) => !v)}
+              title="Показать превью всех активных камер одновременно"
+            >
+              ⊞ Split View
+            </button>
+            {(() => {
+              const syncMode = status?.solve?.multicam_sync_mode ?? "sync";
+              const isLatest = syncMode === "latest";
+              return (
+                <button
+                  className={isLatest ? "chip on" : "chip"}
+                  disabled={busy}
+                  onClick={() => {
+                    const next = isLatest ? "sync" : "latest";
+                    setBusy(true);
+                    api
+                      .configMulticamSync({ mode: next })
+                      .then(() =>
+                        toast(
+                          next === "latest"
+                            ? "Pairing: Latest (без ожидания синхронизации)"
+                            : "Pairing: Sync (до 90 ms)",
+                          "ok",
+                        ),
+                      )
+                      .catch((e) => toast(String(e), "error"))
+                      .finally(() => setBusy(false));
+                  }}
+                  title="Стратегия спаривания кадров мультикамеры: Sync (строгое совпадение до 90 мс) или Latest (брать последний кадр без ожидания)"
+                >
+                  {isLatest ? "⚡ Pair: Latest" : "⏱ Pair: Sync (90ms)"}
+                </button>
+              );
+            })()}
+          </>
         )}
         <button
           className="chip"

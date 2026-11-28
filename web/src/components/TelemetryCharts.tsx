@@ -467,6 +467,15 @@ export function TelemetryCharts({ records, cameras }: TelemetryChartsProps) {
             <span className="hud-val blue">{latest.hip_z.toFixed(2)} m</span>
           </div>
         )}
+
+        {latest?.cam_skew_ms != null && (
+          <div className="hud-badge" title="Разница во времени захвата кадров между камерами (меньше — точнее триангуляция в движении)">
+            <span className="hud-label">Cam Skew</span>
+            <span className={`hud-val ${latest.cam_skew_ms <= 45 ? "green" : latest.cam_skew_ms <= 90 ? "warn" : "bad"}`}>
+              {latest.cam_skew_ms.toFixed(1)} ms
+            </span>
+          </div>
+        )}
       </div>
 
       {/* 2. Toolbar & Legend */}

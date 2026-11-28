@@ -308,7 +308,9 @@ class InstantHMRDetector:
     def _focal_px(self, w: float, h: float = 0.0) -> float:
         return focal_px(int(w), int(h) if h > 0 else int(w), self.fov_deg)
 
-    def _person_box(self, frame_bgr: np.ndarray) -> tuple[np.ndarray | None, float, bool]:
+    def _person_box(
+        self, frame_bgr: np.ndarray, allow_periodic: bool = True
+    ) -> tuple[np.ndarray | None, float, bool]:
         """Returns (box [4], score, ran_det).
         When ran_det is False, returns tracked box from keypoints and last score.
         When tracking is lost, returns (None, 0.0, True).
@@ -317,7 +319,7 @@ class InstantHMRDetector:
         need_det = False
         if self._box_cache is None or self._last_score < self.det_score_thr:
             need_det = True
-        elif self.det_cadence_mode == "periodic":
+        elif allow_periodic and self.det_cadence_mode == "periodic":
             if (now - self._last_det_time) >= self.det_interval_s or self._since_det >= self.det_frequency:
                 need_det = True
 
@@ -450,7 +452,8 @@ class InstantHMRDetector:
                 j2d[slot] = j2d_raw[idx]
         return j3d, j2d
 
-    def process(self, frame_bgr: np.ndarray, draw: bool = False, slot: int = 0
+    def process(self, frame_bgr: np.ndarray, draw: bool = False, slot: int = 0,
+                allow_periodic: bool = True
                 ) -> tuple[np.ndarray | None, dict, Observation]:
         self._switch_slot(slot)
         self._ensure_loaded()
@@ -458,7 +461,7 @@ class InstantHMRDetector:
 
         t0 = time.perf_counter()
         t_det = time.perf_counter()
-        box, score, ran_det = self._person_box(frame_bgr)
+        box, score, ran_det = self._person_box(frame_bgr, allow_periodic=allow_periodic)
         det_ms = (time.perf_counter() - t_det) * 1000 if ran_det else 0.0
         detected = box is not None and score >= self.det_score_thr
         j3d = None
@@ -566,7 +569,14 @@ class InstantHMRDetector:
             and hasattr(self._hmr, "body")
         )
         if not can_batch:
-            return {s: self.process(fr, draw=draw, slot=s) for s, fr in frames_by_slot.items()}
+            out_single: dict[int, tuple[np.ndarray | None, dict, Observation]] = {}
+            periodic_det_used = False
+            for s, fr in frames_by_slot.items():
+                res = self.process(fr, draw=draw, slot=s, allow_periodic=not periodic_det_used)
+                if res[1].get("det_ms", 0.0) > 0.0:
+                    periodic_det_used = True
+                out_single[s] = res
+            return out_single
 
         t0 = time.perf_counter()
         slot_meta: dict[int, dict] = {}
@@ -575,12 +585,15 @@ class InstantHMRDetector:
         crops_list: list[np.ndarray] = []
         cliffs_list: list[np.ndarray] = []
         squares_list: list[np.ndarray] = []
+        periodic_det_used = False
 
         for s, frame_bgr in frames_by_slot.items():
             self._switch_slot(s)
             h, w = frame_bgr.shape[:2]
             t_det = time.perf_counter()
-            box, score, ran_det = self._person_box(frame_bgr)
+            box, score, ran_det = self._person_box(frame_bgr, allow_periodic=not periodic_det_used)
+            if ran_det:
+                periodic_det_used = True
             det_ms = (time.perf_counter() - t_det) * 1000 if ran_det else 0.0
             det_ms_total += det_ms
             detected = box is not None and score >= self.det_score_thr

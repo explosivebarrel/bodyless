@@ -410,12 +410,19 @@ class PoseWorker:
                 synced: dict[int, tuple] = {}
                 all_frames: dict[int, tuple] = {}
                 skews: dict[int, float] = {}
+                cfg_app = self.runtime.get("config") if self.runtime is not None else None
+                solve_cfg = getattr(cfg_app, "solve", None)
+                sync_mode = str(getattr(solve_cfg, "multicam_sync_mode", "sync") or "sync").lower()
+                max_skew_ms = (
+                    1e9 if sync_mode == "latest"
+                    else float(getattr(solve_cfg, "multicam_max_skew_ms", 90.0) or 90.0)
+                )
                 if self.multi_hub is not None and hasattr(self.multi_hub, "latest_synced_all"):
-                    synced, all_frames, skews = self.multi_hub.latest_synced_all(max_skew_ms=90.0)
+                    synced, all_frames, skews = self.multi_hub.latest_synced_all(max_skew_ms=max_skew_ms)
                     if 0 in synced:
                         frame, ts = synced[0]
                 elif self.multi_hub is not None and self.multi_hub.secondary is not None:
-                    (f0, ts0), sec_pair, skew_ms = self.multi_hub.latest_synced(max_skew_ms=90.0)
+                    (f0, ts0), sec_pair, skew_ms = self.multi_hub.latest_synced(max_skew_ms=max_skew_ms)
                     if f0 is not None:
                         frame, ts = f0, ts0
                     synced = {0: (frame, ts)}
@@ -513,8 +520,8 @@ class PoseWorker:
                             obs = replace(obs, world_pts=w_pts)
                         stats["triangulated"] = tri_stats["triangulated"]
                         stats["reproj_px"] = tri_stats["mean_reproj_px"]
-                        if 1 in skews:
-                            stats["cam_skew_ms"] = skews[1]
+                        if skews:
+                            stats["cam_skew_ms"] = max(skews.values())
 
                 if self.frame_hook is not None:
                     annotated, stats = self.frame_hook(frame, annotated, stats, obs)
