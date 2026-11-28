@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, useMemo } from "react";
-import type { TelemetryRecord } from "../api";
+import type { CameraSlotStatus, TelemetryRecord } from "../api";
 
 interface TelemetryChartsProps {
   records: TelemetryRecord[];
+  cameras?: CameraSlotStatus[] | null;
 }
 
 type ChartMode = "latency" | "motion";
 
-export function TelemetryCharts({ records }: TelemetryChartsProps) {
+export function TelemetryCharts({ records, cameras }: TelemetryChartsProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -421,6 +422,27 @@ export function TelemetryCharts({ records }: TelemetryChartsProps) {
             {latest?.trackers_sent != null ? `${latest.trackers_sent} / 8` : "—"}
           </span>
         </div>
+
+        {cameras && cameras.length > 0 && (
+          <div
+            className="hud-badge"
+            title="Сырой FPS захвата от драйвера каждой камеры (не зависит от motion gate и скорости нейросети)"
+          >
+            <span className="hud-label">Camera FPS</span>
+            <span
+              className={`hud-val ${
+                cameras.some((c) => c.enabled && c.opened && c.fps > 0 && c.fps < (c.target_fps ?? 20) * 0.75)
+                  ? "warn"
+                  : "green"
+              }`}
+            >
+              {cameras
+                .filter((c) => c.enabled)
+                .map((c) => (c.opened ? c.fps.toFixed(1) : "off"))
+                .join(" / ")}
+            </span>
+          </div>
+        )}
 
         {fps != null && (
           <div className="hud-badge" title="Фактическая частота обработки кадров в PoseWorker (при движении ограничена скоростью нейросети)">

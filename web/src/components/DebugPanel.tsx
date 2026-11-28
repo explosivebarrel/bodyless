@@ -1,5 +1,5 @@
 import { api } from "../api";
-import type { TelemetryState, TimingBlock } from "../api";
+import type { CameraSlotStatus, TelemetryState, TimingBlock } from "../api";
 import { toast } from "../toast";
 import { Fragment, memo } from "react";
 import { Panel } from "./Panel";
@@ -66,10 +66,11 @@ export const DebugPanel = memo(function DebugPanel({
  * over the whole ring buffer (the UI jank source). Records are stable
  * between 5 Hz coalesced batches, timing only matters when values change. */
 export const TelemetryPanel = memo(function TelemetryPanel({
-  telemetry, timing, collapsible = true, defaultOpen = true,
+  telemetry, timing, cameras, collapsible = true, defaultOpen = true,
 }: {
   telemetry: TelemetryState | null;
   timing?: Record<string, TimingBlock> | null;
+  cameras?: CameraSlotStatus[] | null;
   collapsible?: boolean;
   defaultOpen?: boolean;
 }) {
@@ -91,7 +92,7 @@ export const TelemetryPanel = memo(function TelemetryPanel({
   ];
   return (
     <Panel title="Telemetry" collapsible={collapsible} defaultOpen={defaultOpen}>
-      <TelemetryCharts records={records} />
+      <TelemetryCharts records={records} cameras={cameras} />
       <div className="sep" />
       <div className="section-title">stage timings (p1 / p50 / p90 / p99 ms)</div>
       <div className="timings-table">
@@ -123,5 +124,7 @@ export const TelemetryPanel = memo(function TelemetryPanel({
 }, (a, b) =>
   a.telemetry === b.telemetry
   && JSON.stringify(a.timing) === JSON.stringify(b.timing)
+  && (a.cameras ?? []).map((c) => `${c.slot}:${c.enabled}:${c.opened}:${c.fps}:${c.target_fps ?? ""}`).join("|")
+     === (b.cameras ?? []).map((c) => `${c.slot}:${c.enabled}:${c.opened}:${c.fps}:${c.target_fps ?? ""}`).join("|")
   && a.collapsible === b.collapsible
   && a.defaultOpen === b.defaultOpen);

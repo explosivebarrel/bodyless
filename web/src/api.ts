@@ -285,6 +285,7 @@ export interface CameraSlotStatus {
   index: number;
   opened: boolean;
   fps: number;
+  target_fps?: number;
   size: [number, number] | null;
   rotate_deg: number;
   autofocus: boolean;
@@ -312,6 +313,7 @@ export interface CameraMode {
   height: number;
   fps: number;
   formats: string[];
+  fourccs?: string[];
   label: string;
 }
 

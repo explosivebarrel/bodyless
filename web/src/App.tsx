@@ -245,7 +245,7 @@ export default function App() {
         <MemoModel model={status?.model ?? null} timing={status?.timing ?? null}
                    solve={status?.solve ?? null} pose={status?.pose ?? null}
                    hardware={status?.hardware ?? null} />
-        <TelemetryPanel telemetry={telemetry} timing={status?.timing ?? null} />
+        <TelemetryPanel telemetry={telemetry} timing={status?.timing ?? null} cameras={status?.cameras ?? null} />
         <MemoAnthro
           segments={anthroSegments}
           source={anthroSource}

@@ -164,19 +164,39 @@ def list_capture_devices() -> list[dict[str, Any]]:
 
 _MODE_CACHE: dict[str, list[dict[str, Any]]] = {}
 
+_FORMAT_TO_FOURCC: dict[str, str] = {
+    "yuyv422": "YUY2",
+    "mjpeg": "MJPG",
+    "nv12": "NV12",
+    "h264": "H264",
+    "yuv420p": "I420",
+    "yvyu422": "YVYU",
+    "uyvy422": "UYVY",
+}
+
+
+def _format_to_fourcc(fmt: str) -> str:
+    key = (fmt or "").strip().lower()
+    return _FORMAT_TO_FOURCC.get(key, key.upper())
+
 
 def list_camera_modes(index: int, name: str | None = None) -> list[dict[str, Any]]:
-    """Query supported (width, height, fps, formats) modes for a capture device."""
+    """Query supported (width, height, fps, formats, fourccs) modes for a capture device."""
     import re
     import shutil
     import subprocess
 
     dev_name = name
-    if not dev_name and os.name == "nt":
-        for d in list_capture_devices():
-            if d["index"] == index:
-                dev_name = d["name"]
-                break
+    dup_num = 0
+    if os.name == "nt":
+        devs = list_capture_devices()
+        if not dev_name:
+            for d in devs:
+                if d["index"] == index:
+                    dev_name = d["name"]
+                    break
+        if dev_name:
+            dup_num = sum(1 for d in devs if d["index"] < index and d["name"] == dev_name)
 
     cache_key = f"{index}:{dev_name or ''}"
     if cache_key in _MODE_CACHE:
@@ -185,8 +205,13 @@ def list_camera_modes(index: int, name: str | None = None) -> list[dict[str, Any
     modes_map: dict[tuple[int, int, int], set[str]] = {}
     if os.name == "nt" and dev_name and shutil.which("ffmpeg"):
         try:
+            cmd = [
+                "ffmpeg", "-hide_banner", "-f", "dshow", "-list_options", "true",
+                "-video_device_number", str(dup_num),
+                "-i", f"video={dev_name}",
+            ]
             proc = subprocess.run(
-                ["ffmpeg", "-hide_banner", "-f", "dshow", "-list_options", "true", "-i", f"video={dev_name}"],
+                cmd,
                 capture_output=True,
                 text=True,
                 timeout=4,
@@ -207,6 +232,7 @@ def list_camera_modes(index: int, name: str | None = None) -> list[dict[str, Any
                 "height": h,
                 "fps": fps,
                 "formats": sorted(fmts),
+                "fourccs": sorted({_format_to_fourcc(f) for f in fmts}),
                 "label": f"{w}×{h} · {fps} fps",
             }
             for (w, h, fps), fmts in sorted(
@@ -217,10 +243,10 @@ def list_camera_modes(index: int, name: str | None = None) -> list[dict[str, Any
         ]
     else:
         out = [
-            {"width": 1920, "height": 1080, "fps": 30, "formats": [], "label": "1920×1080 · 30 fps"},
-            {"width": 1280, "height": 720, "fps": 30, "formats": [], "label": "1280×720 · 30 fps"},
-            {"width": 640, "height": 480, "fps": 30, "formats": [], "label": "640×480 · 30 fps"},
-            {"width": 640, "height": 360, "fps": 30, "formats": [], "label": "640×360 · 30 fps"},
+            {"width": 1920, "height": 1080, "fps": 30, "formats": [], "fourccs": [], "label": "1920×1080 · 30 fps"},
+            {"width": 1280, "height": 720, "fps": 30, "formats": [], "fourccs": [], "label": "1280×720 · 30 fps"},
+            {"width": 640, "height": 480, "fps": 30, "formats": [], "fourccs": [], "label": "640×480 · 30 fps"},
+            {"width": 640, "height": 360, "fps": 30, "formats": [], "fourccs": [], "label": "640×360 · 30 fps"},
         ]
 
     _MODE_CACHE[cache_key] = out

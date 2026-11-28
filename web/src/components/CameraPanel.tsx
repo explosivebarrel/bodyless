@@ -494,7 +494,7 @@ export function CameraPanel({
                     <select
                       value={
                         currentSlot.size
-                          ? `${currentSlot.size[0]}x${currentSlot.size[1]}@${Math.round(currentSlot.fps || 30)}`
+                          ? `${currentSlot.size[0]}x${currentSlot.size[1]}@${currentSlot.target_fps ?? Math.round(currentSlot.fps || 30)}`
                           : ""
                       }
                       onChange={(e) => {
@@ -506,14 +506,14 @@ export function CameraPanel({
                           `Cam #${slotId} → ${m.label}`,
                         );
                       }}
-                      title="Аппаратные режимы (разрешение и max FPS), поддерживаемые камерой"
+                      title="Аппаратные режимы (разрешение, max FPS и форматы), поддерживаемые камерой"
                     >
                       <option value="" disabled>
                         {currentSlot.size ? `${currentSlot.size[0]}×${currentSlot.size[1]}` : "select mode…"}
                       </option>
                       {modes.map((m) => (
                         <option key={`${m.width}x${m.height}@${m.fps}`} value={`${m.width}x${m.height}@${m.fps}`}>
-                          {m.label}
+                          {m.label}{m.fourccs?.length ? ` · ${m.fourccs.join("/")}` : ""}
                         </option>
                       ))}
                     </select>
@@ -537,9 +537,65 @@ export function CameraPanel({
                 >
                   <option value="MJPG">MJPG</option>
                   <option value="YUY2">YUY2</option>
+                  <option value="NV12">NV12</option>
                   <option value="">auto</option>
                 </select>
               </div>
+              {(() => {
+                const supportedFourccs = Array.from(new Set(modes.flatMap((m) => m.fourccs ?? [])));
+                const reqFmt = (currentSlot.fourcc ?? "MJPG").toUpperCase();
+                const mjpgUnsupported =
+                  modes.length > 0 &&
+                  supportedFourccs.length > 0 &&
+                  reqFmt === "MJPG" &&
+                  !supportedFourccs.includes("MJPG");
+                const lowFpsAutoExp =
+                  currentSlot.opened &&
+                  (currentSlot.target_fps ?? 0) > 0 &&
+                  currentSlot.fps > 0 &&
+                  currentSlot.fps < (currentSlot.target_fps ?? 30) * 0.75 &&
+                  !currentSlot.manual_exposure;
+                if (!mjpgUnsupported && !lowFpsAutoExp) return null;
+                const fallbackFmt = supportedFourccs.includes("YUY2") ? "YUY2" : supportedFourccs[0];
+                return (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 6 }}>
+                    {mjpgUnsupported && (
+                      <div className="warn" style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span>
+                          Камера не поддерживает MJPG (доступно: {supportedFourccs.join(", ")}) — работает в несжатом режиме (720p/1080p ограничены шиной USB).
+                        </span>
+                        <button
+                          className="chip"
+                          onClick={() =>
+                            void updateSlot(slotId, { fourcc: fallbackFmt }, `Cam #${slotId} format → ${fallbackFmt}`)
+                          }
+                        >
+                          Переключить на {fallbackFmt}
+                        </button>
+                      </div>
+                    )}
+                    {lowFpsAutoExp && (
+                      <div className="warn" style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span>
+                          FPS камеры ({currentSlot.fps.toFixed(1)}) ниже целевого ({currentSlot.target_fps}) — возможно, автоэкспозиция в темноте удлиняет выдержку.
+                        </span>
+                        <button
+                          className="chip"
+                          onClick={() =>
+                            void updateSlot(
+                              slotId,
+                              { manual_exposure: true, exposure: currentSlot.exposure ?? -5, gain: currentSlot.gain ?? 64 },
+                              `Cam #${slotId} manual exp (unlock FPS)`,
+                            )
+                          }
+                        >
+                          ⚡ Включить manual exp
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
               <div className="row" style={{ marginTop: 6, gap: 6, flexWrap: "wrap" }}>
                 <button
                   className={currentSlot.manual_exposure ? "chip on" : "chip"}
