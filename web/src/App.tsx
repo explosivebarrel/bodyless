@@ -36,6 +36,17 @@ export default function App() {
   // the client keeps the rolling buffer the charts render
   const [telRecords, setTelRecords] = useState<TelemetryRecord[]>([]);
   const [showOverlayCfg, setShowOverlayCfg] = useState(false);
+  const [activeTab, setActiveTab] = useState<"engine" | "calib" | "debug" | "all">(() => {
+    try {
+      const saved = localStorage.getItem("md3_active_tab");
+      if (saved === "engine" || saved === "calib" || saved === "debug" || saved === "all") return saved;
+    } catch {}
+    return "engine";
+  });
+  const selectTab = useCallback((t: "engine" | "calib" | "debug" | "all") => {
+    setActiveTab(t);
+    try { localStorage.setItem("md3_active_tab", t); } catch {}
+  }, []);
   const lastSeq = useRef(0);
   // charts don't need 20 Hz: increments coalesce in a pending buffer and
   // flush at 5 Hz — every flush re-renders all sparklines over the ring
@@ -172,6 +183,34 @@ export default function App() {
         )}
       </header>
 
+      <nav className="md3-nav" aria-label="Workspace sections">
+        <button
+          className={`md3-tab ${activeTab === "engine" ? "active" : ""}`}
+          onClick={() => selectTab("engine")}
+        >
+          ⚡ Engine &amp; Telemetry
+        </button>
+        <button
+          className={`md3-tab ${activeTab === "calib" ? "active" : ""}`}
+          onClick={() => selectTab("calib")}
+        >
+          📐 Calibration &amp; Rig
+        </button>
+        <button
+          className={`md3-tab ${activeTab === "debug" ? "active" : ""}`}
+          onClick={() => selectTab("debug")}
+        >
+          🎬 Trackers &amp; Replay
+        </button>
+        <button
+          className={`md3-tab ${activeTab === "all" ? "active" : ""}`}
+          onClick={() => selectTab("all")}
+          title="Показать все панели на одном экране"
+        >
+          ⊞ All Panels
+        </button>
+      </nav>
+
       <main>
         <div className="duo">
           <CameraPanel
@@ -209,63 +248,78 @@ export default function App() {
           </Panel>
         </div>
 
-        <MemoCalibration
-          height={solve?.user_height_m}
-          steamvrEnabled={status?.steamvr?.enabled}
-          steamvrConnected={status?.steamvr?.connected}
-          steamvrCalibrated={status?.steamvr?.calibrated}
-          scaleM={solve?.scale_m}
-          yawDeg={solve?.yaw_offset_deg}
-          depthMode={solve?.depth_mode}
-          fovDeg={solve?.fov_deg}
-          camHeight={solve?.camera_height_m}
-          pitchDeg={solve?.camera_pitch_deg}
-          rollDeg={solve?.camera_roll_deg}
-          hipHeight={solve?.hip_height_m}
-          hipHeightAuto={solve?.hip_height_auto}
-          anchorM={solve?.hip_depth_m}
-          anchorX={solve?.anchor_x_m}
-          hipYOffsetM={solve?.hip_y_offset_m}
-          floorClamp={solve?.floor_clamp}
-          dzGain={solve?.dz_gain}
-          legDzGain={solve?.leg_dz_gain}
-          legDzMax={solve?.leg_dz_max_m}
-          kinZPrior={solve?.kin_z_prior}
-          kinFlipDeg={solve?.kin_flip_deg}
-          reprojMaxPx={solve?.reproj_max_px}
-          limbMaxStepM={solve?.limb_max_step_m}
-          boneLenTol={solve?.bone_len_tol}
-          kneeBlendM={solve?.knee_blend_m}
-          cameras={status?.cameras}
-        />
-        <MemoRig rig={status?.rig ?? null} defaultOpen={false} />
-        <MemoFiltering
-          filter={status?.filter}
-        />
-        <MemoModel model={status?.model ?? null} timing={status?.timing ?? null}
-                   solve={status?.solve ?? null} pose={status?.pose ?? null}
-                   hardware={status?.hardware ?? null} />
-        <TelemetryPanel telemetry={telemetry} timing={status?.timing ?? null} cameras={status?.cameras ?? null} />
-        <MemoAnthro
-          segments={anthroSegments}
-          source={anthroSource}
-          measuring={anthroMeasuring}
-          frames={anthroFrames}
-          measuringDone={anthroDone}
-          onManual={onManual}
-          onReset={onReset}
-        />
-        <TrackersPanel
-          trackers={trackers}
-          scaleM={solve?.scale_m}
-          yawDeg={solve?.yaw_offset_deg}
-          depthMode={solve?.depth_mode}
-        />
-        <DebugPanel
-          telemetry={telemetry}
-          patternActive={status?.debug.pattern_active ?? false}
-          replay={status?.replay ?? null}
-        />
+        {(activeTab === "calib" || activeTab === "all") && (
+          <>
+            <MemoCalibration
+              height={solve?.user_height_m}
+              steamvrEnabled={status?.steamvr?.enabled}
+              steamvrConnected={status?.steamvr?.connected}
+              steamvrCalibrated={status?.steamvr?.calibrated}
+              scaleM={solve?.scale_m}
+              yawDeg={solve?.yaw_offset_deg}
+              depthMode={solve?.depth_mode}
+              fovDeg={solve?.fov_deg}
+              camHeight={solve?.camera_height_m}
+              pitchDeg={solve?.camera_pitch_deg}
+              rollDeg={solve?.camera_roll_deg}
+              hipHeight={solve?.hip_height_m}
+              hipHeightAuto={solve?.hip_height_auto}
+              anchorM={solve?.hip_depth_m}
+              anchorX={solve?.anchor_x_m}
+              hipYOffsetM={solve?.hip_y_offset_m}
+              floorClamp={solve?.floor_clamp}
+              dzGain={solve?.dz_gain}
+              legDzGain={solve?.leg_dz_gain}
+              legDzMax={solve?.leg_dz_max_m}
+              kinZPrior={solve?.kin_z_prior}
+              kinFlipDeg={solve?.kin_flip_deg}
+              reprojMaxPx={solve?.reproj_max_px}
+              limbMaxStepM={solve?.limb_max_step_m}
+              boneLenTol={solve?.bone_len_tol}
+              kneeBlendM={solve?.knee_blend_m}
+              cameras={status?.cameras}
+            />
+            <MemoAnthro
+              segments={anthroSegments}
+              source={anthroSource}
+              measuring={anthroMeasuring}
+              frames={anthroFrames}
+              measuringDone={anthroDone}
+              onManual={onManual}
+              onReset={onReset}
+            />
+            <MemoRig rig={status?.rig ?? null} defaultOpen={activeTab === "calib"} />
+          </>
+        )}
+
+        {(activeTab === "engine" || activeTab === "all") && (
+          <>
+            <MemoModel model={status?.model ?? null} timing={status?.timing ?? null}
+                       solve={status?.solve ?? null} pose={status?.pose ?? null}
+                       hardware={status?.hardware ?? null} />
+            <TelemetryPanel telemetry={telemetry} timing={status?.timing ?? null} cameras={status?.cameras ?? null} />
+            <MemoFiltering
+              filter={status?.filter}
+            />
+          </>
+        )}
+
+        {(activeTab === "debug" || activeTab === "all") && (
+          <>
+            <TrackersPanel
+              trackers={trackers}
+              scaleM={solve?.scale_m}
+              yawDeg={solve?.yaw_offset_deg}
+              depthMode={solve?.depth_mode}
+            />
+            <DebugPanel
+              telemetry={telemetry}
+              patternActive={status?.debug.pattern_active ?? false}
+              replay={status?.replay ?? null}
+              defaultOpen={activeTab === "debug"}
+            />
+          </>
+        )}
       </main>
       <Toasts />
       {showOverlayCfg && status?.overlay && (
