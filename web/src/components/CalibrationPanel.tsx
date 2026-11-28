@@ -81,6 +81,7 @@ export function CalibrationPanel({
   const [boneTolIn, setBoneTolIn] = useState("");
   const [kneeBlendIn, setKneeBlendIn] = useState("");
   const [fovDist, setFovDist] = useState("");
+  const [humanRefining, setHumanRefining] = useState(false);
   const [markerCm, setMarkerCm] = useState(() => {
     try {
       return localStorage.getItem("aruco_marker_cm") || "16";
@@ -421,6 +422,41 @@ export function CalibrationPanel({
             title="Откалибровать все активные камеры одновременно по общему ArUco-маркеру ID 0 на полу"
           >
             📐 Calibrate Multi-Cam (ArUco)
+          </button>
+          <button
+            className={`chip ${humanRefining ? "on" : ""}`}
+            disabled={humanRefining}
+            onClick={() => {
+              setHumanRefining(true);
+              api.calibMulticamHumanStart(5.0)
+                .then(() => {
+                  toast("Походите перед камерами 5 сек — идёт сбор точек…", "ok");
+                  setTimeout(() => {
+                    api.calibMulticamHumanFinish()
+                      .then((res) => {
+                        const first = Object.entries(res.refined ?? {})[0];
+                        if (first) {
+                          const [slot, info] = first;
+                          toast(
+                            `Cam #${slot} уточнена: ошибка ${info.before_px}px → ${info.after_px}px (${info.pairs_used} пар)`,
+                            "ok",
+                          );
+                        } else {
+                          toast("Уточнение по человеку завершено", "ok");
+                        }
+                      })
+                      .catch((e) => toast(String(e), "error"))
+                      .finally(() => setHumanRefining(false));
+                  }, 5200);
+                })
+                .catch((e) => {
+                  toast(String(e), "error");
+                  setHumanRefining(false);
+                });
+            }}
+            title="Уточнить взаимное положение камер по человеку (5 сек движения перед камерами поверх ArUco)"
+          >
+            {humanRefining ? "⏳ Collecting (5s)…" : "🏃 Refine from Person (5s)"}
           </button>
           {cameras.map((c) => (
             <span key={c.slot} className="hint">

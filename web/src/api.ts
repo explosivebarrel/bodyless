@@ -564,6 +564,11 @@ export const api = {
       marker_dist_m?: number;
       error?: string;
     }>("/api/calib/camera_auto", body ?? {}),
+  calibMulticamHumanStart: (duration_s = 5.0) =>
+    postJson<{ started: boolean; duration_s: number }>("/api/calib/multicam-human-start", { duration_s }),
+  calibMulticamHumanFinish: () =>
+    postJson<{ refined: Record<string, { before_px: number; after_px: number; pairs_used: number }>; applied: boolean }>(
+      "/api/calib/multicam-human-finish", {}),
   calibMulticamAruco: (body?: { marker_size_cm?: number; marker_id?: number; marker_ids?: number[] }) =>
     postJson<{
       method?: string;

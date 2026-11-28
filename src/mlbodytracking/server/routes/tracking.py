@@ -503,6 +503,103 @@ async def calib_multicam_aruco(request: Request):
     }
 
 
+@router.post("/api/calib/multicam-human-start")
+async def calib_multicam_human_start(request: Request):
+    """Start collecting synchronized 2D human keypoint pairs to refine multi-cam extrinsics."""
+    runtime = getattr(request.app.state, "runtime", None)
+    if runtime is None:
+        return JSONResponse({"error": "no runtime"}, status_code=503)
+    ext_map = runtime.get("triangulate_extrinsics_map")
+    if not ext_map:
+        return JSONResponse({"error": "calibrate multi-cam with ArUco first"}, status_code=409)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    dur = max(2.0, min(20.0, float((body or {}).get("duration_s", 5.0))))
+    runtime["human_refine_collect"] = {
+        "until": time.time() + dur,
+        "samples": {},
+        "sizes": {},
+    }
+    return {"started": True, "duration_s": dur}
+
+
+@router.post("/api/calib/multicam-human-finish")
+async def calib_multicam_human_finish(request: Request):
+    """Run bundle adjustment on collected 2D keypoint pairs and update extrinsics."""
+    import cv2
+    import numpy as np
+    from mlbodytracking.solve.triangulate import refine_extrinsics_bundle
+
+    runtime = getattr(request.app.state, "runtime", None)
+    cfg_app = get_config(request.app.state)
+    if runtime is None:
+        return JSONResponse({"error": "no runtime"}, status_code=503)
+    hc = runtime.pop("human_refine_collect", None)
+    ext_map = runtime.get("triangulate_extrinsics_map")
+    if not isinstance(hc, dict) or not ext_map:
+        return JSONResponse({"error": "no human refinement data collected"}, status_code=409)
+
+    samples_map: dict[int, list] = hc.get("samples", {})
+    sizes: dict[int, tuple[int, int]] = hc.get("sizes", {})
+    w0, h0 = sizes.get(0, (640, 480))
+    fov0 = float(next(iter(ext_map.values()))[2])
+
+    results: dict[int, dict] = {}
+    errors: dict[int, str] = {}
+    for s, ext in list(ext_map.items()):
+        s_samples = samples_map.get(s, [])
+        if len(s_samples) < 5:
+            errors[s] = f"only {len(s_samples)} synced frames collected"
+            continue
+        R_init, t_init, _, fovi = ext
+        wi, hi = sizes.get(s, (w0, h0))
+        res = refine_extrinsics_bundle(
+            s_samples, R_init, t_init, w0, h0, fov0, wi, hi, float(fovi)
+        )
+        if "error" in res:
+            errors[s] = res["error"]
+            continue
+        R_opt, t_opt = res["R"], res["t"]
+        ext_map[s] = (R_opt, t_opt, ext[2], ext[3])
+        if s == 1:
+            runtime["triangulate_extrinsics"] = ext_map[s]
+        results[s] = {
+            "before_px": res["before_px"],
+            "after_px": res["after_px"],
+            "pairs_used": res["pairs_used"],
+        }
+
+        # Persist refined extrinsics into config relative to cam0
+        if cfg_app is not None:
+            sc_cfg = (
+                cfg_app.secondary_camera
+                if s == 1
+                else (cfg_app.extra_cameras[s - 2] if 0 <= s - 2 < len(cfg_app.extra_cameras) else None)
+            )
+            if sc_cfg is not None:
+                rvec0 = np.asarray(sc_cfg.cam0_rvec or [0.0, 0.0, 0.0], dtype=np.float64).reshape(3, 1)
+                tvec0 = np.asarray(sc_cfg.cam0_tvec or [0.0, 0.0, 0.0], dtype=np.float64).reshape(3)
+                R0_m, _ = cv2.Rodrigues(rvec0)
+                R1_m = R_opt.T @ R0_m
+                t1_m = R_opt.T @ (tvec0 - t_opt)
+                rvec1, _ = cv2.Rodrigues(R1_m)
+                sc_cfg.cam0_rvec = [float(v) for v in rvec0.ravel()]
+                sc_cfg.cam0_tvec = [float(v) for v in tvec0.ravel()]
+                sc_cfg.rvec = [float(v) for v in rvec1.ravel()]
+                sc_cfg.tvec = [float(v) for v in t1_m.ravel()]
+
+    if not results:
+        return JSONResponse(
+            {"error": next(iter(errors.values()), "refinement failed")},
+            status_code=409,
+        )
+    if cfg_app is not None:
+        cfg_app.save()
+    return {"refined": results, "errors": errors, "applied": True}
+
+
 @router.post("/api/config/secondary-camera")
 async def config_secondary_camera(request: Request):
     """Enable, disable, or reconfigure the secondary camera and hot-swap it live."""

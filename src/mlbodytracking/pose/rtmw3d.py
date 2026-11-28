@@ -507,6 +507,26 @@ class PoseWorker:
                             "R_to_0": R_i0, "t_to_0": t_i0,
                         })
                     if len(views) >= 2:
+                        hc = self.runtime.get("human_refine_collect") if self.runtime is not None else None
+                        if isinstance(hc, dict) and time.time() <= hc.get("until", 0.0):
+                            samples_map = hc.setdefault("samples", {})
+                            for s, raw_i in sorted(raw_synced.items()):
+                                if s not in ext_map:
+                                    continue
+                                ki = raw_i.k2d if raw_i.k2d is not None else raw_i.keypoints
+                                if ki is None:
+                                    continue
+                                lst = samples_map.setdefault(s, [])
+                                if len(lst) < 120:
+                                    hi, wi = all_frames[s][0].shape[:2]
+                                    hc.setdefault("sizes", {})[s] = (wi, hi)
+                                    hc["sizes"][0] = (w0, h0)
+                                    lst.append((
+                                        k0.copy(),
+                                        obs.scores.copy() if obs.scores is not None else None,
+                                        ki.copy(),
+                                        raw_i.scores.copy() if raw_i.scores is not None else None,
+                                    ))
                         from mlbodytracking.solve.triangulate import triangulate_multiview
                         cfg_app = self.runtime.get("config") if self.runtime is not None else None
                         reproj_thr = float(getattr(getattr(cfg_app, "solve", None), "reproj_max_px", 28.0))

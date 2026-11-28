@@ -30,8 +30,14 @@ async def steamvr_calibrate(request: Request):
     res = svr.calibrate(solv.last_metric, config=cfg.steamvr if cfg else None)
     if "error" in res:
         return JSONResponse(res, status_code=503)
-    if "success" in res and res["success"] and cfg is not None:
-        cfg.save()
+    if "success" in res and res["success"]:
+        # Also align main solver (OSC / VRChat) scale & yaw to the HMD
+        solv.scale_m = float(res["scale"])
+        solv.yaw_offset_deg = float(res["yaw_deg"])
+        if cfg is not None:
+            cfg.solve.scale_m = solv.scale_m
+            cfg.solve.yaw_offset_deg = solv.yaw_offset_deg
+            cfg.save()
     return res
 
 

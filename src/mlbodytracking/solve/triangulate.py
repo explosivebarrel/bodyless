@@ -303,3 +303,123 @@ def triangulate_multiview(
         "mean_reproj_px": round(float(np.mean(reproj_errs)), 2) if reproj_errs else None,
         "views": len(views),
     }
+
+
+def refine_extrinsics_bundle(
+    samples: list[tuple[np.ndarray, np.ndarray | None, np.ndarray, np.ndarray | None]],
+    R_init: np.ndarray,
+    t_init: np.ndarray,
+    w0: int,
+    h0: int,
+    fov0: float,
+    wi: int,
+    hi: int,
+    fovi: float,
+    min_score: float = 0.35,
+) -> dict[str, Any]:
+    """Refine 6-DoF relative extrinsics (R_ito0, t_ito0) using synchronized human 2D keypoints.
+
+    Keeps the ArUco metric baseline ||t|| softly anchored so scale does not drift.
+    """
+    from scipy.optimize import least_squares
+
+    uv0_list: list[np.ndarray] = []
+    uvi_list: list[np.ndarray] = []
+    for k0, s0, ki, si in samples:
+        n_j = min(17, len(k0), len(ki))
+        for j in range(n_j):
+            u0, v0 = float(k0[j][0]), float(k0[j][1])
+            ui, vi = float(ki[j][0]), float(ki[j][1])
+            if not (1.0 < u0 < w0 - 1.0 and 1.0 < v0 < h0 - 1.0):
+                continue
+            if not (1.0 < ui < wi - 1.0 and 1.0 < vi < hi - 1.0):
+                continue
+            if s0 is not None and j < len(s0) and float(s0[j]) < min_score:
+                continue
+            if si is not None and j < len(si) and float(si[j]) < min_score:
+                continue
+            uv0_list.append([u0, v0])
+            uvi_list.append([ui, vi])
+
+    if len(uv0_list) < 20:
+        return {"error": f"too few valid joint pairs ({len(uv0_list)} < 20); stand in view of both cameras"}
+
+    uv0 = np.asarray(uv0_list, dtype=np.float64)
+    uvi = np.asarray(uvi_list, dtype=np.float64)
+    f0 = float(focal_px(w0, h0, fov0))
+    fi = float(focal_px(wi, hi, fovi))
+    cx0, cy0 = w0 / 2.0, h0 / 2.0
+    cxi, cyi = wi / 2.0, hi / 2.0
+
+    d0 = np.column_stack([(uv0[:, 0] - cx0) / f0, (uv0[:, 1] - cy0) / f0, np.ones(len(uv0))])
+    d0 /= np.linalg.norm(d0, axis=1, keepdims=True)
+    di_local = np.column_stack([(uvi[:, 0] - cxi) / fi, (uvi[:, 1] - cyi) / fi, np.ones(len(uvi))])
+    di_local /= np.linalg.norm(di_local, axis=1, keepdims=True)
+
+    R0_mat = np.asarray(R_init, dtype=np.float64).reshape(3, 3)
+    t0_vec = np.asarray(t_init, dtype=np.float64).reshape(3)
+    base_len = float(np.linalg.norm(t0_vec))
+
+    def _residuals(params: np.ndarray) -> np.ndarray:
+        dr = params[:3].reshape(3, 1)
+        dt = params[3:6]
+        dR, _ = cv2.Rodrigues(dr)
+        R = dR @ R0_mat
+        t = t0_vec + dt
+
+        di = di_local @ R.T  # (N, 3)
+        a = 1.0  # ||d0||^2 = 1
+        c = 1.0  # ||di||^2 = 1
+        b = np.sum(d0 * di, axis=1)
+        # w = o0 - oi = -t
+        d = np.sum(d0 * (-t), axis=1)
+        e = np.sum(di * (-t), axis=1)
+        denom = np.maximum(1e-6, a * c - b * b)
+        s = (b * e - c * d) / denom
+        t_param = (a * e - b * d) / denom
+        p0 = d0 * s[:, None]
+        pi = t[None, :] + di * t_param[:, None]
+        pt = 0.5 * (p0 + pi)
+
+        z0 = np.where(np.abs(pt[:, 2]) > 0.1, pt[:, 2], 0.1)
+        u0_hat = f0 * (pt[:, 0] / z0) + cx0
+        v0_hat = f0 * (pt[:, 1] / z0) + cy0
+
+        pt_i = (pt - t[None, :]) @ R  # R^T (pt - t)
+        zi = np.where(np.abs(pt_i[:, 2]) > 0.1, pt_i[:, 2], 0.1)
+        ui_hat = fi * (pt_i[:, 0] / zi) + cxi
+        vi_hat = fi * (pt_i[:, 1] / zi) + cyi
+
+        res = np.concatenate([
+            u0_hat - uv0[:, 0],
+            v0_hat - uv0[:, 1],
+            ui_hat - uvi[:, 0],
+            vi_hat - uvi[:, 1],
+            np.array([(float(np.linalg.norm(t)) - base_len) * 200.0]),
+        ])
+        return res
+
+    r_init_res = _residuals(np.zeros(6))[:-1]
+    before_px = float(np.sqrt(np.mean(r_init_res ** 2)))
+
+    sol = least_squares(
+        _residuals,
+        np.zeros(6, dtype=np.float64),
+        loss="huber",
+        f_scale=4.0,
+        max_nfev=60,
+    )
+    dR_opt, _ = cv2.Rodrigues(sol.x[:3].reshape(3, 1))
+    R_opt = dR_opt @ R0_mat
+    t_opt = t0_vec + sol.x[3:6]
+
+    r_after_res = _residuals(sol.x)[:-1]
+    after_px = float(np.sqrt(np.mean(r_after_res ** 2)))
+
+    return {
+        "R": R_opt,
+        "t": t_opt,
+        "before_px": round(before_px, 2),
+        "after_px": round(after_px, 2),
+        "pairs_used": len(uv0_list),
+    }
