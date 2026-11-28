@@ -1,7 +1,7 @@
 import { api } from "../api";
-import type { CameraSlotStatus, TelemetryState, TimingBlock } from "../api";
+import type { CameraSlotStatus, ReplayClip, ReplayStatus, TelemetryState, TimingBlock } from "../api";
 import { toast } from "../toast";
-import { Fragment, memo } from "react";
+import { Fragment, memo, useEffect, useState } from "react";
 import { Panel } from "./Panel";
 import { TelemetryCharts } from "./TelemetryCharts";
 
@@ -10,18 +10,38 @@ import { TelemetryCharts } from "./TelemetryCharts";
 export const DebugPanel = memo(function DebugPanel({
   telemetry,
   patternActive,
+  replay,
   collapsible = true, defaultOpen = false,
 }: {
   telemetry: TelemetryState | null;
   patternActive: boolean;
+  replay?: ReplayStatus | null;
   collapsible?: boolean;
   defaultOpen?: boolean;
 }) {
   const n = telemetry?.records.length ?? 0;
   const last = n > 0 ? telemetry!.records[n - 1] : null;
+  const [clips, setClips] = useState<ReplayClip[]>([]);
+  const [selectedClip, setSelectedClip] = useState<string>("");
+  const [busy, setBusy] = useState(false);
+
+  const refreshClips = () => {
+    api.replayStatus()
+      .then((r) => {
+        setClips(r.clips ?? []);
+        if (r.clips?.length && !r.clips.some((c) => c.name === selectedClip)) {
+          setSelectedClip(r.clips[0].name);
+        }
+      })
+      .catch(() => undefined);
+  };
+
+  useEffect(() => {
+    refreshClips();
+  }, [replay?.recording, replay?.replaying]);
 
   return (
-    <Panel title="Debug" collapsible={collapsible} defaultOpen={defaultOpen}>
+    <Panel title="Debug & Replay" collapsible={collapsible} defaultOpen={defaultOpen}>
       <div className="row">
         <button
           onClick={() => api.debugPattern()
@@ -40,13 +60,126 @@ export const DebugPanel = memo(function DebugPanel({
               (r as { error?: string })?.error ? "error" : "ok"))
             .catch((e) => toast(String(e), "error"))}
         >
-          Record: {telemetry?.recording ? "on" : "off"}
+          Telemetry Log: {telemetry?.recording ? "on" : "off"}
         </button>
       </div>
-      <div className="hint">
-        Test pattern moves the trackers synthetically — if VRChat shows the
-        motion, the OSC chain works and any remaining issue is in the solve
-        stage. Record writes debug/telemetry.jsonl for offline analysis.
+      <div className="sep" />
+      <div className="section-title">Video Record &amp; Replay (Multi-Cam)</div>
+      <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+        {!replay?.recording ? (
+          <button
+            className="chip"
+            disabled={busy || Boolean(replay?.replaying)}
+            onClick={() => {
+              setBusy(true);
+              api.replayRecordStart(15)
+                .then((r) => {
+                  if (r.error) toast(r.error, "error");
+                  else toast(`Recording 15s clip: ${r.clip}`, "ok");
+                })
+                .catch((e) => toast(String(e), "error"))
+                .finally(() => setBusy(false));
+            }}
+            title="Записать 15 секунд синхронного видео со всех активных камер в debug/replays/"
+          >
+            ⏺ Record 15s Clip
+          </button>
+        ) : (
+          <button
+            className="chip on"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              api.replayRecordStop()
+                .then(() => {
+                  toast("Recording saved", "ok");
+                  refreshClips();
+                })
+                .catch((e) => toast(String(e), "error"))
+                .finally(() => setBusy(false));
+            }}
+          >
+            ⏹ Stop ({replay.record_elapsed_s.toFixed(1)}s · {replay.record_frames}f)
+          </button>
+        )}
+
+        {clips.length > 0 && (
+          <>
+            <select
+              value={selectedClip}
+              onChange={(e) => setSelectedClip(e.target.value)}
+              disabled={busy || Boolean(replay?.replaying)}
+            >
+              {clips.map((c) => (
+                <option key={c.name} value={c.name}>
+                  {c.name} ({c.duration_s}s · {c.slots.length} cam · {c.fps} fps)
+                </option>
+              ))}
+            </select>
+            {!replay?.replaying ? (
+              <>
+                <button
+                  className="chip"
+                  disabled={busy || Boolean(replay?.recording) || !selectedClip}
+                  onClick={() => {
+                    setBusy(true);
+                    api.replayStart(selectedClip)
+                      .then((r) => toast(`Replaying ${r.clip} (${r.frames} frames)`, "ok"))
+                      .catch((e) => toast(String(e), "error"))
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  ▶ Replay
+                </button>
+                <button
+                  className="chip"
+                  disabled={busy || !selectedClip}
+                  onClick={() => {
+                    api.replayDelete(selectedClip)
+                      .then(() => {
+                        toast(`Deleted ${selectedClip}`, "ok");
+                        refreshClips();
+                      })
+                      .catch((e) => toast(String(e), "error"));
+                  }}
+                  title="Удалить выбранный клип"
+                >
+                  🗑
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  className="chip"
+                  onClick={() => api.replayPause().catch((e) => toast(String(e), "error"))}
+                >
+                  {replay.paused ? "▶ Resume" : "⏸ Pause"}
+                </button>
+                <button
+                  className="chip on"
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    api.replayStop()
+                      .then(() => toast("Returned to live cameras", "ok"))
+                      .catch((e) => toast(String(e), "error"))
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  ⏹ Back to Live ({replay.frame_idx}/{replay.total_frames})
+                </button>
+              </>
+            )}
+          </>
+        )}
+      </div>
+      {replay?.replaying && (
+        <div className="warn" style={{ marginTop: 6 }}>
+          REPLAY MODE ACTIVE: {replay.active_clip} — живые камеры временно заменены записью.
+        </div>
+      )}
+      <div className="hint" style={{ marginTop: 6 }}>
+        Запишите 10–15 сек движений, нажмите Replay и меняйте модели, фильтры или солвер без повторного вставания перед камерами.
       </div>
       <div className="kv">
         <span>records</span>

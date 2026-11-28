@@ -342,6 +342,29 @@ export interface Status {
   overlay?: OverlayStyle | null;
   skeleton?: SkeletonState | null;
   rig?: RigConfigState | null;
+  replay?: ReplayStatus | null;
+}
+
+export interface ReplayClip {
+  name: string;
+  created_at: string;
+  fps: number;
+  slots: number[];
+  frames: number;
+  duration_s: number;
+}
+
+export interface ReplayStatus {
+  recording: boolean;
+  record_clip: string | null;
+  record_elapsed_s: number;
+  record_frames: number;
+  replaying: boolean;
+  active_clip: string | null;
+  paused: boolean;
+  frame_idx: number;
+  total_frames: number;
+  slots: number[];
 }
 
 export interface ResolutionState {
@@ -627,6 +650,20 @@ export const api = {
   configMulticamSync: (body: { mode?: "sync" | "latest"; max_skew_ms?: number }) =>
     postJson<{ saved: boolean; multicam_sync_mode: string; multicam_max_skew_ms: number }>(
       "/api/config/multicam-sync", body),
+  replayStatus: () =>
+    get<ReplayStatus & { clips: ReplayClip[] }>("/api/replay/status"),
+  replayRecordStart: (duration_s = 15, name?: string) =>
+    postJson<{ started?: boolean; clip?: string; error?: string }>("/api/replay/record/start", { duration_s, name }),
+  replayRecordStop: () =>
+    postJson<{ stopped: boolean; clip?: string }>("/api/replay/record/stop", {}),
+  replayStart: (clip: string) =>
+    postJson<{ replaying: boolean; clip: string; frames: number; fps: number }>("/api/replay/start", { clip }),
+  replayStop: () =>
+    postJson<{ replaying: boolean }>("/api/replay/stop", {}),
+  replayPause: (paused?: boolean) =>
+    postJson<{ paused: boolean }>("/api/replay/pause", paused === undefined ? {} : { paused }),
+  replayDelete: (clip: string) =>
+    fetch(`/api/replay/${encodeURIComponent(clip)}`, { method: "DELETE" }).then((r) => r.json()),
   sourceCameras: () =>
     get<{ cameras: PhoneCamera[]; serial?: string; error?: string }>("/api/source/cameras"),
   adbDevices: () => get<AdbState>("/api/source/adb"),

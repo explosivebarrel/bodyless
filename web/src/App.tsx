@@ -261,7 +261,11 @@ export default function App() {
           yawDeg={solve?.yaw_offset_deg}
           depthMode={solve?.depth_mode}
         />
-        <DebugPanel telemetry={telemetry} patternActive={status?.debug.pattern_active ?? false} />
+        <DebugPanel
+          telemetry={telemetry}
+          patternActive={status?.debug.pattern_active ?? false}
+          replay={status?.replay ?? null}
+        />
       </main>
       <Toasts />
       {showOverlayCfg && status?.overlay && (

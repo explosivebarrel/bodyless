@@ -290,4 +290,6 @@ def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
                       if sv is not None and getattr(sv, "last_skeleton", None) is not None
                       else None)(active_solver)),
         "rig": (cfg.rig.to_dict() if (cfg is not None and getattr(cfg, "rig", None) is not None) else None),
+        "replay": (runtime["replay_manager"].status()
+                   if (runtime or {}).get("replay_manager") is not None else None),
     }

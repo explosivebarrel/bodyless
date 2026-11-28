@@ -279,3 +279,94 @@ async def camera_resolution_set(request: Request, width: int = 0, height: int = 
                  if scrcpy else
                  "live reopen; the driver may negotiate a different size"),
     }
+
+
+def _get_replay_mgr(app_state):
+    mgr = getattr(app_state, "replay_manager", None)
+    if mgr is None:
+        from mlbodytracking.capture.replay import ReplayManager
+        mgr = ReplayManager()
+        app_state.replay_manager = mgr
+        rt = getattr(app_state, "runtime", None)
+        if isinstance(rt, dict):
+            rt["replay_manager"] = mgr
+    return mgr
+
+
+@router.get("/api/replay/status")
+async def replay_status(request: Request):
+    mgr = _get_replay_mgr(request.app.state)
+    return {**mgr.status(), "clips": mgr.list_clips()}
+
+
+@router.post("/api/replay/record/start")
+async def replay_record_start(request: Request):
+    mgr = _get_replay_mgr(request.app.state)
+    camera = get_camera(request.app.state)
+    rt = getattr(request.app.state, "runtime", None) or {}
+    multi_hub = rt.get("multi_hub")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    dur = float((body or {}).get("duration_s", 15.0))
+    name = (body or {}).get("name")
+    return mgr.start_recording(camera, multi_hub=multi_hub, duration_s=dur, name=name)
+
+
+@router.post("/api/replay/record/stop")
+async def replay_record_stop(request: Request):
+    mgr = _get_replay_mgr(request.app.state)
+    return await asyncio.to_thread(mgr.stop_recording)
+
+
+@router.post("/api/replay/start")
+async def replay_start(request: Request):
+    mgr = _get_replay_mgr(request.app.state)
+    camera = get_camera(request.app.state)
+    rt = getattr(request.app.state, "runtime", None) or {}
+    multi_hub = rt.get("multi_hub")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    clip = str((body or {}).get("clip", "")).strip()
+    if not clip:
+        return JSONResponse({"error": "clip name required"}, status_code=400)
+    res = await asyncio.to_thread(mgr.start_replay, clip, camera, multi_hub)
+    if "error" in res:
+        return JSONResponse(res, status_code=400)
+    return res
+
+
+@router.post("/api/replay/stop")
+async def replay_stop(request: Request):
+    mgr = _get_replay_mgr(request.app.state)
+    camera = get_camera(request.app.state)
+    cfg_app = get_config(request.app.state)
+    rt = getattr(request.app.state, "runtime", None) or {}
+    multi_hub = rt.get("multi_hub")
+    return await asyncio.to_thread(mgr.stop_replay, cfg_app, camera, multi_hub)
+
+
+@router.post("/api/replay/pause")
+async def replay_pause(request: Request):
+    mgr = _get_replay_mgr(request.app.state)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    paused = (body or {}).get("paused")
+    res = mgr.set_paused(paused)
+    if "error" in res:
+        return JSONResponse(res, status_code=400)
+    return res
+
+
+@router.delete("/api/replay/{clip}")
+async def replay_delete(request: Request, clip: str):
+    mgr = _get_replay_mgr(request.app.state)
+    res = mgr.delete_clip(clip)
+    if "error" in res:
+        return JSONResponse(res, status_code=400)
+    return res
