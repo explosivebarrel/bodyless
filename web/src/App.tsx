@@ -219,7 +219,9 @@ export default function App() {
             onMirror={(v) => api.setMirror(v).catch((e) => toast(String(e), "error"))}
             onMirrorTrackers={(v) => api.setMirrorTrackers(v).catch((e) => toast(String(e), "error"))}
             onAnchorRelative={(v) => api.setAnchorRelative(v).catch((e) => toast(String(e), "error"))}
-            onOutputs={(osc, slimevr, vmt) => api.setOutputs(osc, slimevr, vmt).catch((e) => toast(String(e), "error"))}
+            onOutputs={(osc, slimevr, vmt, openvr_native) =>
+              api.setOutputs(osc, slimevr, vmt, openvr_native).catch((e) => toast(String(e), "error"))
+            }
             onResolution={(w, h) => api.setResolution(w, h).catch((e) => toast(String(e), "error"))}
             onGear={() => setShowOverlayCfg(true)}
           />

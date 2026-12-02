@@ -97,3 +97,27 @@ async def debug_record(request: Request, enable: bool = True):
     else:
         tel.disable()
     return {"recording": tel.recording}
+
+
+@router.get("/api/openvr/driver")
+async def openvr_driver_status():
+    from mlbodytracking.output.openvr_native import is_openvr_driver_installed
+    return {"installed": await asyncio.to_thread(is_openvr_driver_installed)}
+
+
+@router.post("/api/openvr/driver/install")
+async def openvr_driver_install():
+    from mlbodytracking.output.openvr_native import install_openvr_driver
+    res = await asyncio.to_thread(install_openvr_driver)
+    if "error" in res:
+        return JSONResponse(res, status_code=400)
+    return res
+
+
+@router.post("/api/openvr/driver/uninstall")
+async def openvr_driver_uninstall():
+    from mlbodytracking.output.openvr_native import uninstall_openvr_driver
+    res = await asyncio.to_thread(uninstall_openvr_driver)
+    if "error" in res:
+        return JSONResponse(res, status_code=400)
+    return res

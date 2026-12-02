@@ -724,6 +724,7 @@ class HighRateEmitter:
         steamvr: Any = None,
         slimevr: Any = None,
         vmt: Any = None,
+        openvr_native: Any = None,
         runtime: dict[str, Any] | None = None,
     ) -> None:
         self.motion_engine = motion_engine
@@ -731,6 +732,7 @@ class HighRateEmitter:
         self.steamvr = steamvr
         self.slimevr = slimevr
         self.vmt = vmt
+        self.openvr_native = openvr_native
         self._runtime = runtime
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -741,6 +743,7 @@ class HighRateEmitter:
         self._last_osc_ms: float | None = None
         self._last_slimevr_ms: float | None = None
         self._last_vmt_ms: float | None = None
+        self._last_openvr_native_ms: float | None = None
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -792,6 +795,7 @@ class HighRateEmitter:
                 sender = self._runtime.get("sender") if self._runtime else self.sender
                 slimevr = self._runtime.get("slimevr") if self._runtime else self.slimevr
                 vmt = self._runtime.get("vmt") if self._runtime else self.vmt
+                openvr_native = self._runtime.get("openvr_native") if self._runtime else self.openvr_native
 
                 if trackers:
                     if sender:
@@ -802,6 +806,10 @@ class HighRateEmitter:
                         t_vmt = time.perf_counter()
                         vmt.send([t for t in trackers if not t.name.endswith("_ankle")])
                         self._last_vmt_ms = round((time.perf_counter() - t_vmt) * 1000.0, 2)
+                    if openvr_native:
+                        t_ovn = time.perf_counter()
+                        openvr_native.send([t for t in trackers if not t.name.endswith("_ankle")])
+                        self._last_openvr_native_ms = round((time.perf_counter() - t_ovn) * 1000.0, 2)
                     if slimevr:
                         t_sli = time.perf_counter()
                         feed = trackers
@@ -875,4 +883,5 @@ class HighRateEmitter:
             "osc_ms": self._last_osc_ms,
             "slimevr_ms": self._last_slimevr_ms,
             "vmt_ms": self._last_vmt_ms,
+            "openvr_native_ms": self._last_openvr_native_ms,
         }

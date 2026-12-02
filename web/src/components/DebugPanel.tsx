@@ -222,6 +222,7 @@ export const TelemetryPanel = memo(function TelemetryPanel({
     ["slimevr send", timing?.slimevr_ms],
     ["steamvr send", timing?.steamvr_ms],
     ["vmt send", timing?.vmt_ms],
+    ["openvr native", timing?.openvr_native_ms],
     ["e2e (decode→send)", timing?.e2e_ms],
   ];
   return (

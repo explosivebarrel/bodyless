@@ -27,7 +27,7 @@ export function CameraPanel({
   onMirror: (v: boolean) => void;
   onMirrorTrackers: (v: boolean) => void;
   onAnchorRelative?: (v: boolean) => void;
-  onOutputs: (osc?: boolean, slimevr?: boolean, vmt?: boolean) => void;
+  onOutputs: (osc?: boolean, slimevr?: boolean, vmt?: boolean, openvr_native?: boolean) => void;
   onResolution: (w: number, h: number) => void;
   onGear: () => void;
 }) {
@@ -857,10 +857,29 @@ export function CameraPanel({
           <input
             type="checkbox"
             checked={status?.outputs?.vmt ?? false}
-            onChange={(e) => onOutputs(undefined, undefined, e.target.checked)}
+            onChange={(e) => onOutputs(undefined, undefined, e.target.checked, undefined)}
           />
           VMT (SteamVR)
         </label>
+        <label className="check" title="Свой нативный C++ OpenVR-драйвер BodyLess (порт 39571, без конфликта с контроллерами рук)">
+          <input
+            type="checkbox"
+            checked={status?.outputs?.openvr_native ?? false}
+            onChange={(e) => onOutputs(undefined, undefined, undefined, e.target.checked)}
+          />
+          SteamVR (Native)
+        </label>
+        <button
+          className="chip"
+          title="Установить/зарегистрировать наш C++ OpenVR-драйвер (driver_bodyless.dll) в SteamVR"
+          onClick={() => {
+            api.openvrDriverInstall()
+              .then(() => toast("BodyLess OpenVR driver installed! Перезапустите SteamVR.", "ok"))
+              .catch((e) => toast(String(e), "error"));
+          }}
+        >
+          ⚙ Install SteamVR Driver
+        </button>
         <button className="chip" title="overlay style" onClick={onGear}>
           ⚙ overlay
         </button>

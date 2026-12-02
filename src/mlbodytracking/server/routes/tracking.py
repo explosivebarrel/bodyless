@@ -1155,7 +1155,8 @@ async def config_anchor_relative(request: Request, enable: bool = True):
 
 
 @router.post("/api/config/outputs")
-async def config_outputs(request: Request, osc: bool | None = None, slimevr: bool | None = None, vmt: bool | None = None):
+async def config_outputs(request: Request, osc: bool | None = None, slimevr: bool | None = None,
+                         vmt: bool | None = None, openvr_native: bool | None = None):
     cfg_app = get_config(request.app.state)
     runtime = getattr(request.app.state, "runtime", None)
     pipe = runtime.get("pipeline") if runtime else None
@@ -1171,8 +1172,17 @@ async def config_outputs(request: Request, osc: bool | None = None, slimevr: boo
     if vmt is not None and vmt != cfg_app.vmt.enabled:
         cfg_app.vmt.enabled = vmt
         changed["vmt"] = vmt
+    if openvr_native is not None and openvr_native != cfg_app.openvr_native.enabled:
+        cfg_app.openvr_native.enabled = openvr_native
+        changed["openvr_native"] = openvr_native
     if not changed:
-        return {"osc": cfg_app.osc.enabled, "slimevr": cfg_app.slimevr.enabled, "vmt": cfg_app.vmt.enabled, "saved": False}
+        return {
+            "osc": cfg_app.osc.enabled,
+            "slimevr": cfg_app.slimevr.enabled,
+            "vmt": cfg_app.vmt.enabled,
+            "openvr_native": cfg_app.openvr_native.enabled,
+            "saved": False,
+        }
     emitter = runtime.get("emitter") if runtime else None
     if "osc" in changed:
         if osc:
@@ -1223,8 +1233,33 @@ async def config_outputs(request: Request, osc: bool | None = None, slimevr: boo
             runtime["vmt"] = None
             if emitter is not None:
                 emitter.vmt = None
+    if "openvr_native" in changed:
+        if openvr_native:
+            from mlbodytracking.output.openvr_native import OpenVRNativeSender
+            ovn_sender = OpenVRNativeSender(
+                ip=cfg_app.openvr_native.ip,
+                port=cfg_app.openvr_native.port,
+            )
+            runtime["openvr_native"] = ovn_sender
+            pipe.openvr_native = ovn_sender
+            if emitter is not None:
+                emitter.openvr_native = ovn_sender
+        else:
+            old = runtime.get("openvr_native")
+            if old is not None and hasattr(old, "close"):
+                old.close()
+            pipe.openvr_native = None
+            runtime["openvr_native"] = None
+            if emitter is not None:
+                emitter.openvr_native = None
     cfg_app.save()
-    return {"osc": cfg_app.osc.enabled, "slimevr": cfg_app.slimevr.enabled, "vmt": cfg_app.vmt.enabled, "saved": True}
+    return {
+        "osc": cfg_app.osc.enabled,
+        "slimevr": cfg_app.slimevr.enabled,
+        "vmt": cfg_app.vmt.enabled,
+        "openvr_native": cfg_app.openvr_native.enabled,
+        "saved": True,
+    }
 
 
 @router.get("/api/config/rig")

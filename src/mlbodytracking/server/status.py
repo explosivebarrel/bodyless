@@ -249,6 +249,7 @@ def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
             "osc": cfg.osc.enabled if cfg is not None else False,
             "slimevr": cfg.slimevr.enabled if cfg is not None else False,
             "vmt": cfg.vmt.enabled if (cfg is not None and getattr(cfg, "vmt", None) is not None) else False,
+            "openvr_native": cfg.openvr_native.enabled if (cfg is not None and getattr(cfg, "openvr_native", None) is not None) else False,
         },
         "debug": {
             "pattern_active": ((runtime or {}).get("pattern") is not None
@@ -298,6 +299,12 @@ def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
             "port": cfg.vmt.port if (cfg is not None and getattr(cfg, "vmt", None) is not None) else 39570,
             "sent_frames": 0,
         }),
+        "openvr_native": ((lambda ovn, c: {
+            "enabled": ovn is not None,
+            "ip": ovn.ip if ovn is not None else (c.openvr_native.ip if c and getattr(c, "openvr_native", None) else "127.0.0.1"),
+            "port": ovn.port if ovn is not None else (c.openvr_native.port if c and getattr(c, "openvr_native", None) else 39571),
+            "sent_frames": ovn.sent_frames if ovn is not None else 0,
+        })((runtime or {}).get("openvr_native"), cfg)),
         "overlay": (vars(cfg.overlay) if cfg is not None else None),
         "skeleton": ((lambda sv: getattr(sv, "last_skeleton", None).to_dict()
                       if sv is not None and getattr(sv, "last_skeleton", None) is not None

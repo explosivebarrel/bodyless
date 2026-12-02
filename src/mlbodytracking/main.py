@@ -110,6 +110,7 @@ def main() -> None:
                 frame_hook = None
                 from mlbodytracking.debug import Telemetry, TestPattern
                 from mlbodytracking.filter.one_euro import TrackerFilterSet
+                from mlbodytracking.output.openvr_native import OpenVRNativeSender
                 from mlbodytracking.output.osc import OSCTrackerSender
                 from mlbodytracking.output.slimevr import SlimeVRFeeder
                 from mlbodytracking.output.steamvr import SteamVRDriver
@@ -147,6 +148,9 @@ def main() -> None:
                                        port=config.vmt.port,
                                        time_offset=config.vmt.time_offset) \
                     if config.vmt.enabled else None
+                openvr_native = OpenVRNativeSender(ip=config.openvr_native.ip,
+                                                   port=config.openvr_native.port) \
+                    if config.openvr_native.enabled else None
 
                 filters = TrackerFilterSet(min_cutoff=config.filt.min_cutoff,
                                            beta=config.filt.beta,
@@ -165,6 +169,7 @@ def main() -> None:
                 )
                 emitter = HighRateEmitter(motion_engine=motion_engine, sender=sender,
                                           steamvr=steamvr, slimevr=slimevr, vmt=vmt,
+                                          openvr_native=openvr_native,
                                           runtime=runtime)
                 if config.filt.interp_enabled and config.filt.interp_rate_hz > 0:
                     emitter.start()
@@ -178,6 +183,7 @@ def main() -> None:
                     if config.debug.jsonl else None)
                 runtime.update({"solver": solver, "sender": sender,
                                 "steamvr": steamvr, "slimevr": slimevr, "vmt": vmt,
+                                "openvr_native": openvr_native,
                                 "filters": filters, "pattern": pattern,
                                 "telemetry": telemetry,
                                 "motion_engine": motion_engine, "emitter": emitter})
@@ -213,6 +219,8 @@ def main() -> None:
                                 runtime["sender"].send(tps)
                             if runtime.get("vmt"):
                                 runtime["vmt"].send(tps)
+                            if runtime.get("openvr_native"):
+                                runtime["openvr_native"].send(tps)
                         time.sleep(0.03)
 
                 threading.Thread(target=_pattern_loop, name="pattern",
@@ -221,6 +229,7 @@ def main() -> None:
                 pipeline = Pipeline(solver=solver, filters=filters,
                                     predictor=predictor, sender=sender,
                                     steamvr=steamvr, slimevr=slimevr, vmt=vmt,
+                                    openvr_native=openvr_native,
                                     telemetry=telemetry, runtime=runtime)
                 runtime["pipeline"] = pipeline
 
@@ -275,6 +284,8 @@ def main() -> None:
             runtime["steamvr"].close()
         if runtime.get("vmt") is not None and hasattr(runtime["vmt"], "close"):
             runtime["vmt"].close()
+        if runtime.get("openvr_native") is not None and hasattr(runtime["openvr_native"], "close"):
+            runtime["openvr_native"].close()
         multi_hub.close()
         source.close()
 

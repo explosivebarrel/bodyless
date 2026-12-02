@@ -333,8 +333,9 @@ export interface Status {
   steamvr?: SteamVRStatus;
   slimevr?: SlimeVRStatus;
   filter?: FilterStatus;
-  outputs?: { osc: boolean; slimevr: boolean; vmt?: boolean };
+  outputs?: { osc: boolean; slimevr: boolean; vmt?: boolean; openvr_native?: boolean };
   vmt?: { enabled: boolean; ip: string; port: number; sent_frames: number };
+  openvr_native?: { enabled: boolean; ip: string; port: number; sent_frames: number };
   debug: DebugStatus;
   telemetry: TelemetryState;
   timing?: Record<string, TimingBlock> | null;
@@ -460,6 +461,7 @@ export interface TelemetryRecord {
   slimevr_ms?: number;
   steamvr_ms?: number;
   vmt_ms?: number;
+  openvr_native_ms?: number;
   predict_ms?: number;
   e2e_ms?: number;
   gate?: string;
@@ -540,14 +542,18 @@ export const api = {
   setAnchorRelative: (enable: boolean) =>
     post<{ anchor_relative: boolean }>(
       `/api/config/anchor_relative?enable=${enable}`),
-  setOutputs: (osc?: boolean, slimevr?: boolean, vmt?: boolean) => {
+  setOutputs: (osc?: boolean, slimevr?: boolean, vmt?: boolean, openvr_native?: boolean) => {
     const q = new URLSearchParams();
     if (osc !== undefined) q.set("osc", String(osc));
     if (slimevr !== undefined) q.set("slimevr", String(slimevr));
     if (vmt !== undefined) q.set("vmt", String(vmt));
-    return post<{ osc: boolean; slimevr: boolean; vmt: boolean }>(
+    if (openvr_native !== undefined) q.set("openvr_native", String(openvr_native));
+    return post<{ osc: boolean; slimevr: boolean; vmt: boolean; openvr_native: boolean }>(
       `/api/config/outputs?${q.toString()}`);
   },
+  openvrDriverStatus: () => get<{ installed: boolean }>("/api/openvr/driver"),
+  openvrDriverInstall: () => post<{ installed?: boolean; driver_path?: string; error?: string }>("/api/openvr/driver/install"),
+  openvrDriverUninstall: () => post<{ installed?: boolean; driver_path?: string; error?: string }>("/api/openvr/driver/uninstall"),
   setOverlay: (patch: Partial<OverlayStyle>) =>
     postJson<{ applied: Record<string, unknown>; overlay: OverlayStyle }>(
       "/api/config/overlay", patch),
