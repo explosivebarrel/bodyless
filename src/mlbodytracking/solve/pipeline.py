@@ -79,13 +79,14 @@ def undo_yaw(trackers: list, yaw_deg: float,
 
 class Pipeline:
     def __init__(self, solver, filters, predictor, sender=None, steamvr=None,
-                 slimevr=None, telemetry=None, config=None, runtime=None):
+                 slimevr=None, vmt=None, telemetry=None, config=None, runtime=None):
         self.solver = solver
         self.filters = filters
         self.predictor = predictor
         self.sender = sender
         self.steamvr = steamvr
         self.slimevr = slimevr
+        self.vmt = vmt
         self.telemetry = telemetry
         self._config = config
         self._runtime = runtime
@@ -163,7 +164,7 @@ class Pipeline:
         # hard floor only: really garbage frames are not sent; gating on the
         # 133-landmark mean froze the trackers, the body_score floor (14
         # body joints) is the proven variant
-        osc_ms = steamvr_ms = slimevr_ms = None
+        osc_ms = steamvr_ms = slimevr_ms = vmt_ms = None
         gate = "sent"
         if (stats.get("body_score") or 0.0) < cfg.solve.min_mean_score:
             gate = "low_score"
@@ -171,7 +172,7 @@ class Pipeline:
             if motion_engine is not None:
                 motion_engine.update_observation(trackers, time.time())
 
-            # If high-rate emitter is active, it handles OSC / SlimeVR at 60-144 Hz
+            # If high-rate emitter is active, it handles OSC / SlimeVR / VMT at 60-144 Hz
             if is_high_rate and emitter is not None:
                 e_stats = emitter.stats() if hasattr(emitter, "stats") else {}
                 stats["interp_ms"] = e_stats.get("interp_ms")
@@ -180,6 +181,8 @@ class Pipeline:
                     osc_ms = e_stats.get("osc_ms")
                 if e_stats.get("slimevr_ms") is not None:
                     slimevr_ms = e_stats.get("slimevr_ms")
+                if e_stats.get("vmt_ms") is not None:
+                    vmt_ms = e_stats.get("vmt_ms")
                 if motion_engine is not None and predict_ms > 0:
                     preview_trackers = motion_engine.sample(time.time())
                     if preview_trackers:
@@ -194,6 +197,11 @@ class Pipeline:
                     self.sender.send([t for t in trackers
                                       if not t.name.endswith("_ankle")])
                     osc_ms = (time.perf_counter() - t_o) * 1000
+                if self.vmt:
+                    t_v = time.perf_counter()
+                    self.vmt.send([t for t in trackers
+                                   if not t.name.endswith("_ankle")])
+                    vmt_ms = (time.perf_counter() - t_v) * 1000
                 if self.slimevr:
                     t_sl = time.perf_counter()
                     feed = trackers if gate == "sent" else []
@@ -228,6 +236,8 @@ class Pipeline:
             stats["steamvr_ms"] = round(steamvr_ms, 2)
         if slimevr_ms is not None:
             stats["slimevr_ms"] = round(slimevr_ms, 2)
+        if vmt_ms is not None:
+            stats["vmt_ms"] = round(vmt_ms, 2)
 
         if self.telemetry is not None:
             rec = {"body_score": stats.get("body_score"),
@@ -244,6 +254,7 @@ class Pipeline:
                    "osc_ms": stats.get("osc_ms"),
                    "steamvr_ms": stats.get("steamvr_ms"),
                    "slimevr_ms": stats.get("slimevr_ms"),
+                   "vmt_ms": stats.get("vmt_ms"),
                    "e2e_ms": stats.get("e2e_ms"),
                    "predict_ms": predict_ms,
                    "gate": gate,

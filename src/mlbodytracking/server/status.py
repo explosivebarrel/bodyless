@@ -248,6 +248,7 @@ def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
         "outputs": {
             "osc": cfg.osc.enabled if cfg is not None else False,
             "slimevr": cfg.slimevr.enabled if cfg is not None else False,
+            "vmt": cfg.vmt.enabled if (cfg is not None and getattr(cfg, "vmt", None) is not None) else False,
         },
         "debug": {
             "pattern_active": ((runtime or {}).get("pattern") is not None
@@ -285,6 +286,17 @@ def build_status_payload(camera, camera_cfg, pose_worker=None, solver=None,
         } if (runtime or {}).get("slimevr") is not None else {
             "enabled": False,
             "connected": False,
+        }),
+        "vmt": ({
+            "enabled": True,
+            "ip": runtime["vmt"].ip,
+            "port": runtime["vmt"].port,
+            "sent_frames": runtime["vmt"].sent_frames,
+        } if (runtime or {}).get("vmt") is not None else {
+            "enabled": False,
+            "ip": cfg.vmt.ip if (cfg is not None and getattr(cfg, "vmt", None) is not None) else "127.0.0.1",
+            "port": cfg.vmt.port if (cfg is not None and getattr(cfg, "vmt", None) is not None) else 39570,
+            "sent_frames": 0,
         }),
         "overlay": (vars(cfg.overlay) if cfg is not None else None),
         "skeleton": ((lambda sv: getattr(sv, "last_skeleton", None).to_dict()

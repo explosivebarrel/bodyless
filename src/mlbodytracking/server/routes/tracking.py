@@ -1155,7 +1155,7 @@ async def config_anchor_relative(request: Request, enable: bool = True):
 
 
 @router.post("/api/config/outputs")
-async def config_outputs(request: Request, osc: bool | None = None, slimevr: bool | None = None):
+async def config_outputs(request: Request, osc: bool | None = None, slimevr: bool | None = None, vmt: bool | None = None):
     cfg_app = get_config(request.app.state)
     runtime = getattr(request.app.state, "runtime", None)
     pipe = runtime.get("pipeline") if runtime else None
@@ -1168,8 +1168,11 @@ async def config_outputs(request: Request, osc: bool | None = None, slimevr: boo
     if slimevr is not None and slimevr != cfg_app.slimevr.enabled:
         cfg_app.slimevr.enabled = slimevr
         changed["slimevr"] = slimevr
+    if vmt is not None and vmt != cfg_app.vmt.enabled:
+        cfg_app.vmt.enabled = vmt
+        changed["vmt"] = vmt
     if not changed:
-        return {"osc": cfg_app.osc.enabled, "slimevr": cfg_app.slimevr.enabled, "saved": False}
+        return {"osc": cfg_app.osc.enabled, "slimevr": cfg_app.slimevr.enabled, "vmt": cfg_app.vmt.enabled, "saved": False}
     emitter = runtime.get("emitter") if runtime else None
     if "osc" in changed:
         if osc:
@@ -1200,8 +1203,28 @@ async def config_outputs(request: Request, osc: bool | None = None, slimevr: boo
             runtime["slimevr"] = None
             if emitter is not None:
                 emitter.slimevr = None
+    if "vmt" in changed:
+        if vmt:
+            from mlbodytracking.output.vmt import VMTTrackerSender
+            vmt_sender = VMTTrackerSender(
+                ip=cfg_app.vmt.ip,
+                port=cfg_app.vmt.port,
+                time_offset=cfg_app.vmt.time_offset,
+            )
+            runtime["vmt"] = vmt_sender
+            pipe.vmt = vmt_sender
+            if emitter is not None:
+                emitter.vmt = vmt_sender
+        else:
+            old = runtime.get("vmt")
+            if old is not None and hasattr(old, "close"):
+                old.close()
+            pipe.vmt = None
+            runtime["vmt"] = None
+            if emitter is not None:
+                emitter.vmt = None
     cfg_app.save()
-    return {"osc": cfg_app.osc.enabled, "slimevr": cfg_app.slimevr.enabled, "saved": True}
+    return {"osc": cfg_app.osc.enabled, "slimevr": cfg_app.slimevr.enabled, "vmt": cfg_app.vmt.enabled, "saved": True}
 
 
 @router.get("/api/config/rig")

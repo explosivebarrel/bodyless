@@ -113,6 +113,7 @@ def main() -> None:
                 from mlbodytracking.output.osc import OSCTrackerSender
                 from mlbodytracking.output.slimevr import SlimeVRFeeder
                 from mlbodytracking.output.steamvr import SteamVRDriver
+                from mlbodytracking.output.vmt import VMTTrackerSender
                 from mlbodytracking.solve.pipeline import Pipeline
                 from mlbodytracking.solve.predict import PosePredictor
                 from mlbodytracking.solve.skeleton import TrackerPose
@@ -142,6 +143,10 @@ def main() -> None:
                                         port=config.slimevr.port,
                                         mac=config.slimevr.mac) \
                     if config.slimevr.enabled else None
+                vmt = VMTTrackerSender(ip=config.vmt.ip,
+                                       port=config.vmt.port,
+                                       time_offset=config.vmt.time_offset) \
+                    if config.vmt.enabled else None
 
                 filters = TrackerFilterSet(min_cutoff=config.filt.min_cutoff,
                                            beta=config.filt.beta,
@@ -159,7 +164,7 @@ def main() -> None:
                     interp_rate_hz=config.filt.interp_rate_hz if config.filt.interp_enabled else 0,
                 )
                 emitter = HighRateEmitter(motion_engine=motion_engine, sender=sender,
-                                          steamvr=steamvr, slimevr=slimevr,
+                                          steamvr=steamvr, slimevr=slimevr, vmt=vmt,
                                           runtime=runtime)
                 if config.filt.interp_enabled and config.filt.interp_rate_hz > 0:
                     emitter.start()
@@ -172,7 +177,7 @@ def main() -> None:
                     jsonl_path="debug/telemetry.jsonl"
                     if config.debug.jsonl else None)
                 runtime.update({"solver": solver, "sender": sender,
-                                "steamvr": steamvr, "slimevr": slimevr,
+                                "steamvr": steamvr, "slimevr": slimevr, "vmt": vmt,
                                 "filters": filters, "pattern": pattern,
                                 "telemetry": telemetry,
                                 "motion_engine": motion_engine, "emitter": emitter})
@@ -186,6 +191,9 @@ def main() -> None:
                     log.info("slimevr: feeder to %s:%s enabled (MAC %s)",
                              config.slimevr.host, config.slimevr.port,
                              config.slimevr.mac)
+                if vmt:
+                    log.info("vmt: sending SteamVR trackers to %s:%s",
+                             config.vmt.ip, config.vmt.port)
 
                 # debug pattern sends from its OWN thread: it must work
                 # even when the camera chain is offline (that's the whole
@@ -201,8 +209,10 @@ def main() -> None:
                                                          p["z"]]),
                                                np.array([0.0, 0.0, 0.0, 1.0]))
                                    for p in ptrs]
-                            if sender:
-                                sender.send(tps)
+                            if runtime.get("sender"):
+                                runtime["sender"].send(tps)
+                            if runtime.get("vmt"):
+                                runtime["vmt"].send(tps)
                         time.sleep(0.03)
 
                 threading.Thread(target=_pattern_loop, name="pattern",
@@ -210,7 +220,7 @@ def main() -> None:
 
                 pipeline = Pipeline(solver=solver, filters=filters,
                                     predictor=predictor, sender=sender,
-                                    steamvr=steamvr, slimevr=slimevr,
+                                    steamvr=steamvr, slimevr=slimevr, vmt=vmt,
                                     telemetry=telemetry, runtime=runtime)
                 runtime["pipeline"] = pipeline
 
@@ -263,6 +273,8 @@ def main() -> None:
             runtime["slimevr"].close()
         if runtime.get("steamvr") is not None and hasattr(runtime["steamvr"], "close"):
             runtime["steamvr"].close()
+        if runtime.get("vmt") is not None and hasattr(runtime["vmt"], "close"):
+            runtime["vmt"].close()
         multi_hub.close()
         source.close()
 

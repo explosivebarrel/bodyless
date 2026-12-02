@@ -277,6 +277,15 @@ class SlimeVRConfig:
 
 
 @dataclass
+class VMTConfig:
+    """Virtual Motion Tracker (gpsnmeajp/VirtualMotionTracker) OSC output for SteamVR games."""
+    enabled: bool = False
+    ip: str = "127.0.0.1"
+    port: int = 39570
+    time_offset: float = 0.0
+
+
+@dataclass
 class OverlayConfig:
     """Preview/isoview overlay style — SEPARATE per view (the user tunes
     each independently). Colors are RGB hex — the server converts to BGR
@@ -316,6 +325,7 @@ class AppConfig:
     osc: OSCConfig = field(default_factory=OSCConfig)
     steamvr: SteamVRConfig = field(default_factory=SteamVRConfig)
     slimevr: SlimeVRConfig = field(default_factory=SlimeVRConfig)
+    vmt: VMTConfig = field(default_factory=VMTConfig)
     filt: FilterConfig = field(default_factory=FilterConfig)
     anthro: AnthroConfig = field(default_factory=AnthroConfig)
     debug: DebugConfig = field(default_factory=DebugConfig)
@@ -364,6 +374,7 @@ class AppConfig:
             cfg.osc = merge("osc", cfg.osc)
             cfg.steamvr = merge("steamvr", cfg.steamvr)
             cfg.slimevr = merge("slimevr", cfg.slimevr)
+            cfg.vmt = merge("vmt", cfg.vmt)
             cfg.filt = merge("filt", cfg.filt)
             cfg.anthro = merge("anthro", cfg.anthro)
             cfg.debug = merge("debug", cfg.debug)

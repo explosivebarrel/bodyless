@@ -27,7 +27,7 @@ export function CameraPanel({
   onMirror: (v: boolean) => void;
   onMirrorTrackers: (v: boolean) => void;
   onAnchorRelative?: (v: boolean) => void;
-  onOutputs: (osc?: boolean, slimevr?: boolean) => void;
+  onOutputs: (osc?: boolean, slimevr?: boolean, vmt?: boolean) => void;
   onResolution: (w: number, h: number) => void;
   onGear: () => void;
 }) {
@@ -849,9 +849,17 @@ export function CameraPanel({
           <input
             type="checkbox"
             checked={status?.outputs?.slimevr ?? false}
-            onChange={(e) => onOutputs(undefined, e.target.checked)}
+            onChange={(e) => onOutputs(undefined, e.target.checked, undefined)}
           />
           SlimeVR
+        </label>
+        <label className="check" title="Virtual Motion Tracker (VMT) OSC -> SteamVR / Anthro Heat (port 39570)">
+          <input
+            type="checkbox"
+            checked={status?.outputs?.vmt ?? false}
+            onChange={(e) => onOutputs(undefined, undefined, e.target.checked)}
+          />
+          VMT (SteamVR)
         </label>
         <button className="chip" title="overlay style" onClick={onGear}>
           ⚙ overlay
