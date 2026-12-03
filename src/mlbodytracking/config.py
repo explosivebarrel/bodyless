@@ -169,6 +169,7 @@ class SolveConfig:
     floor_clamp: bool = False       # clamp all trackers to y >= floor_min_y_m
     floor_min_y_m: float = 0.02     # min height above floor when floor_clamp=True
     fov_profiles: dict[str, float] = field(default_factory=dict)  # "slot{N}:{W}x{H}" -> fov_deg
+    dist_profiles: dict[str, list[float]] = field(default_factory=dict)  # "slot{N}:{W}x{H}" -> [k1,k2,p1,p2,k3]
     yaw_offset_deg: float = 0.0
     swap_feet: bool = False
     max_offset_m: float = 1.5       # clamp runaway tracker offsets (extrapolated 2D)

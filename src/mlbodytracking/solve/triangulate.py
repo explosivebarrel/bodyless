@@ -80,6 +80,23 @@ def _intersect_rays_midpoint(
     return pt, gap
 
 
+def _undistort_k2(
+    k2: np.ndarray, w: int, h: int, fov_deg: float, dist: list[float] | np.ndarray | None
+) -> np.ndarray:
+    if dist is None or len(dist) < 4:
+        return k2
+    d = np.asarray(dist, dtype=np.float64).reshape(-1)
+    if not np.any(d):
+        return k2
+    f = focal_px(w, h, fov_deg)
+    K = np.array([[f, 0.0, w / 2.0], [0.0, f, h / 2.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+    pts = np.asarray(k2, dtype=np.float64).reshape(-1, 1, 2)
+    und = cv2.undistortPoints(pts, K, d, P=K).reshape(-1, 2)
+    zero_mask = (np.abs(k2[:, 0]) < 1.0) & (np.abs(k2[:, 1]) < 1.0)
+    und[zero_mask] = k2[zero_mask]
+    return und
+
+
 def triangulate_keypoints(
     k2_0: np.ndarray,
     scores_0: np.ndarray | None,
@@ -95,12 +112,16 @@ def triangulate_keypoints(
     t_1to0: np.ndarray,
     score_thr: float = 0.25,
     max_reproj_px: float = 45.0,
+    dist_0: list[float] | np.ndarray | None = None,
+    dist_1: list[float] | np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
     """Triangulate N 2D keypoints from two views into Camera 0 OpenCV 3D space.
 
     Returns (world_pts (N, 3), valid_mask (N,), stats_dict).
     Unobserved/rejected joints remain [0, 0, 0] with valid_mask[i] = False.
     """
+    k2_0 = _undistort_k2(k2_0, w0, h0, fov0_deg, dist_0)
+    k2_1 = _undistort_k2(k2_1, w1, h1, fov1_deg, dist_1)
     n = min(len(k2_0), len(k2_1))
     world_pts = np.zeros((len(k2_0), 3), dtype=np.float64)
     valid = np.zeros(len(k2_0), dtype=bool)
@@ -204,6 +225,7 @@ def triangulate_multiview(
                 v0["k2"], v0.get("scores"), v0["w"], v0["h"], v0["fov"],
                 v1["k2"], v1.get("scores"), v1["w"], v1["h"], v1["fov"],
                 R1, t1, score_thr=score_thr, max_reproj_px=max_reproj_px,
+                dist_0=v0.get("dist"), dist_1=v1.get("dist"),
             )
 
     n = min(len(v["k2"]) for v in views)
@@ -216,8 +238,9 @@ def triangulate_multiview(
         f = focal_px(v["w"], v["h"], v["fov"])
         R = np.asarray(v["R_to_0"], dtype=np.float64).reshape(3, 3)
         t = np.asarray(v["t_to_0"], dtype=np.float64).reshape(3)
+        k2_und = _undistort_k2(v["k2"], v["w"], v["h"], v["fov"], v.get("dist"))
         prepped.append({
-            "k2": v["k2"],
+            "k2": k2_und,
             "scores": v.get("scores"),
             "f": f,
             "cx": v["w"] / 2.0,

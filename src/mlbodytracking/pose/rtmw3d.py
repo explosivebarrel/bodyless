@@ -490,8 +490,11 @@ class PoseWorker:
                 if k0 is not None and raw_synced and ext_map:
                     h0, w0 = frame.shape[:2]
                     fov0 = next(iter(ext_map.values()))[2]
+                    cfg_app = self.runtime.get("config") if self.runtime is not None else None
+                    dist_profs = getattr(getattr(cfg_app, "solve", None), "dist_profiles", None) or {}
                     views = [{
                         "k2": k0, "scores": obs.scores, "w": w0, "h": h0, "fov": fov0,
+                        "dist": dist_profs.get(f"slot0:{w0}x{h0}"),
                         "R_to_0": np.eye(3, dtype=np.float64), "t_to_0": np.zeros(3, dtype=np.float64),
                     }]
                     for s, raw_i in sorted(raw_synced.items()):
@@ -504,6 +507,7 @@ class PoseWorker:
                         R_i0, t_i0, _, fovi = ext_map[s]
                         views.append({
                             "k2": ki, "scores": raw_i.scores, "w": wi, "h": hi, "fov": fovi,
+                            "dist": dist_profs.get(f"slot{s}:{wi}x{hi}"),
                             "R_to_0": R_i0, "t_to_0": t_i0,
                         })
                     if len(views) >= 2:

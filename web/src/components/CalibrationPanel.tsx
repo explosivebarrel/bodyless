@@ -82,6 +82,8 @@ export function CalibrationPanel({
   const [kneeBlendIn, setKneeBlendIn] = useState("");
   const [fovDist, setFovDist] = useState("");
   const [humanRefining, setHumanRefining] = useState(false);
+  const [lensMode, setLensMode] = useState<"charuco" | "aruco">("charuco");
+  const [lensState, setLensState] = useState<{ active: boolean; collected: number; target: number } | null>(null);
   const [markerCm, setMarkerCm] = useState(() => {
     try {
       return localStorage.getItem("aruco_marker_cm") || "16";
@@ -230,48 +232,52 @@ export function CalibrationPanel({
           Reload config.json
         </button>
       </div>
-      <div className="row">
-        <span className="hint">scale</span>
-        <input
-          className="num"
-          value={manualScale}
-          placeholder={scaleM != null ? String(scaleM) : "1.0"}
-          onChange={(e) => setManualScale(e.target.value)}
-        />
-        <span className="hint">yaw °</span>
-        <input
-          className="num"
-          value={manualYaw}
-          placeholder={yawDeg != null ? String(yawDeg) : "0"}
-          onChange={(e) => setManualYaw(e.target.value)}
-        />
-        <button
-          onClick={() => {
-            const body: { scale_m?: number; yaw_offset_deg?: number } = {};
-            if (manualScale.trim() !== "") {
-              const v = parseFloat(manualScale);
-              if (isNaN(v)) { toast("invalid scale", "error"); return; }
-              body.scale_m = v;
-            }
-            if (manualYaw.trim() !== "") {
-              const v = parseFloat(manualYaw);
-              if (isNaN(v)) { toast("invalid yaw", "error"); return; }
-              body.yaw_offset_deg = v;
-            }
-            if (Object.keys(body).length === 0) return;
-            act(
-              () => api.calibManual(body),
-              (r) => {
-                const res = r as { scale_m: number; yaw_offset_deg: number };
-                setManualScale("");
-                setManualYaw("");
-                return `manual calib: scale ${res.scale_m}, yaw ${res.yaw_offset_deg}°`;
-              },
-            );
-          }}
-        >
-          Apply
-        </button>
+      <div className="md3-grid">
+        <div className="md3-field">
+          <span className="md3-label">scale</span>
+          <input
+            value={manualScale}
+            placeholder={scaleM != null ? String(scaleM) : "1.0"}
+            onChange={(e) => setManualScale(e.target.value)}
+          />
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">yaw °</span>
+          <input
+            value={manualYaw}
+            placeholder={yawDeg != null ? String(yawDeg) : "0"}
+            onChange={(e) => setManualYaw(e.target.value)}
+          />
+        </div>
+        <div>
+          <button
+            onClick={() => {
+              const body: { scale_m?: number; yaw_offset_deg?: number } = {};
+              if (manualScale.trim() !== "") {
+                const v = parseFloat(manualScale);
+                if (isNaN(v)) { toast("invalid scale", "error"); return; }
+                body.scale_m = v;
+              }
+              if (manualYaw.trim() !== "") {
+                const v = parseFloat(manualYaw);
+                if (isNaN(v)) { toast("invalid yaw", "error"); return; }
+                body.yaw_offset_deg = v;
+              }
+              if (Object.keys(body).length === 0) return;
+              act(
+                () => api.calibManual(body),
+                (r) => {
+                  const res = r as { scale_m: number; yaw_offset_deg: number };
+                  setManualScale("");
+                  setManualYaw("");
+                  return `manual calib: scale ${res.scale_m}, yaw ${res.yaw_offset_deg}°`;
+                },
+              );
+            }}
+          >
+            Apply
+          </button>
+        </div>
       </div>
       {steamvrEnabled && (
         <div className="row">
@@ -319,46 +325,57 @@ export function CalibrationPanel({
           </select>
         )}
       </div>
-      <div className="row">
-        <span className="hint">mode</span>
-        <select
-          value={depthMode ?? "body_size"}
-          onChange={(e) =>
-            act(() => api.cameraGeometry({ depth_mode: e.target.value }),
-              () => `depth mode: ${e.target.value}`)
-          }
-        >
-          <option value="body_size">body_size</option>
-          <option value="ground">ground</option>
-          <option value="fixed">fixed</option>
-        </select>
-        <span className="hint">
-          {depthMode === "ground"
-            ? "depth from the floor: needs camera height + pitch below"
-            : depthMode === "fixed"
-              ? "constant distance (anchor below)"
-              : "depth from body size — works on any stand"}
-        </span>
-      </div>
-      <div className="row">
-        <span className="hint">cam height</span>
-        <input className="num" value={camH}
-               placeholder={activeGeomSlot === 0
-                 ? (camHeight != null ? String(camHeight) : "1.2")
-                 : (geomCam ? String(geomCam.height_m) : "1.2")}
-               onChange={(e) => setCamH(e.target.value)} />
-        <span className="hint">pitch °</span>
-        <input className="num" value={pitch}
-               placeholder={activeGeomSlot === 0
-                 ? (pitchDeg != null ? String(pitchDeg) : "0")
-                 : (geomCam ? String(geomCam.pitch_deg) : "0")}
-               onChange={(e) => setPitch(e.target.value)} />
-        <span className="hint">roll °</span>
-        <input className="num" value={roll}
-               placeholder={activeGeomSlot === 0
-                 ? (rollDeg != null ? String(rollDeg) : "0")
-                 : (geomCam ? String(geomCam.roll_deg) : "0")}
-               onChange={(e) => setRoll(e.target.value)} />
+      <div className="md3-grid">
+        <div className="md3-field">
+          <span className="md3-label">depth mode</span>
+          <select
+            value={depthMode ?? "body_size"}
+            onChange={(e) =>
+              act(() => api.cameraGeometry({ depth_mode: e.target.value }),
+                () => `depth mode: ${e.target.value}`)
+            }
+          >
+            <option value="body_size">body_size</option>
+            <option value="ground">ground</option>
+            <option value="fixed">fixed</option>
+          </select>
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">cam height (m)</span>
+          <input value={camH}
+                 placeholder={activeGeomSlot === 0
+                   ? (camHeight != null ? String(camHeight) : "1.2")
+                   : (geomCam ? String(geomCam.height_m) : "1.2")}
+                 onChange={(e) => setCamH(e.target.value)} />
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">pitch °</span>
+          <input value={pitch}
+                 placeholder={activeGeomSlot === 0
+                   ? (pitchDeg != null ? String(pitchDeg) : "0")
+                   : (geomCam ? String(geomCam.pitch_deg) : "0")}
+                 onChange={(e) => setPitch(e.target.value)} />
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">roll °</span>
+          <input value={roll}
+                 placeholder={activeGeomSlot === 0
+                   ? (rollDeg != null ? String(rollDeg) : "0")
+                   : (geomCam ? String(geomCam.roll_deg) : "0")}
+                 onChange={(e) => setRoll(e.target.value)} />
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">marker size (cm)</span>
+          <input
+            value={markerCm}
+            onChange={(e) => {
+              setMarkerCm(e.target.value);
+              try {
+                localStorage.setItem("aruco_marker_cm", e.target.value);
+              } catch { /* ignore */ }
+            }}
+          />
+        </div>
       </div>
       <div className="row">
         <button
@@ -377,18 +394,6 @@ export function CalibrationPanel({
         >
           📐 Auto-Calibrate Cam #{activeGeomSlot} (ArUco / Room)
         </button>
-        <span className="hint">marker cm</span>
-        <input
-          className="num"
-          value={markerCm}
-          onChange={(e) => {
-            setMarkerCm(e.target.value);
-            try {
-              localStorage.setItem("aruco_marker_cm", e.target.value);
-            } catch { /* ignore */ }
-          }}
-          style={{ width: "3.2rem" }}
-        />
         {[0, 1, 2, 3].map((mid) => (
           <a
             key={mid}
@@ -470,30 +475,69 @@ export function CalibrationPanel({
           ))}
         </div>
       )}
+      <div className="md3-grid">
+        <div className="md3-field">
+          <span className="md3-label">hip height (m)</span>
+          <input value={hipH}
+                 placeholder={hipHeightAuto
+                   ? `auto ${hipHeight ?? "?"} m`
+                   : String(hipHeight ?? "?")}
+                 onChange={(e) => setHipH(e.target.value)} />
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">anchor X (m)</span>
+          <input value={anchorXIn}
+                 placeholder={anchorX != null ? String(anchorX) : "0"}
+                 onChange={(e) => setAnchorXIn(e.target.value)} />
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">anchor Z (m)</span>
+          <input value={anchor}
+                 placeholder={anchorM != null ? String(anchorM) : "2.5"}
+                 onChange={(e) => setAnchor(e.target.value)} />
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">dz gain</span>
+          <input value={dzGainIn}
+                 placeholder={dzGain != null ? String(dzGain) : "1.0"}
+                 onChange={(e) => setDzGainIn(e.target.value)} />
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">leg dz gain</span>
+          <input value={legDzGainIn}
+                 placeholder={legDzGain != null ? String(legDzGain) : "1.0"}
+                 onChange={(e) => setLegDzGainIn(e.target.value)} />
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">leg dz cap (m)</span>
+          <input value={legDzMaxIn}
+                 placeholder={legDzMax != null ? String(legDzMax) : "0.4"}
+                 onChange={(e) => setLegDzMaxIn(e.target.value)} />
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">kin z prior (IK)</span>
+          <input value={kinZPriorIn}
+                 placeholder={kinZPrior != null ? String(kinZPrior) : "0.2"}
+                 onChange={(e) => setKinZPriorIn(e.target.value)} />
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">kin flip ° (IK)</span>
+          <input value={kinFlipIn}
+                 placeholder={kinFlipDeg != null ? String(kinFlipDeg) : "25"}
+                 onChange={(e) => setKinFlipIn(e.target.value)} />
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">floor offset (cm)</span>
+          <input
+            value={floorOffsetCm}
+            placeholder={hipYOffsetM != null ? String(Math.round(hipYOffsetM * 100)) : "0"}
+            onChange={(e) => setFloorOffsetCm(e.target.value)}
+            title="Сдвиг уровня пола по высоте в см (+ вверх, - вниз)"
+          />
+        </div>
+      </div>
       <div className="row">
-        <span className="hint">hip height</span>
-        <input className="num" value={hipH}
-               placeholder={hipHeightAuto
-                 ? `auto ${hipHeight ?? "?"} m`
-                 : String(hipHeight ?? "?")}
-               onChange={(e) => setHipH(e.target.value)} />
-        {hipHeight != null && !hipHeightAuto && (
-          <button
-            onClick={() => act(() => api.cameraGeometry({ hip_height_m: null }),
-              () => "hip height switched to auto")}
-            title="clear the override: derive from the measured leg + ankle height"
-          >
-            auto
-          </button>
-        )}
-        <span className="hint">anchor X</span>
-        <input className="num" value={anchorXIn}
-               placeholder={anchorX != null ? String(anchorX) : "0"}
-               onChange={(e) => setAnchorXIn(e.target.value)} />
-        <span className="hint">anchor Z</span>
-        <input className="num" value={anchor}
-               placeholder={anchorM != null ? String(anchorM) : "2.5"}
-               onChange={(e) => setAnchor(e.target.value)} />
+        <button onClick={applyGeometry}>Apply</button>
         <button
           className="chip"
           onClick={() =>
@@ -504,33 +548,18 @@ export function CalibrationPanel({
           }
           title="Вычислить 3D-якорь на полу в точке схождения лучей всех откалиброванных камер"
         >
-          Auto-Center
+          Auto-Center Anchor
         </button>
-        <span className="hint">dz gain</span>
-        <input className="num" value={dzGainIn}
-               placeholder={dzGain != null ? String(dzGain) : "1.0"}
-               onChange={(e) => setDzGainIn(e.target.value)} />
-        <span className="hint">leg dz gain</span>
-        <input className="num" value={legDzGainIn}
-               placeholder={legDzGain != null ? String(legDzGain) : "1.0"}
-               onChange={(e) => setLegDzGainIn(e.target.value)} />
-        <span className="hint">leg dz cap m</span>
-        <input className="num" value={legDzMaxIn}
-               placeholder={legDzMax != null ? String(legDzMax) : "0.4"}
-               onChange={(e) => setLegDzMaxIn(e.target.value)} />
-      </div>
-      <div className="row">
-        <span className="hint">kin z prior</span>
-        <input className="num" value={kinZPriorIn}
-               placeholder={kinZPrior != null ? String(kinZPrior) : "0.2"}
-               onChange={(e) => setKinZPriorIn(e.target.value)} />
-        <span className="hint">kin flip °</span>
-        <input className="num" value={kinFlipIn}
-               placeholder={kinFlipDeg != null ? String(kinFlipDeg) : "25"}
-               onChange={(e) => setKinFlipIn(e.target.value)} />
-        <span className="hint">kinematic strategy only</span>
-      </div>
-      <div className="row">
+        {hipHeight != null && !hipHeightAuto && (
+          <button
+            className="chip"
+            onClick={() => act(() => api.cameraGeometry({ hip_height_m: null }),
+              () => "hip height switched to auto")}
+            title="clear the override: derive from the measured leg + ankle height"
+          >
+            hip height: auto
+          </button>
+        )}
         <label className="check" title="Запретить трекерам проваливаться ниже пола (y >= 2см)">
           <input
             type="checkbox"
@@ -544,17 +573,6 @@ export function CalibrationPanel({
           />
           Floor clamp (y ≥ 0)
         </label>
-        <span className="hint">floor offset, cm</span>
-        <input
-          className="num"
-          value={floorOffsetCm}
-          placeholder={hipYOffsetM != null ? String(Math.round(hipYOffsetM * 100)) : "0"}
-          onChange={(e) => setFloorOffsetCm(e.target.value)}
-          title="Сдвиг уровня пола по высоте в см (+ вверх, - вниз)"
-        />
-      </div>
-      <div className="row">
-        <button onClick={applyGeometry}>Apply</button>
         <span className="hint">empty fields stay unchanged</span>
       </div>
       <div className="hint">
@@ -571,54 +589,124 @@ export function CalibrationPanel({
 
       <div className="sep" />
       <div className="section-title">Occlusion &amp; Limb Stability (3D Solver)</div>
-      <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-        <span className="hint" title="Макс. ошибка репроекции (px) при мульти-камерной триангуляции; меньше = строже отбрасывает перекрытые камеры">
-          reproj px
-        </span>
-        <input className="num" value={reprojMaxIn}
-               placeholder={reprojMaxPx != null ? String(reprojMaxPx) : "28"}
-               onChange={(e) => setReprojMaxIn(e.target.value)} />
-        <span className="hint" title="Анти-телепорт: макс. шаг сустава конечности за кадр (м); 0 = выкл">
-          max step m
-        </span>
-        <input className="num" value={limbStepIn}
-               placeholder={limbMaxStepM != null ? String(limbMaxStepM) : "0.28"}
-               onChange={(e) => setLimbStepIn(e.target.value)} />
-        <span className="hint" title="Допуск растяжения/сжатия длины кости (0.45 = ±45% от нормы)">
-          bone tol
-        </span>
-        <input className="num" value={boneTolIn}
-               placeholder={boneLenTol != null ? String(boneLenTol) : "0.45"}
-               onChange={(e) => setBoneTolIn(e.target.value)} />
-        <span className="hint" title="Зона плавного сглаживания направления колена на прямой ноге (м)">
-          knee blend m
-        </span>
-        <input className="num" value={kneeBlendIn}
-               placeholder={kneeBlendM != null ? String(kneeBlendM) : "0.10"}
-               onChange={(e) => setKneeBlendIn(e.target.value)} />
-        <button onClick={applyGeometry}>Apply</button>
+      <div className="md3-grid">
+        <div className="md3-field" title="Макс. ошибка репроекции (px) при мульти-камерной триангуляции">
+          <span className="md3-label">reproj max (px)</span>
+          <input value={reprojMaxIn}
+                 placeholder={reprojMaxPx != null ? String(reprojMaxPx) : "28"}
+                 onChange={(e) => setReprojMaxIn(e.target.value)} />
+        </div>
+        <div className="md3-field" title="Анти-телепорт: макс. шаг сустава конечности за кадр (м); 0 = выкл">
+          <span className="md3-label">max step (m)</span>
+          <input value={limbStepIn}
+                 placeholder={limbMaxStepM != null ? String(limbMaxStepM) : "0.28"}
+                 onChange={(e) => setLimbStepIn(e.target.value)} />
+        </div>
+        <div className="md3-field" title="Допуск растяжения/сжатия длины кости (0.45 = ±45% от нормы)">
+          <span className="md3-label">bone tol</span>
+          <input value={boneTolIn}
+                 placeholder={boneLenTol != null ? String(boneLenTol) : "0.45"}
+                 onChange={(e) => setBoneTolIn(e.target.value)} />
+        </div>
+        <div className="md3-field" title="Зона плавного сглаживания направления колена на прямой ноге (м)">
+          <span className="md3-label">knee blend (m)</span>
+          <input value={kneeBlendIn}
+                 placeholder={kneeBlendM != null ? String(kneeBlendM) : "0.10"}
+                 onChange={(e) => setKneeBlendIn(e.target.value)} />
+        </div>
+        <div>
+          <button onClick={applyGeometry}>Apply</button>
+        </div>
       </div>
       <div className="hint">
         Ограничивают скачки и растяжения рук/ног при перекрытии в камерах (0 в max step отключает анти-телепорт).
       </div>
 
       <div className="sep" />
-      <div className="section-title">FOV calibration (zoom-proof)</div>
-      <div className="row">
+      <div className="section-title">Lens &amp; FOV Calibration (ChArUco / ArUco)</div>
+      <div className="md3-grid">
         {cameras && cameras.length > 1 && (
-          <select value={fovSlot} onChange={(e) => setFovSlot(Number(e.target.value))}>
-            {cameras.map((c) => (
-              <option key={c.slot} value={c.slot}>
-                Cam #{c.slot}
-              </option>
-            ))}
-          </select>
+          <div className="md3-field">
+            <span className="md3-label">camera slot</span>
+            <select value={fovSlot} onChange={(e) => setFovSlot(Number(e.target.value))}>
+              {cameras.map((c) => (
+                <option key={c.slot} value={c.slot}>
+                  Cam #{c.slot}
+                </option>
+              ))}
+            </select>
+          </div>
         )}
-        <span className="hint">stand at</span>
-        <input className="num" value={fovDist} placeholder="2.5"
-               onChange={(e) => setFovDist(e.target.value)} />
-        <span className="hint">m, face the camera</span>
-        <button onClick={calibFov}>Calibrate FOV</button>
+        <div className="md3-field">
+          <span className="md3-label">lens target</span>
+          <select value={lensMode} onChange={(e) => setLensMode(e.target.value as "charuco" | "aruco")}>
+            <option value="charuco">ChArUco Board (A4, точный)</option>
+            <option value="aruco">Single ArUco (уже распечатанный)</option>
+          </select>
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">stand distance (m, fallback)</span>
+          <input value={fovDist} placeholder="2.5"
+                 onChange={(e) => setFovDist(e.target.value)} />
+        </div>
+      </div>
+      <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+        <button
+          className={`chip ${lensState?.active ? "on" : ""}`}
+          disabled={Boolean(lensState?.active)}
+          onClick={() => {
+            const cm = parseFloat(markerCm) || 16;
+            setLensState({ active: true, collected: 0, target: 24 });
+            api.calibLensStart({ slot: fovSlot, mode: lensMode, duration_s: 8.0, marker_size_cm: cm })
+              .then(() => {
+                toast(`Cam #${fovSlot}: двигайте ${lensMode === "charuco" ? "ChArUco-лист" : "ArUco-маркер"} перед камерой 8 сек…`, "ok");
+                const timer = setInterval(() => {
+                  api.calibLensStatus()
+                    .then((st) => {
+                      setLensState({ active: st.active, collected: st.collected ?? 0, target: st.target ?? 24 });
+                      if (!st.active) {
+                        clearInterval(timer);
+                        setLensState(null);
+                        if (st.result?.error) {
+                          toast(st.result.error, "error");
+                        } else if (st.result?.fov_deg != null) {
+                          toast(
+                            `Cam #${fovSlot} (${st.result.profile_key ?? ""}): FOV = ${st.result.fov_deg}°, RMS = ${st.result.rms_px} px (${st.result.frames_used} кадров)`,
+                            "ok",
+                          );
+                        }
+                      }
+                    })
+                    .catch(() => {
+                      clearInterval(timer);
+                      setLensState(null);
+                    });
+                }, 400);
+              })
+              .catch((e) => {
+                toast(String(e), "error");
+                setLensState(null);
+              });
+          }}
+          title="Калибрует точный FOV и дисторсию линзы для текущего разрешения камеры за 8 секунд"
+        >
+          {lensState?.active
+            ? `⏳ Collecting (${lensState.collected}/${lensState.target})…`
+            : `📷 Calibrate Lens Cam #${fovSlot} (8s)`}
+        </button>
+        <a
+          href="/api/calib/charuco_board.png"
+          target="_blank"
+          rel="noreferrer"
+          className="chip"
+          style={{ textDecoration: "none" }}
+          title="Скачать/распечатать ChArUco-доску 5×7 на лист A4 (100% масштаб)"
+        >
+          🖨 ChArUco A4
+        </a>
+        <button className="chip" onClick={calibFov} title="Быстрая оценка FOV по росту/дистанции">
+          Quick FOV (torso)
+        </button>
         {(() => {
           const fc = cameras?.find((c) => c.slot === fovSlot);
           return (
@@ -630,8 +718,7 @@ export function CalibrationPanel({
         })()}
       </div>
       <div className="hint">
-        Measures the real focal length from your torso size at a known
-        distance — compensates any phone zoom.
+        ChArUco за 8 сек вычисляет точный FOV и дисторсию линзы для текущего разрешения (сохраняется отдельно для каждой камеры и разрешения).
       </div>
     </Panel>
   );

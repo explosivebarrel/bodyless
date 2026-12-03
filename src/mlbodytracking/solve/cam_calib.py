@@ -51,6 +51,7 @@ def calibrate_from_aruco_floor(
     fov_deg: float = 100.0,
     marker_size_m: float = 0.16,
     marker_id: int | None = None,
+    dist_coeffs: list[float] | np.ndarray | None = None,
 ) -> dict[str, Any]:
     """Estimate camera pitch, roll, and height above floor from a flat ArUco marker on the floor."""
     if frame_bgr is None or frame_bgr.size == 0:
@@ -92,7 +93,11 @@ def calibrate_from_aruco_floor(
 
     h, w = gray.shape[:2]
     K = _camera_matrix(w, h, fov_deg)
-    dist = np.zeros(5, dtype=np.float64)
+    dist = (
+        np.asarray(dist_coeffs, dtype=np.float64).reshape(-1)
+        if dist_coeffs is not None and len(dist_coeffs) >= 4
+        else np.zeros(5, dtype=np.float64)
+    )
 
     flag = getattr(cv2, "SOLVEPNP_IPPE_SQUARE", cv2.SOLVEPNP_ITERATIVE)
     ok, rvec, tvec = cv2.solvePnP(obj_pts, img_pts, K, dist, flags=flag)
@@ -295,7 +300,12 @@ def detect_aruco_markers(frame_bgr: np.ndarray) -> dict[int, np.ndarray]:
 
 
 def _solve_single_marker_pnp(
-    img_pts: np.ndarray, w: int, h: int, fov_deg: float, marker_size_m: float
+    img_pts: np.ndarray,
+    w: int,
+    h: int,
+    fov_deg: float,
+    marker_size_m: float,
+    dist_coeffs: list[float] | np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]] | None:
     half = marker_size_m / 2.0
     obj_pts = np.array(
@@ -303,7 +313,11 @@ def _solve_single_marker_pnp(
         dtype=np.float64,
     )
     K = _camera_matrix(w, h, fov_deg)
-    dist = np.zeros(5, dtype=np.float64)
+    dist = (
+        np.asarray(dist_coeffs, dtype=np.float64).reshape(-1)
+        if dist_coeffs is not None and len(dist_coeffs) >= 4
+        else np.zeros(5, dtype=np.float64)
+    )
     flag = getattr(cv2, "SOLVEPNP_IPPE_SQUARE", cv2.SOLVEPNP_ITERATIVE)
     ok, rvec, tvec = cv2.solvePnP(obj_pts, img_pts, K, dist, flags=flag)
     if not ok:
@@ -335,6 +349,7 @@ def calibrate_multiview_aruco(
     fovs_by_slot: dict[int, float],
     marker_size_m: float = 0.16,
     marker_ids: tuple[int, ...] = (0, 1, 2, 3),
+    dists_by_slot: dict[int, list[float] | np.ndarray | None] | None = None,
 ) -> dict[str, Any]:
     """Calibrate 2..N cameras simultaneously using 1..4 shared floor ArUco markers (no tape measure needed).
 
@@ -362,7 +377,8 @@ def calibrate_multiview_aruco(
 
     h0, w0 = frames_by_slot[0].shape[:2]
     fov0 = float(fovs_by_slot.get(0, 100.0))
-    pnp0 = _solve_single_marker_pnp(m0[ref_id], w0, h0, fov0, marker_size_m)
+    dist0_raw = (dists_by_slot or {}).get(0)
+    pnp0 = _solve_single_marker_pnp(m0[ref_id], w0, h0, fov0, marker_size_m, dist_coeffs=dist0_raw)
     if pnp0 is None:
         return {"error": "camera 0: solvePnP failed on reference marker"}
     rvec0, tvec0, c0_info = pnp0
@@ -426,11 +442,16 @@ def calibrate_multiview_aruco(
         hs, ws = frames_by_slot[s].shape[:2]
         fovs = float(fovs_by_slot.get(s, 80.0))
         Ks = _camera_matrix(ws, hs, fovs)
-        dist = np.zeros(5, dtype=np.float64)
+        dist_s_raw = (dists_by_slot or {}).get(s)
+        dist = (
+            np.asarray(dist_s_raw, dtype=np.float64).reshape(-1)
+            if dist_s_raw is not None and len(dist_s_raw) >= 4
+            else np.zeros(5, dtype=np.float64)
+        )
 
         # Initial guess from first shared marker (using its local or floor_corners pose)
         seed_id = shared_ids[0]
-        pnp_seed = _solve_single_marker_pnp(ms[seed_id], ws, hs, fovs, marker_size_m)
+        pnp_seed = _solve_single_marker_pnp(ms[seed_id], ws, hs, fovs, marker_size_m, dist_coeffs=dist)
         if len(shared_ids) == 1 or pnp_seed is None:
             if pnp_seed is None:
                 errors[s] = "solvePnP failed"
@@ -534,4 +555,127 @@ def calibrate_multicam_aruco(
         "cam1": res1,
         "baseline_m": baseline_m,
         "convergence_deg": convergence_deg,
+    }
+
+
+def generate_charuco_sheet_png(
+    cols: int = 5,
+    rows: int = 7,
+    square_mm: float = 35.0,
+    marker_mm: float = 26.0,
+) -> bytes:
+    """Render a printable A4-proportioned ChArUco calibration board PNG."""
+    if not hasattr(cv2, "aruco"):
+        raise RuntimeError("cv2.aruco is not available")
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    board = cv2.aruco.CharucoBoard(
+        (int(cols), int(rows)),
+        float(square_mm) / 1000.0,
+        float(marker_mm) / 1000.0,
+        dictionary,
+    )
+    board_img = board.generateImage((1000, 1400), marginSize=40)
+    canvas = np.full((1540, 1120), 255, dtype=np.uint8)
+    canvas[40:1440, 60:1060] = board_img
+    cv2.putText(
+        canvas,
+        f"ChArUco {cols}x{rows} | square={square_mm:.0f}mm marker={marker_mm:.0f}mm | Print 100% scale (A4)",
+        (60, 1495),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.75,
+        0,
+        2,
+        cv2.LINE_AA,
+    )
+    ok, buf = cv2.imencode(".png", canvas)
+    if not ok:
+        raise RuntimeError("failed to encode ChArUco PNG")
+    return buf.tobytes()
+
+
+def detect_lens_sample(
+    frame_bgr: np.ndarray,
+    mode: str = "charuco",
+    cols: int = 5,
+    rows: int = 7,
+    square_mm: float = 35.0,
+    marker_mm: float = 26.0,
+    marker_size_m: float = 0.16,
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Detect 3D-2D calibration correspondences in one frame for ChArUco or single ArUco."""
+    if frame_bgr is None or frame_bgr.size == 0 or not hasattr(cv2, "aruco"):
+        return None
+    gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY) if frame_bgr.ndim == 3 else frame_bgr
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+
+    if mode == "charuco":
+        board = cv2.aruco.CharucoBoard(
+            (int(cols), int(rows)),
+            float(square_mm) / 1000.0,
+            float(marker_mm) / 1000.0,
+            dictionary,
+        )
+        detector = cv2.aruco.CharucoDetector(board)
+        cc, ci, _, _ = detector.detectBoard(gray)
+        if cc is None or ci is None or len(cc) < 6:
+            return None
+        obj_pts, img_pts = board.matchImagePoints(cc, ci)
+        if obj_pts is None or img_pts is None or len(obj_pts) < 6:
+            return None
+        return np.asarray(obj_pts, dtype=np.float32), np.asarray(img_pts, dtype=np.float32)
+
+    # Fallback mode: single ArUco marker (any ID)
+    params = cv2.aruco.DetectorParameters()
+    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    det = cv2.aruco.ArucoDetector(dictionary, params)
+    corners, ids, _ = det.detectMarkers(gray)
+    if ids is None or len(ids) == 0:
+        return None
+    best_idx = int(np.argmax([cv2.contourArea(c.reshape(4, 2)) for c in corners]))
+    img_pts = corners[best_idx].reshape(4, 1, 2).astype(np.float32)
+    half = float(marker_size_m) / 2.0
+    obj_pts = np.array(
+        [[[-half, half, 0.0]], [[half, half, 0.0]], [[half, -half, 0.0]], [[-half, -half, 0.0]]],
+        dtype=np.float32,
+    )
+    return obj_pts, img_pts
+
+
+def calibrate_lens_from_samples(
+    obj_pts_list: list[np.ndarray],
+    img_pts_list: list[np.ndarray],
+    frame_w: int,
+    frame_h: int,
+    min_frames: int = 8,
+) -> dict[str, Any]:
+    """Compute camera intrinsics (FOV + 5-param lens distortion) from multi-view samples."""
+    from mlbodytracking.solve.geometry import fov_from_focal
+
+    if len(obj_pts_list) < min_frames:
+        return {"error": f"too few valid frames ({len(obj_pts_list)} < {min_frames})"}
+
+    flags = cv2.CALIB_FIX_ASPECT_RATIO
+    rms, K, dist, _, _ = cv2.calibrateCamera(
+        obj_pts_list,
+        img_pts_list,
+        (int(frame_w), int(frame_h)),
+        None,
+        None,
+        flags=flags,
+    )
+    fx = float(K[0, 0])
+    fy = float(K[1, 1])
+    cx = float(K[0, 2])
+    cy = float(K[1, 2])
+    fov_deg = round(float(fov_from_focal(int(frame_w), int(frame_h), fx)), 1)
+    dist_list = [round(float(v), 6) for v in dist.ravel()[:5]]
+    return {
+        "fov_deg": fov_deg,
+        "fx": round(fx, 2),
+        "fy": round(fy, 2),
+        "cx": round(cx, 2),
+        "cy": round(cy, 2),
+        "dist_coeffs": dist_list,
+        "rms_px": round(float(rms), 3),
+        "frames_used": len(obj_pts_list),
     }

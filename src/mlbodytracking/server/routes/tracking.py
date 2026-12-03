@@ -293,6 +293,20 @@ async def calib_aruco_marker(marker_id: int = 0):
     return Response(content=png, media_type="image/png")
 
 
+@router.get("/api/calib/charuco_board.png")
+async def calib_charuco_board(cols: int = 5, rows: int = 7, square_mm: float = 35.0, marker_mm: float = 26.0):
+    """Printable ChArUco calibration board PNG for lens FOV + distortion calibration."""
+    from fastapi.responses import Response
+    from mlbodytracking.solve.cam_calib import generate_charuco_sheet_png
+    png = generate_charuco_sheet_png(
+        cols=max(3, min(10, int(cols))),
+        rows=max(3, min(12, int(rows))),
+        square_mm=max(10.0, min(100.0, float(square_mm))),
+        marker_mm=max(5.0, min(90.0, float(marker_mm))),
+    )
+    return Response(content=png, media_type="image/png")
+
+
 @router.post("/api/calib/camera_auto")
 async def calib_camera_auto(request: Request):
     """Auto-calibrate webcam pitch, roll (and height via ArUco) from the current frame."""
@@ -341,8 +355,13 @@ async def calib_camera_auto(request: Request):
         hint_roll = float(ec.roll_deg)
 
     res: dict = {"error": "unknown mode"}
+    fh_f, fw_f = frame.shape[:2]
+    dist_profs = getattr(getattr(cfg_app, "solve", None), "dist_profiles", None) or {}
+    dist_s = dist_profs.get(f"slot{slot}:{fw_f}x{fh_f}")
     if mode in ("aruco", "auto"):
-        res = calibrate_from_aruco_floor(frame, fov_deg=fov_deg, marker_size_m=marker_size_cm / 100.0)
+        res = calibrate_from_aruco_floor(
+            frame, fov_deg=fov_deg, marker_size_m=marker_size_cm / 100.0, dist_coeffs=dist_s
+        )
         if "error" in res and mode == "auto":
             res_v = calibrate_from_verticals(frame, fov_deg=fov_deg, hint_roll_deg=hint_roll)
             if "error" not in res_v:
@@ -427,8 +446,13 @@ async def calib_multicam_aruco(request: Request):
     fov0 = float(getattr(solver, "fov_deg", None) or (cfg_app.solve.fov_deg if cfg_app else 100.0))
     frames_by_slot: dict[int, object] = {}
     fovs_by_slot: dict[int, float] = {0: fov0}
+    dists_by_slot: dict[int, list[float] | None] = {}
+    dist_profs = getattr(getattr(cfg_app, "solve", None), "dist_profiles", None) or {}
     for s in sorted(all_frames.keys()):
-        frames_by_slot[s] = all_frames[s][0]
+        fr_s = all_frames[s][0]
+        frames_by_slot[s] = fr_s
+        hs_s, ws_s = fr_s.shape[:2]
+        dists_by_slot[s] = dist_profs.get(f"slot{s}:{ws_s}x{hs_s}")
         if s >= 1:
             sc_cfg = (
                 cfg_app.secondary_camera
@@ -442,6 +466,7 @@ async def calib_multicam_aruco(request: Request):
         fovs_by_slot=fovs_by_slot,
         marker_size_m=marker_m,
         marker_ids=marker_ids,
+        dists_by_slot=dists_by_slot,
     )
     if "error" in mv:
         return JSONResponse({"error": mv["error"]}, status_code=409)
@@ -598,6 +623,148 @@ async def calib_multicam_human_finish(request: Request):
     if cfg_app is not None:
         cfg_app.save()
     return {"refined": results, "errors": errors, "applied": True}
+
+
+@router.post("/api/calib/lens/start")
+async def calib_lens_start(request: Request):
+    """Collect multi-view ChArUco or ArUco frames from a camera slot and calibrate FOV + lens distortion."""
+    import threading
+    from mlbodytracking.solve.cam_calib import calibrate_lens_from_samples, detect_lens_sample
+
+    runtime = getattr(request.app.state, "runtime", None)
+    cfg_app = get_config(request.app.state)
+    solver = get_solver(request.app.state)
+    camera = get_camera(request.app.state)
+    if runtime is None:
+        return JSONResponse({"error": "no runtime"}, status_code=503)
+
+    prev = runtime.get("lens_calib")
+    if isinstance(prev, dict) and prev.get("active"):
+        return JSONResponse({"error": "lens calibration already running"}, status_code=409)
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    slot = int((body or {}).get("slot", 0))
+    mode = str((body or {}).get("mode", "charuco")).strip().lower()
+    if mode not in ("charuco", "aruco"):
+        mode = "charuco"
+    dur = max(4.0, min(20.0, float((body or {}).get("duration_s", 8.0))))
+    marker_cm = float((body or {}).get("marker_size_cm", 16.0))
+    square_mm = float((body or {}).get("square_mm", 35.0))
+    marker_mm = float((body or {}).get("marker_mm", 26.0))
+
+    multi_hub = runtime.get("multi_hub")
+    src = camera if slot == 0 else (multi_hub.get_slot(slot) if multi_hub is not None else None)
+    if src is None:
+        return JSONResponse({"error": f"camera slot {slot} not active"}, status_code=409)
+
+    stop_ev = threading.Event()
+    state_dict: dict = {
+        "active": True,
+        "done": False,
+        "slot": slot,
+        "mode": mode,
+        "collected": 0,
+        "target": 24,
+        "elapsed_s": 0.0,
+        "duration_s": dur,
+        "result": None,
+        "_stop": stop_ev,
+    }
+    runtime["lens_calib"] = state_dict
+
+    def _worker() -> None:
+        obj_list = []
+        img_list = []
+        fw = fh = 0
+        last_ts = 0.0
+        t0 = time.monotonic()
+        try:
+            while not stop_ev.is_set() and (time.monotonic() - t0) < dur and len(obj_list) < 28:
+                state_dict["elapsed_s"] = round(time.monotonic() - t0, 1)
+                fr, ts = src.latest()
+                if fr is None or ts == last_ts:
+                    time.sleep(0.08)
+                    continue
+                last_ts = ts
+                fh, fw = fr.shape[:2]
+                sample = detect_lens_sample(
+                    fr,
+                    mode=mode,
+                    square_mm=square_mm,
+                    marker_mm=marker_mm,
+                    marker_size_m=marker_cm / 100.0,
+                )
+                if sample is not None:
+                    obj_list.append(sample[0])
+                    img_list.append(sample[1])
+                    state_dict["collected"] = len(obj_list)
+                    time.sleep(0.22)
+                else:
+                    time.sleep(0.08)
+
+            if fw == 0 or fh == 0:
+                state_dict["result"] = {"error": "no frames received from camera"}
+                return
+
+            res = calibrate_lens_from_samples(
+                obj_list, img_list, fw, fh, min_frames=6 if mode == "charuco" else 10
+            )
+            if "error" not in res and cfg_app is not None:
+                fov_deg = float(res["fov_deg"])
+                dist_coeffs = list(res["dist_coeffs"])
+                prof_key = f"slot{slot}:{fw}x{fh}"
+                if cfg_app.solve.fov_profiles is None:
+                    cfg_app.solve.fov_profiles = {}
+                if getattr(cfg_app.solve, "dist_profiles", None) is None:
+                    cfg_app.solve.dist_profiles = {}
+                cfg_app.solve.fov_profiles[prof_key] = fov_deg
+                cfg_app.solve.dist_profiles[prof_key] = dist_coeffs
+
+                if slot == 0:
+                    cfg_app.solve.fov_deg = fov_deg
+                    if solver is not None:
+                        solver.fov_deg = fov_deg
+                    pw = getattr(request.app.state, "pose_worker", None)
+                    est = getattr(pw, "estimator", None) if pw is not None else None
+                    if est is not None and hasattr(est, "fov_deg"):
+                        est.fov_deg = fov_deg
+                elif slot == 1:
+                    cfg_app.secondary_camera.fov_deg = fov_deg
+                elif 0 <= slot - 2 < len(cfg_app.extra_cameras):
+                    cfg_app.extra_cameras[slot - 2].fov_deg = fov_deg
+                _refresh_extrinsics_fov(runtime, slot, fov_deg)
+                cfg_app.save()
+                res["profile_key"] = prof_key
+                res["applied"] = True
+            state_dict["result"] = res
+        finally:
+            state_dict["active"] = False
+            state_dict["done"] = True
+
+    threading.Thread(target=_worker, name=f"lens-calib-{slot}", daemon=True).start()
+    return {"started": True, "slot": slot, "mode": mode, "duration_s": dur}
+
+
+@router.get("/api/calib/lens/status")
+async def calib_lens_status(request: Request):
+    runtime = getattr(request.app.state, "runtime", None) or {}
+    st = runtime.get("lens_calib")
+    if not isinstance(st, dict):
+        return {"active": False, "done": False, "collected": 0, "target": 24}
+    return {k: v for k, v in st.items() if k != "_stop"}
+
+
+@router.post("/api/calib/lens/stop")
+async def calib_lens_stop(request: Request):
+    runtime = getattr(request.app.state, "runtime", None) or {}
+    st = runtime.get("lens_calib")
+    if isinstance(st, dict) and st.get("_stop") is not None:
+        st["_stop"].set()
+        return {"stopping": True}
+    return {"stopping": False}
 
 
 @router.post("/api/config/secondary-camera")

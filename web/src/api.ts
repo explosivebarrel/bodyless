@@ -578,6 +578,27 @@ export const api = {
   calibMulticamHumanFinish: () =>
     postJson<{ refined: Record<string, { before_px: number; after_px: number; pairs_used: number }>; applied: boolean }>(
       "/api/calib/multicam-human-finish", {}),
+  calibLensStart: (body: { slot: number; mode: "charuco" | "aruco"; duration_s?: number; marker_size_cm?: number }) =>
+    postJson<{ started: boolean; slot: number; mode: string; duration_s: number }>("/api/calib/lens/start", body),
+  calibLensStatus: () =>
+    get<{
+      active: boolean;
+      done: boolean;
+      slot?: number;
+      mode?: string;
+      collected: number;
+      target: number;
+      elapsed_s?: number;
+      duration_s?: number;
+      result?: {
+        fov_deg?: number;
+        rms_px?: number;
+        frames_used?: number;
+        profile_key?: string;
+        error?: string;
+      } | null;
+    }>("/api/calib/lens/status"),
+  calibLensStop: () => postJson<{ stopping: boolean }>("/api/calib/lens/stop", {}),
   calibMulticamAruco: (body?: { marker_size_cm?: number; marker_id?: number; marker_ids?: number[] }) =>
     postJson<{
       method?: string;
