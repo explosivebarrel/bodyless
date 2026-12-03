@@ -211,12 +211,16 @@ export function CalibrationPanel({
 
       <div className="sep" />
       <div className="section-title">Body</div>
-      <div className="row">
-        <span>height, m</span>
-        <input className="num" value={shown}
-               onChange={(e) => setH(e.target.value)}
-               placeholder={height != null ? String(height) : "1.85"} />
-        <button onClick={setHeight}>Set</button>
+      <div className="md3-grid">
+        <div className="md3-field">
+          <span className="md3-label">height (m)</span>
+          <input value={shown}
+                 onChange={(e) => setH(e.target.value)}
+                 placeholder={height != null ? String(height) : "1.85"} />
+        </div>
+        <div>
+          <button onClick={setHeight}>Set</button>
+        </div>
       </div>
       <div className="row">
         <button onClick={() => act(api.calibScale, () => "scale calibrated")}>
@@ -657,9 +661,9 @@ export function CalibrationPanel({
           onClick={() => {
             const cm = parseFloat(markerCm) || 16;
             setLensState({ active: true, collected: 0, target: 24 });
-            api.calibLensStart({ slot: fovSlot, mode: lensMode, duration_s: 8.0, marker_size_cm: cm })
+            api.calibLensStart({ slot: fovSlot, mode: lensMode, duration_s: 12.0, marker_size_cm: cm })
               .then(() => {
-                toast(`Cam #${fovSlot}: двигайте ${lensMode === "charuco" ? "ChArUco-лист" : "ArUco-маркер"} перед камерой 8 сек…`, "ok");
+                toast(`Cam #${fovSlot}: двигайте ${lensMode === "charuco" ? "ChArUco-лист" : "ArUco-маркер"} перед камерой 12 сек…`, "ok");
                 const timer = setInterval(() => {
                   api.calibLensStatus()
                     .then((st) => {
@@ -692,7 +696,7 @@ export function CalibrationPanel({
         >
           {lensState?.active
             ? `⏳ Collecting (${lensState.collected}/${lensState.target})…`
-            : `📷 Calibrate Lens Cam #${fovSlot} (8s)`}
+            : `📷 Calibrate Lens Cam #${fovSlot} (12s)`}
         </button>
         <a
           href="/api/calib/charuco_board.png"

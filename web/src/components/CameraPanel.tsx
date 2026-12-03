@@ -439,10 +439,10 @@ export function CameraPanel({
           )}
 
           {/* Per-camera controls: rotate, autofocus, FOV, mirror, resolution */}
-          <div className="row" style={{ flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+          <div className="md3-grid" style={{ marginTop: 8 }}>
             {activeType === "opencv" && (
-              <>
-                <span className="hint">rotate</span>
+              <div className="md3-field">
+                <span className="md3-label">rotate</span>
                 <select
                   value={String(currentSlot.rotate_deg)}
                   onChange={(e) => {
@@ -455,51 +455,120 @@ export function CameraPanel({
                   <option value="180">180°</option>
                   <option value="270">270° (portrait CCW)</option>
                 </select>
-                <label
-                  className="check"
-                  title="Заблокировать автофокус (CAP_PROP_AUTOFOCUS=0), чтобы фокус не плавал"
-                >
-                  <input
-                    type="checkbox"
-                    checked={!currentSlot.autofocus}
-                    onChange={(e) =>
-                      void updateSlot(
-                        slotId,
-                        { autofocus: !e.target.checked },
-                        `Cam #${slotId} autofocus ${e.target.checked ? "locked" : "auto"}`,
-                      )
-                    }
-                  />
-                  🔒 Lock AF
-                </label>
-              </>
+              </div>
             )}
-
-            <span className="hint">FOV°</span>
-            <input
-              className="num"
-              style={{ width: "3.2rem" }}
-              value={fovIn}
-              placeholder={String(currentSlot.fov_deg)}
-              onChange={(e) => setFovIn(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
+            <div className="md3-field">
+              <span className="md3-label">FOV °</span>
+              <input
+                value={fovIn}
+                placeholder={String(currentSlot.fov_deg)}
+                onChange={(e) => setFovIn(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    const v = parseFloat(fovIn);
+                    if (!isNaN(v) && v >= 30 && v <= 160) {
+                      void updateSlot(slotId, { fov_deg: v }, `Cam #${slotId} FOV ${v}°`);
+                      setFovIn("");
+                    }
+                  }
+                }}
+                onBlur={() => {
                   const v = parseFloat(fovIn);
                   if (!isNaN(v) && v >= 30 && v <= 160) {
                     void updateSlot(slotId, { fov_deg: v }, `Cam #${slotId} FOV ${v}°`);
                     setFovIn("");
                   }
-                }
-              }}
-              onBlur={() => {
-                const v = parseFloat(fovIn);
-                if (!isNaN(v) && v >= 30 && v <= 160) {
-                  void updateSlot(slotId, { fov_deg: v }, `Cam #${slotId} FOV ${v}°`);
-                  setFovIn("");
-                }
-              }}
-            />
+                }}
+              />
+            </div>
+            {activeType !== "scrcpy" && modes.length > 0 && (
+              <div className="md3-field" style={{ gridColumn: "span 2" }}>
+                <span className="md3-label">mode</span>
+                <select
+                  value={
+                    currentSlot.size
+                      ? `${currentSlot.size[0]}x${currentSlot.size[1]}@${currentSlot.target_fps ?? Math.round(currentSlot.fps || 30)}`
+                      : ""
+                  }
+                  onChange={(e) => {
+                    const m = modes.find((x) => `${x.width}x${x.height}@${x.fps}` === e.target.value);
+                    if (!m) return;
+                    void updateSlot(
+                      slotId,
+                      { width: m.width, height: m.height, fps: m.fps },
+                      `Cam #${slotId} → ${m.label}`,
+                    );
+                  }}
+                  title="Аппаратные режимы (разрешение, max FPS и форматы), поддерживаемые камерой"
+                >
+                  <option value="" disabled>
+                    {currentSlot.size ? `${currentSlot.size[0]}×${currentSlot.size[1]}` : "select mode…"}
+                  </option>
+                  {modes.map((m) => (
+                    <option key={`${m.width}x${m.height}@${m.fps}`} value={`${m.width}x${m.height}@${m.fps}`}>
+                      {m.label}{m.fourccs?.length ? ` · ${m.fourccs.join("/")}` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {activeType !== "scrcpy" && (
+              <>
+                <div className="md3-field">
+                  <span className="md3-label">width (px)</span>
+                  <input value={w} onChange={(e) => setW(e.target.value)} placeholder="1280" />
+                </div>
+                <div className="md3-field">
+                  <span className="md3-label">height (px)</span>
+                  <input value={h} onChange={(e) => setH(e.target.value)} placeholder="720" />
+                </div>
+                <div className="md3-field">
+                  <span className="md3-label">stream format</span>
+                  <select
+                    value={currentSlot.fourcc ?? "MJPG"}
+                    onChange={(e) => {
+                      const fmt = e.target.value;
+                      void updateSlot(slotId, { fourcc: fmt }, `Cam #${slotId} format → ${fmt || "auto"}`);
+                    }}
+                    title="Формат потока камеры: MJPG (меньше USB-трафика) или YUY2 (несжатый, на 480p часто ниже задержка)"
+                  >
+                    <option value="MJPG">MJPG</option>
+                    <option value="YUY2">YUY2</option>
+                    <option value="NV12">NV12</option>
+                    <option value="">auto</option>
+                  </select>
+                </div>
+              </>
+            )}
+          </div>
 
+          <div className="row" style={{ flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+            {activeType !== "scrcpy" && (
+              <>
+                <button onClick={applyRes}>Apply Size</button>
+                <button className="chip" onClick={() => isPrimary ? onResolution(1280, 720) : void updateSlot(slotId, { width: 1280, height: 720 })}>720p</button>
+                <button className="chip" onClick={() => isPrimary ? onResolution(640, 480) : void updateSlot(slotId, { width: 640, height: 480 })}>480p</button>
+              </>
+            )}
+            {activeType === "opencv" && (
+              <label
+                className="check"
+                title="Заблокировать автофокус (CAP_PROP_AUTOFOCUS=0), чтобы фокус не плавал"
+              >
+                <input
+                  type="checkbox"
+                  checked={!currentSlot.autofocus}
+                  onChange={(e) =>
+                    void updateSlot(
+                      slotId,
+                      { autofocus: !e.target.checked },
+                      `Cam #${slotId} autofocus ${e.target.checked ? "locked" : "auto"}`,
+                    )
+                  }
+                />
+                🔒 Lock AF
+              </label>
+            )}
             <label
               className="check"
               title="Зеркалит входной видеопоток (только для фронтальных селфи-камер)"
@@ -518,60 +587,6 @@ export function CameraPanel({
 
           {activeType !== "scrcpy" && (
             <>
-              <div className="row" style={{ marginTop: 6, gap: 6, flexWrap: "wrap" }}>
-                {modes.length > 0 && (
-                  <>
-                    <span className="hint">mode</span>
-                    <select
-                      value={
-                        currentSlot.size
-                          ? `${currentSlot.size[0]}x${currentSlot.size[1]}@${currentSlot.target_fps ?? Math.round(currentSlot.fps || 30)}`
-                          : ""
-                      }
-                      onChange={(e) => {
-                        const m = modes.find((x) => `${x.width}x${x.height}@${x.fps}` === e.target.value);
-                        if (!m) return;
-                        void updateSlot(
-                          slotId,
-                          { width: m.width, height: m.height, fps: m.fps },
-                          `Cam #${slotId} → ${m.label}`,
-                        );
-                      }}
-                      title="Аппаратные режимы (разрешение, max FPS и форматы), поддерживаемые камерой"
-                    >
-                      <option value="" disabled>
-                        {currentSlot.size ? `${currentSlot.size[0]}×${currentSlot.size[1]}` : "select mode…"}
-                      </option>
-                      {modes.map((m) => (
-                        <option key={`${m.width}x${m.height}@${m.fps}`} value={`${m.width}x${m.height}@${m.fps}`}>
-                          {m.label}{m.fourccs?.length ? ` · ${m.fourccs.join("/")}` : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </>
-                )}
-                <span className="hint">size</span>
-                <input className="num" value={w} onChange={(e) => setW(e.target.value)} placeholder="1280" />
-                <span>×</span>
-                <input className="num" value={h} onChange={(e) => setH(e.target.value)} placeholder="720" />
-                <button onClick={applyRes}>Apply</button>
-                <button className="chip" onClick={() => isPrimary ? onResolution(1280, 720) : void updateSlot(slotId, { width: 1280, height: 720 })}>720p</button>
-                <button className="chip" onClick={() => isPrimary ? onResolution(640, 480) : void updateSlot(slotId, { width: 640, height: 480 })}>480p</button>
-                <span className="hint">fmt</span>
-                <select
-                  value={currentSlot.fourcc ?? "MJPG"}
-                  onChange={(e) => {
-                    const fmt = e.target.value;
-                    void updateSlot(slotId, { fourcc: fmt }, `Cam #${slotId} format → ${fmt || "auto"}`);
-                  }}
-                  title="Формат потока камеры: MJPG (меньше USB-трафика) или YUY2 (несжатый, на 480p часто ниже задержка)"
-                >
-                  <option value="MJPG">MJPG</option>
-                  <option value="YUY2">YUY2</option>
-                  <option value="NV12">NV12</option>
-                  <option value="">auto</option>
-                </select>
-              </div>
               {(() => {
                 const supportedFourccs = Array.from(new Set(modes.flatMap((m) => m.fourccs ?? [])));
                 const reqFmt = (currentSlot.fourcc ?? "MJPG").toUpperCase();

@@ -391,97 +391,108 @@ export const ModelPanel = memo(function ModelPanel({
         </button>
       </div>
       <div className="section-title">Detector (frame → 3D)</div>
-      <div className="row">
-        <span className="hint">type</span>
-        <select
-          disabled={busy}
-          value={detector}
-          onChange={(e) => applyDetector(`detector ${e.target.value}`,
-                                        { detector: e.target.value })}
-        >
-          {Object.entries(caps.detectors).map(([id, c]) => (
-            <option key={id} value={id}>
-              {DETECTOR_LABELS[id] ?? id}
-            </option>
-          ))}
-        </select>
+      <div className="md3-grid">
+        <div className="md3-field">
+          <span className="md3-label">type</span>
+          <select
+            disabled={busy}
+            value={detector}
+            onChange={(e) => applyDetector(`detector ${e.target.value}`,
+                                          { detector: e.target.value })}
+          >
+            {Object.entries(caps.detectors).map(([id, c]) => (
+              <option key={id} value={id}>
+                {DETECTOR_LABELS[id] ?? id}
+              </option>
+            ))}
+          </select>
+        </div>
         {detector === "multihmr" && (
           <>
-            <span className="hint">engine</span>
-            <select
-              disabled={busy}
-              value={solve?.detector_engine ?? "pytorch"}
-              onChange={(e) => applyDetector(`mhmr engine ${e.target.value}`,
-                                            { detector: "multihmr",
-                                              engine: e.target.value })}
-            >
-              {(caps.detectors.multihmr?.engines ?? []).map((id) => (
-                <option key={id} value={id}>
-                  {ENGINE_LABELS[id] ?? id}
-                </option>
-              ))}
-            </select>
-            <span className="hint">model</span>
-            <select
-              disabled={busy}
-              value={solve?.mhmr_variant ?? "896_L"}
-              onChange={(e) => applyDetector(`mhmr model ${e.target.value}`,
-                                            { detector: "multihmr",
-                                              variant: e.target.value })}
-            >
-              {(caps.detectors.multihmr?.variants ?? []).map((id) => (
-                <option key={id} value={id}>
-                  {MHMR_VARIANT_LABELS[id] ?? id}
-                </option>
-              ))}
-            </select>
+            <div className="md3-field">
+              <span className="md3-label">engine</span>
+              <select
+                disabled={busy}
+                value={solve?.detector_engine ?? "pytorch"}
+                onChange={(e) => applyDetector(`mhmr engine ${e.target.value}`,
+                                              { detector: "multihmr",
+                                                engine: e.target.value })}
+              >
+                {(caps.detectors.multihmr?.engines ?? []).map((id) => (
+                  <option key={id} value={id}>
+                    {ENGINE_LABELS[id] ?? id}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="md3-field">
+              <span className="md3-label">model</span>
+              <select
+                disabled={busy}
+                value={solve?.mhmr_variant ?? "896_L"}
+                onChange={(e) => applyDetector(`mhmr model ${e.target.value}`,
+                                              { detector: "multihmr",
+                                                variant: e.target.value })}
+              >
+                {(caps.detectors.multihmr?.variants ?? []).map((id) => (
+                  <option key={id} value={id}>
+                    {MHMR_VARIANT_LABELS[id] ?? id}
+                  </option>
+                ))}
+              </select>
+            </div>
           </>
         )}
         {detector === "instanthmr" && (
           <>
-            <span className="hint">engine</span>
-            <select
-              disabled={busy}
-              value={["cuda", "tensorrt"].includes(solve?.detector_engine
-                                                   ?? "") ? solve!.detector_engine! : "cuda"}
-              onChange={(e) => applyDetector(`ihmr engine ${e.target.value}`,
-                                            { detector: "instanthmr",
-                                              engine: e.target.value })}
-            >
-              {(caps.detectors.instanthmr?.engines ?? ["cuda"]).map((id) => (
-                <option key={id} value={id}>
-                  {ENGINE_LABELS[id] ?? id}
-                </option>
-              ))}
-            </select>
-            <span className="hint">model</span>
-            <select
-              disabled={busy}
-              value={solve?.ihmr_model ?? "medium"}
-              onChange={(e) => applyDetector(`ihmr model ${e.target.value}`,
-                                            { detector: "instanthmr",
-                                              variant: e.target.value })}
-            >
-              {(caps.detectors.instanthmr?.variants ?? ["nano", "tiny", "small", "medium"]).map((id) => (
-                <option key={id} value={id}>
-                  {id}
-                </option>
-              ))}
-            </select>
-            <span className="hint">fit</span>
-            <select
-              disabled={busy}
-              value={String(solve?.ihmr_fit ?? 1)}
-              onChange={(e) => applyDetector(`ihmr fit ${e.target.value}`,
-                                            { detector: "instanthmr",
-                                              ihmr_fit: Number(e.target.value) })}
-              title="0 = чистый регрессор (быстрее, на CUDA/TRT работает батчинг N камер); 1 = с 1-кроп кинематическим фитом"
-            >
-              <option value="0">0 (fast, batch)</option>
-              <option value="1">1 (refined)</option>
-              <option value="2">2 (2-crop)</option>
-            </select>
-            <span className="hint">TRT engine builds on first switch</span>
+            <div className="md3-field">
+              <span className="md3-label">engine</span>
+              <select
+                disabled={busy}
+                value={["cuda", "tensorrt"].includes(solve?.detector_engine
+                                                     ?? "") ? solve!.detector_engine! : "cuda"}
+                onChange={(e) => applyDetector(`ihmr engine ${e.target.value}`,
+                                              { detector: "instanthmr",
+                                                engine: e.target.value })}
+              >
+                {(caps.detectors.instanthmr?.engines ?? ["cuda"]).map((id) => (
+                  <option key={id} value={id}>
+                    {ENGINE_LABELS[id] ?? id}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="md3-field">
+              <span className="md3-label">model</span>
+              <select
+                disabled={busy}
+                value={solve?.ihmr_model ?? "medium"}
+                onChange={(e) => applyDetector(`ihmr model ${e.target.value}`,
+                                              { detector: "instanthmr",
+                                                variant: e.target.value })}
+              >
+                {(caps.detectors.instanthmr?.variants ?? ["nano", "tiny", "small", "medium"]).map((id) => (
+                  <option key={id} value={id}>
+                    {id}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="md3-field">
+              <span className="md3-label">fit</span>
+              <select
+                disabled={busy}
+                value={String(solve?.ihmr_fit ?? 1)}
+                onChange={(e) => applyDetector(`ihmr fit ${e.target.value}`,
+                                              { detector: "instanthmr",
+                                                ihmr_fit: Number(e.target.value) })}
+                title="0 = чистый регрессор (быстрее, на CUDA/TRT работает батчинг N камер); 1 = с 1-кроп кинематическим фитом"
+              >
+                <option value="0">0 (fast, batch)</option>
+                <option value="1">1 (refined)</option>
+                <option value="2">2 (2-crop)</option>
+              </select>
+            </div>
           </>
         )}
       </div>
@@ -497,39 +508,43 @@ export const ModelPanel = memo(function ModelPanel({
         <>
           <div className="sep" />
           <div className="section-title">InstantHMR 2D Detector (YOLOX)</div>
-          <div className="row">
-            <span className="hint">precision</span>
-            <select
-              disabled={busy}
-              value={solve?.det_precision ?? "fp16"}
-              onChange={(e) =>
-                applyDetector(`det precision ${e.target.value}`, {
-                  detector: "instanthmr",
-                  det_precision: e.target.value,
-                })
-              }
-            >
-              {(caps.detectors.instanthmr?.det_precisions ?? ["fp16", "fp32"]).map((p) => (
-                <option key={p} value={p}>{p.toUpperCase()}</option>
-              ))}
-            </select>
-            <span className="hint">cadence</span>
-            <select
-              disabled={busy}
-              value={solve?.det_cadence_mode ?? "periodic"}
-              onChange={(e) =>
-                applyDetector(`det cadence ${e.target.value}`, {
-                  detector: "instanthmr",
-                  det_cadence_mode: e.target.value,
-                })
-              }
-            >
-              <option value="periodic">Periodic (interval check)</option>
-              <option value="loss_only">Loss only (on loss/threshold)</option>
-            </select>
+          <div className="md3-grid">
+            <div className="md3-field">
+              <span className="md3-label">precision</span>
+              <select
+                disabled={busy}
+                value={solve?.det_precision ?? "fp16"}
+                onChange={(e) =>
+                  applyDetector(`det precision ${e.target.value}`, {
+                    detector: "instanthmr",
+                    det_precision: e.target.value,
+                  })
+                }
+              >
+                {(caps.detectors.instanthmr?.det_precisions ?? ["fp16", "fp32"]).map((p) => (
+                  <option key={p} value={p}>{p.toUpperCase()}</option>
+                ))}
+              </select>
+            </div>
+            <div className="md3-field">
+              <span className="md3-label">cadence</span>
+              <select
+                disabled={busy}
+                value={solve?.det_cadence_mode ?? "periodic"}
+                onChange={(e) =>
+                  applyDetector(`det cadence ${e.target.value}`, {
+                    detector: "instanthmr",
+                    det_cadence_mode: e.target.value,
+                  })
+                }
+              >
+                <option value="periodic">Periodic (interval check)</option>
+                <option value="loss_only">Loss only (on loss/threshold)</option>
+              </select>
+            </div>
             {(solve?.det_cadence_mode ?? "periodic") === "periodic" && (
-              <>
-                <span className="hint">interval</span>
+              <div className="md3-field">
+                <span className="md3-label">interval</span>
                 <select
                   disabled={busy}
                   value={solve?.det_interval_s ?? 2.0}
@@ -544,23 +559,25 @@ export const ModelPanel = memo(function ModelPanel({
                     <option key={s} value={s}>{s}s</option>
                   ))}
                 </select>
-              </>
+              </div>
             )}
-            <span className="hint">min score</span>
-            <select
-              disabled={busy}
-              value={solve?.det_score_thr ?? 0.35}
-              onChange={(e) =>
-                applyDetector(`det threshold ${e.target.value}`, {
-                  detector: "instanthmr",
-                  det_score_thr: parseFloat(e.target.value),
-                })
-              }
-            >
-              <option value={0.25}>0.25</option>
-              <option value={0.35}>0.35 (default)</option>
-              <option value={0.50}>0.50</option>
-            </select>
+            <div className="md3-field">
+              <span className="md3-label">min score</span>
+              <select
+                disabled={busy}
+                value={solve?.det_score_thr ?? 0.35}
+                onChange={(e) =>
+                  applyDetector(`det threshold ${e.target.value}`, {
+                    detector: "instanthmr",
+                    det_score_thr: parseFloat(e.target.value),
+                  })
+                }
+              >
+                <option value={0.25}>0.25</option>
+                <option value={0.35}>0.35 (default)</option>
+                <option value={0.50}>0.50</option>
+              </select>
+            </div>
           </div>
           <div className="hint">
             YOLOX FP16 reduces GPU memory bandwidth. Periodic mode re-verifies person presence every N seconds; loss-only runs detector only when tracking is lost or score drops below threshold.
@@ -573,60 +590,68 @@ export const ModelPanel = memo(function ModelPanel({
       <>
       <div className="sep" />
       <div className="section-title">rtmw3d pose model</div>
-      <div className="row">
-        <span className="hint">model</span>
-        <select
-          disabled={busy}
-          value={selected?.file ?? ""}
-          onChange={(e) => applyModel({ model_path: e.target.value })}
-        >
-          {(models ?? []).map((m) => (
-            <option key={m.file} value={m.file}>
-              {m.name} · {m.size_mb} MB{m.baked ? " · baked" : ""}
-            </option>
-          ))}
-          {models !== null && selected === undefined && (
-            <option value="">{model?.pose_file ?? "unknown"}</option>
-          )}
-        </select>
-        <span className="hint">precision</span>
-        <select
-          disabled={busy}
-          value={model?.requested_precision ?? "fp32"}
-          onChange={(e) => applyModel({ precision: e.target.value })}
-        >
-          {precisions.map((p) => (
-            <option key={p} value={p}>{p}</option>
-          ))}
-        </select>
-        <span className="hint">det every</span>
-        <select
-          disabled={busy}
-          value={solve?.det_frequency ?? 8}
-          onChange={(e) =>
-            applyDetector(`rtmw3d det every ${e.target.value}f`, {
-              detector: "rtmw3d",
-              det_frequency: Number(e.target.value),
-            })
-          }
-          title="Как часто RTMW3D перезапускает 2D-детектор YOLOX (больше = реже пики задержки)"
-        >
-          {[8, 30, 60, 120].map((n) => (
-            <option key={n} value={n}>{n}f</option>
-          ))}
-        </select>
-        <span className="hint">engine</span>
-        <select
-          disabled={busy}
-          value={model?.engine ?? "cuda"}
-          onChange={(e) => applyModel({ engine: e.target.value })}
-        >
-          {caps.pose_engines.map((id) => (
-            <option key={id} value={id}>
-              {ENGINE_LABELS[id] ?? id}
-            </option>
-          ))}
-        </select>
+      <div className="md3-grid">
+        <div className="md3-field">
+          <span className="md3-label">model</span>
+          <select
+            disabled={busy}
+            value={selected?.file ?? ""}
+            onChange={(e) => applyModel({ model_path: e.target.value })}
+          >
+            {(models ?? []).map((m) => (
+              <option key={m.file} value={m.file}>
+                {m.name} · {m.size_mb} MB{m.baked ? " · baked" : ""}
+              </option>
+            ))}
+            {models !== null && selected === undefined && (
+              <option value="">{model?.pose_file ?? "unknown"}</option>
+            )}
+          </select>
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">precision</span>
+          <select
+            disabled={busy}
+            value={model?.requested_precision ?? "fp32"}
+            onChange={(e) => applyModel({ precision: e.target.value })}
+          >
+            {precisions.map((p) => (
+              <option key={p} value={p}>{p}</option>
+            ))}
+          </select>
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">det every</span>
+          <select
+            disabled={busy}
+            value={solve?.det_frequency ?? 8}
+            onChange={(e) =>
+              applyDetector(`rtmw3d det every ${e.target.value}f`, {
+                detector: "rtmw3d",
+                det_frequency: Number(e.target.value),
+              })
+            }
+            title="Как часто RTMW3D перезапускает 2D-детектор YOLOX (больше = реже пики задержки)"
+          >
+            {[8, 30, 60, 120].map((n) => (
+              <option key={n} value={n}>{n}f</option>
+            ))}
+          </select>
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">engine</span>
+          <select
+            disabled={busy}
+            value={model?.engine ?? "cuda"}
+            onChange={(e) => applyModel({ engine: e.target.value })}
+          >
+            {caps.pose_engines.map((id) => (
+              <option key={id} value={id}>
+                {ENGINE_LABELS[id] ?? id}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
       <div className="hint">
         precision picks the fp32 graph or its *.fp16.onnx tensor-core variant
@@ -639,28 +664,31 @@ export const ModelPanel = memo(function ModelPanel({
 
       <div className="sep" />
       <div className="section-title">Solver strategy</div>
-      <div className="row">
-        <span className="hint">strategy</span>
-        <select
-          disabled={busy}
-          value={solve?.strategy ?? "keypoint_dz"}
-          onChange={(e) =>
-            run(`strategy ${e.target.value}`,
-                () => api.strategyApply(e.target.value))}
-        >
-          {caps.solver_strategies.map((id) => {
-            const isMeshDet = detector === "multihmr" || detector === "instanthmr";
-            const compat = isMeshDet ? id === "mesh" : id !== "mesh";
-            return (
-              <option key={id} value={id} disabled={!compat}>
-                {STRATEGY_LABELS[id] ?? id}{!compat ? " (incompatible)" : ""}
-              </option>
-            );
-          })}
-        </select>
-        <span className="hint">
-          keypoint_dz pairs with rtmw3d; mesh pairs with the mesh detectors
-        </span>
+      <div className="md3-grid">
+        <div className="md3-field">
+          <span className="md3-label">strategy</span>
+          <select
+            disabled={busy}
+            value={solve?.strategy ?? "keypoint_dz"}
+            onChange={(e) =>
+              run(`strategy ${e.target.value}`,
+                  () => api.strategyApply(e.target.value))
+            }
+          >
+            {caps.solver_strategies.map((id) => {
+              const isMeshDet = detector === "multihmr" || detector === "instanthmr";
+              const compat = isMeshDet ? id === "mesh" : id !== "mesh";
+              return (
+                <option key={id} value={id} disabled={!compat}>
+                  {STRATEGY_LABELS[id] ?? id}{!compat ? " (incompatible)" : ""}
+                </option>
+              );
+            })}
+          </select>
+        </div>
+      </div>
+      <div className="hint">
+        keypoint_dz pairs with rtmw3d; mesh pairs with the mesh detectors
       </div>
 
       <div className="sep" />

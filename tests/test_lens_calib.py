@@ -21,7 +21,7 @@ def test_charuco_png_generation_and_detection():
     sample = detect_lens_sample(img, mode="charuco")
     assert sample is not None
     obj_pts, img_pts = sample
-    assert len(obj_pts) >= 20
+    assert len(obj_pts) >= 12
     assert len(img_pts) == len(obj_pts)
 
 

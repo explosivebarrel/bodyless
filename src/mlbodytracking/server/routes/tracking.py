@@ -294,7 +294,7 @@ async def calib_aruco_marker(marker_id: int = 0):
 
 
 @router.get("/api/calib/charuco_board.png")
-async def calib_charuco_board(cols: int = 5, rows: int = 7, square_mm: float = 35.0, marker_mm: float = 26.0):
+async def calib_charuco_board(cols: int = 4, rows: int = 5, square_mm: float = 45.0, marker_mm: float = 34.0):
     """Printable ChArUco calibration board PNG for lens FOV + distortion calibration."""
     from fastapi.responses import Response
     from mlbodytracking.solve.cam_calib import generate_charuco_sheet_png
@@ -650,10 +650,10 @@ async def calib_lens_start(request: Request):
     mode = str((body or {}).get("mode", "charuco")).strip().lower()
     if mode not in ("charuco", "aruco"):
         mode = "charuco"
-    dur = max(4.0, min(20.0, float((body or {}).get("duration_s", 8.0))))
+    dur = max(4.0, min(20.0, float((body or {}).get("duration_s", 12.0))))
     marker_cm = float((body or {}).get("marker_size_cm", 16.0))
-    square_mm = float((body or {}).get("square_mm", 35.0))
-    marker_mm = float((body or {}).get("marker_mm", 26.0))
+    square_mm = float((body or {}).get("square_mm", 45.0))
+    marker_mm = float((body or {}).get("marker_mm", 34.0))
 
     multi_hub = runtime.get("multi_hub")
     src = camera if slot == 0 else (multi_hub.get_slot(slot) if multi_hub is not None else None)

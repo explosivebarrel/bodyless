@@ -559,10 +559,10 @@ def calibrate_multicam_aruco(
 
 
 def generate_charuco_sheet_png(
-    cols: int = 5,
-    rows: int = 7,
-    square_mm: float = 35.0,
-    marker_mm: float = 26.0,
+    cols: int = 4,
+    rows: int = 5,
+    square_mm: float = 45.0,
+    marker_mm: float = 34.0,
 ) -> bytes:
     """Render a printable A4-proportioned ChArUco calibration board PNG."""
     if not hasattr(cv2, "aruco"):
@@ -574,13 +574,13 @@ def generate_charuco_sheet_png(
         float(marker_mm) / 1000.0,
         dictionary,
     )
-    board_img = board.generateImage((1000, 1400), marginSize=40)
-    canvas = np.full((1540, 1120), 255, dtype=np.uint8)
-    canvas[40:1440, 60:1060] = board_img
+    board_img = board.generateImage((1000, 1250), marginSize=40)
+    canvas = np.full((1420, 1120), 255, dtype=np.uint8)
+    canvas[50:1300, 60:1060] = board_img
     cv2.putText(
         canvas,
-        f"ChArUco {cols}x{rows} | square={square_mm:.0f}mm marker={marker_mm:.0f}mm | Print 100% scale (A4)",
-        (60, 1495),
+        f"ChArUco {cols}x{rows} | square={square_mm:.0f}mm marker={marker_mm:.0f}mm | Print 100% (A4)",
+        (60, 1365),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.75,
         0,
@@ -596,10 +596,10 @@ def generate_charuco_sheet_png(
 def detect_lens_sample(
     frame_bgr: np.ndarray,
     mode: str = "charuco",
-    cols: int = 5,
-    rows: int = 7,
-    square_mm: float = 35.0,
-    marker_mm: float = 26.0,
+    cols: int = 4,
+    rows: int = 5,
+    square_mm: float = 45.0,
+    marker_mm: float = 34.0,
     marker_size_m: float = 0.16,
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """Detect 3D-2D calibration correspondences in one frame for ChArUco or single ArUco."""
@@ -608,6 +608,13 @@ def detect_lens_sample(
     gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY) if frame_bgr.ndim == 3 else frame_bgr
     dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
 
+    params = cv2.aruco.DetectorParameters()
+    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    params.minMarkerPerimeterRate = 0.01
+    params.adaptiveThreshWinSizeMin = 3
+    params.adaptiveThreshWinSizeMax = 23
+    params.adaptiveThreshWinSizeStep = 4
+
     if mode == "charuco":
         board = cv2.aruco.CharucoBoard(
             (int(cols), int(rows)),
@@ -615,12 +622,15 @@ def detect_lens_sample(
             float(marker_mm) / 1000.0,
             dictionary,
         )
-        detector = cv2.aruco.CharucoDetector(board)
+        detector = cv2.aruco.CharucoDetector(board, detectorParams=params)
         cc, ci, _, _ = detector.detectBoard(gray)
-        if cc is None or ci is None or len(cc) < 6:
+        if cc is None or ci is None or len(cc) < 4:
+            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+            cc, ci, _, _ = detector.detectBoard(clahe)
+        if cc is None or ci is None or len(cc) < 4:
             return None
         obj_pts, img_pts = board.matchImagePoints(cc, ci)
-        if obj_pts is None or img_pts is None or len(obj_pts) < 6:
+        if obj_pts is None or img_pts is None or len(obj_pts) < 4:
             return None
         return np.asarray(obj_pts, dtype=np.float32), np.asarray(img_pts, dtype=np.float32)
 

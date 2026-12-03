@@ -207,26 +207,29 @@ export const FilteringPanel = memo(function FilteringPanel({
         )}
       </div>
 
-      <div className="row">
-        <span className="hint">Target Output FPS</span>
-        <select
-          value={effInterpRateHz}
-          onChange={(e) => apply({ interp_rate_hz: parseInt(e.target.value, 10) }, `Target rate set to ${e.target.value} Hz`)}
-        >
-          {RATES_HZ.map((r) => (
-            <option key={r.val} value={r.val}>{r.label}</option>
-          ))}
-        </select>
-
-        <span className="hint">Interpolation technique</span>
-        <select
-          value={effInterpMethod}
-          onChange={(e) => apply({ interp_method: e.target.value }, `Interpolation method set to ${e.target.value}`)}
-        >
-          {INTERP_METHODS.map((m) => (
-            <option key={m.id} value={m.id}>{m.label}</option>
-          ))}
-        </select>
+      <div className="md3-grid">
+        <div className="md3-field">
+          <span className="md3-label">Target Output FPS</span>
+          <select
+            value={effInterpRateHz}
+            onChange={(e) => apply({ interp_rate_hz: parseInt(e.target.value, 10) }, `Target rate set to ${e.target.value} Hz`)}
+          >
+            {RATES_HZ.map((r) => (
+              <option key={r.val} value={r.val}>{r.label}</option>
+            ))}
+          </select>
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">Interpolation technique</span>
+          <select
+            value={effInterpMethod}
+            onChange={(e) => apply({ interp_method: e.target.value }, `Interpolation method set to ${e.target.value}`)}
+          >
+            {INTERP_METHODS.map((m) => (
+              <option key={m.id} value={m.id}>{m.label}</option>
+            ))}
+          </select>
+        </div>
       </div>
 
       <div className="sep" />
@@ -237,19 +240,47 @@ export const FilteringPanel = memo(function FilteringPanel({
         Экстраполирует положение трекеров вперёд по вектору скорости и ускорения, физически компенсируя задержку захвата камеры, декодирования и сети (~20–60 мс).
       </div>
 
-      <div className="row">
-        <span className="hint">Prediction model</span>
-        <select
-          value={effPredictMethod}
-          onChange={(e) => apply({ predict_method: e.target.value }, `Prediction model set to ${e.target.value}`)}
-        >
-          {PREDICT_METHODS.map((m) => (
-            <option key={m.id} value={m.id}>{m.label}</option>
-          ))}
-        </select>
+      <div className="md3-grid">
+        <div className="md3-field">
+          <span className="md3-label">Prediction model</span>
+          <select
+            value={effPredictMethod}
+            onChange={(e) => apply({ predict_method: e.target.value }, `Prediction model set to ${e.target.value}`)}
+          >
+            {PREDICT_METHODS.map((m) => (
+              <option key={m.id} value={m.id}>{m.label}</option>
+            ))}
+          </select>
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">predict ahead (ms)</span>
+          <input
+            value={predictShown}
+            placeholder={String(effPredictMs)}
+            onChange={(e) => change("predict_ms", e.target.value)}
+          />
+          <input
+            type="range" min={0} max={100} step={1}
+            value={predictShown === "" ? effPredictMs : parseFloat(predictShown)}
+            onChange={(e) => change("predict_ms", e.target.value)}
+          />
+        </div>
+        <div className="md3-field">
+          <span className="md3-label">damping factor</span>
+          <input
+            value={dampingShown}
+            placeholder={String(effDamping)}
+            onChange={(e) => change("damping_factor", e.target.value)}
+          />
+          <input
+            type="range" min={0.0} max={1.0} step={0.05}
+            value={dampingShown === "" ? effDamping : parseFloat(dampingShown)}
+            onChange={(e) => change("damping_factor", e.target.value)}
+          />
+        </div>
       </div>
 
-      <div className="row" style={{ marginTop: "6px", marginBottom: "8px", flexWrap: "wrap", gap: "6px" }}>
+      <div className="row" style={{ marginTop: "8px", marginBottom: "8px", flexWrap: "wrap", gap: "6px" }}>
         <span className="hint" style={{ alignSelf: "center" }}>Quick presets:</span>
         {PREDICT_PRESETS.map((p) => (
           <button
@@ -261,41 +292,10 @@ export const FilteringPanel = memo(function FilteringPanel({
         ))}
       </div>
 
-      <div>
-        <div className="row">
-          <span className="hint">predict ahead</span>
-          <input
-            type="range" min={0} max={100} step={1}
-            value={predictShown === "" ? effPredictMs : parseFloat(predictShown)}
-            onChange={(e) => change("predict_ms", e.target.value)}
-          />
-          <input
-            className="num" value={predictShown}
-            placeholder={String(effPredictMs)}
-            onChange={(e) => change("predict_ms", e.target.value)}
-          />
-          <span className="hint">ms</span>
-        </div>
-
-        <div className="row">
-          <span className="hint">damping factor</span>
-          <input
-            type="range" min={0.0} max={1.0} step={0.05}
-            value={dampingShown === "" ? effDamping : parseFloat(dampingShown)}
-            onChange={(e) => change("damping_factor", e.target.value)}
-          />
-          <input
-            className="num" value={dampingShown}
-            placeholder={String(effDamping)}
-            onChange={(e) => change("damping_factor", e.target.value)}
-          />
-          <span className="hint">(decay on abrupt stops)</span>
-        </div>
-        <div className="hint">
-          {effPredictMs > 0
-            ? `Extrapolating ${effPredictMs} ms into future with ${(effDamping * 100).toFixed(0)}% retention. Damping smoothly scales down momentum on sudden stops.`
-            : "0 ms: Raw poses without forward extrapolation."}
-        </div>
+      <div className="hint">
+        {effPredictMs > 0
+          ? `Extrapolating ${effPredictMs} ms into future with ${(effDamping * 100).toFixed(0)}% retention. Damping smoothly scales down momentum on sudden stops.`
+          : "0 ms: Raw poses without forward extrapolation."}
       </div>
 
       <div className="sep" />
@@ -326,30 +326,30 @@ export const FilteringPanel = memo(function FilteringPanel({
         ))}
       </div>
 
-      {FILTER_FIELDS.map(([key, label, lo, hi, step, expl]) => {
-        const fb = { min_cutoff: effMinCutoff, beta: effBeta, rot_alpha: effRotAlpha }[key];
-        const shown = vals[key] !== undefined
-          ? vals[key]
-          : fb != null ? String(fb) : "";
-        return (
-          <div key={key}>
-            <div className="row">
-              <span className="hint">{label}</span>
+      <div className="md3-grid">
+        {FILTER_FIELDS.map(([key, label, lo, hi, step, expl]) => {
+          const fb = { min_cutoff: effMinCutoff, beta: effBeta, rot_alpha: effRotAlpha }[key];
+          const shown = vals[key] !== undefined
+            ? vals[key]
+            : fb != null ? String(fb) : "";
+          return (
+            <div key={key} className="md3-field" title={expl}>
+              <span className="md3-label">{label}</span>
+              <input
+                value={shown}
+                placeholder={fb != null ? String(fb) : ""}
+                onChange={(e) => change(key, e.target.value)}
+              />
               <input
                 type="range" min={lo} max={hi} step={step}
                 value={shown === "" ? (fb ?? lo) : parseFloat(shown)}
                 onChange={(e) => change(key, e.target.value)}
               />
-              <input
-                className="num" value={shown}
-                placeholder={fb != null ? String(fb) : ""}
-                onChange={(e) => change(key, e.target.value)}
-              />
+              <span className="hint">{expl}</span>
             </div>
-            <div className="hint">{expl}</div>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
     </Panel>
   );
 });
