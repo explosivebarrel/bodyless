@@ -46,6 +46,10 @@ header {
 .conn { color: var(--muted); font-size: 13px; }
 .grow { flex: 1; }
 .chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   background: var(--surface-high);
   border: 1px solid var(--border);
   border-radius: 20px;
@@ -53,6 +57,7 @@ header {
   color: var(--text);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1.2;
   transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .chip:hover:not(:disabled) {
@@ -131,9 +136,14 @@ main {
 .legend { display: flex; gap: 14px; font-size: 12px; margin-top: 4px; }
 
 button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   background: var(--surface-high); color: var(--text);
   border: 1px solid var(--border); border-radius: 20px;
   padding: 7px 14px; cursor: pointer; font-size: 13px; font-weight: 500;
+  line-height: 1.2;
   transition: background 140ms ease, border-color 140ms ease, transform 80ms ease;
 }
 button:hover:not(:disabled) { background: var(--surface-highest); border-color: var(--outline); }
@@ -174,7 +184,10 @@ label.check {
   grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
   gap: 10px 12px;
   margin-top: 8px;
-  align-items: end;
+  align-items: start;
+}
+.md3-grid > div:not(.md3-field) {
+  padding-top: 20px;
 }
 .md3-field {
   display: flex;

@@ -90,14 +90,22 @@ class Bone:
         else:
             # Horizontal bone (foot ankle -> toe):
             # axis_y is always along foot towards toes, axis_z is instep normal (up),
-            # axis_x is lateral right (axis_y x axis_z). Using lateral_hint continuously
-            # prevents 90/180 deg flips when lifting the foot or pointing toes.
+            # axis_x is axis_y x axis_z.
+            # Prefer an explicit up/instep reference (preferred_forward) when provided
+            # so crossing legs or turning the foot sideways never hits a singularity
+            # against pelvis lateral_right.
             fwd_foot = _unit(delta) if length > 1e-4 else np.array([0.0, 0.0, -1.0])
-            lat = _unit(np.asarray(lateral_hint, dtype=float)) if lateral_hint is not None else np.array([-1.0, 0.0, 0.0])
-            instep_up = np.cross(fwd_foot, lat)
+            if preferred_forward is not None and np.linalg.norm(preferred_forward) > 1e-6:
+                up_ref = _unit(np.asarray(preferred_forward, dtype=float))
+                instep_up = up_ref - (up_ref @ fwd_foot) * fwd_foot
+            else:
+                lat = _unit(np.asarray(lateral_hint, dtype=float)) if lateral_hint is not None else np.array([-1.0, 0.0, 0.0])
+                instep_up = np.cross(fwd_foot, lat)
             if float(np.linalg.norm(instep_up)) < 1e-4:
                 instep_up = np.array([0.0, 1.0, 0.0])
                 instep_up = instep_up - (instep_up @ fwd_foot) * fwd_foot
+                if float(np.linalg.norm(instep_up)) < 1e-4:
+                    instep_up = np.array([0.0, 0.0, -1.0]) - (np.array([0.0, 0.0, -1.0]) @ fwd_foot) * fwd_foot
             z = _unit(instep_up)
             y = fwd_foot
             x = _unit(np.cross(y, z))
@@ -200,7 +208,7 @@ class MountSlot:
         # col 0 (tr_x): lateral right
         # col 1 (tr_y): up-chain (cranial / shin up)
         # col 2 (tr_z): forward (outward normal / towards toes)
-        if bone_obj.name.endswith("_foot"):
+        if bone_obj.name.endswith("_foot") or bone_obj.name.endswith("_foot_sole"):
             # Foot tracker:
             # col 2 (fwd): along foot towards toes
             # col 1 (up): out of instep (radial_dir / axis_z)
@@ -336,7 +344,13 @@ class TrackerMounter:
             slot = config.slots[name]
             if not getattr(slot, "enabled", True):
                 continue
-            bone = skeleton.bones.get(slot.bone)
+            if name == "chest" and slot.bone == "spine" and "upper_spine" in skeleton.bones:
+                bone_key = "upper_spine"
+            elif name in ("r_foot", "l_foot") and slot.bone == name and f"{name}_sole" in skeleton.bones:
+                bone_key = f"{name}_sole"
+            else:
+                bone_key = slot.bone
+            bone = skeleton.bones.get(bone_key)
             if bone is None:
                 # Fallback to direct joint position if available
                 joint_pt = skeleton.joints.get(name) or skeleton.joints.get(slot.bone)
@@ -402,14 +416,24 @@ def build_skeleton_from_world(world: np.ndarray, knee_blend_m: float = 0.10) -> 
             # Synthetic toe: 18cm forward (anterior) from ankle, slightly down
             pts[f"{side}_toe"] = ankle + body_fwd * 0.18 + np.array([0.0, -0.06, 0.0])
         if np.linalg.norm(heel) < 0.05 or heel_d < 0.03 or heel_d > 0.22:
-            # Synthetic heel: 6cm backward (posterior) from ankle, slightly down
-            pts[f"{side}_heel"] = ankle - body_fwd * 0.06 - np.array([0.0, 0.04, 0.0])
+            # Synthetic heel: 6cm backward (posterior) from ankle, at sole height (-6cm)
+            pts[f"{side}_heel"] = ankle - body_fwd * 0.06 + np.array([0.0, -0.06, 0.0])
 
     bones: Dict[str, Bone] = {}
 
     # 1. Spine: Pelvis -> Neck (horizontal=False, keep_direction=True prevents 90/180 deg flips when lying down / on all fours)
     bones["spine"] = Bone.from_endpoints("spine", pelvis, neck, preferred_forward=body_fwd,
                                          lateral_hint=lateral_right, horizontal=False, keep_direction=True)
+
+    # Upper spine (for chest tracker): derive forward/yaw from shoulders so upper-torso
+    # turns match the HMD instead of staying locked to occluded/flat hips.
+    to_left_sh = pts["l_shoulder"] - pts["r_shoulder"]
+    if np.linalg.norm(to_left_sh) > 1e-4:
+        to_left_sh = _unit(to_left_sh)
+        chest_fwd = _unit(np.cross(torso_up, to_left_sh))
+        bones["upper_spine"] = Bone.from_endpoints(
+            "upper_spine", pelvis, neck, preferred_forward=chest_fwd,
+            lateral_hint=-to_left_sh, horizontal=False, keep_direction=True)
 
     # 2. Legs
     for side in ("r", "l"):
@@ -433,32 +457,73 @@ def build_skeleton_from_world(world: np.ndarray, knee_blend_m: float = 0.10) -> 
             knee_fwd = body_fwd
 
         # Thigh: Hip -> Knee (cranial up is always knee -> hip = -delta)
+        # Do not pass lateral_hint=lateral_right: when sitting with crossed legs or
+        # wide stance, x @ lateral_right can flip sign and invert knee_fwd 180 deg.
         bones[f"{side}_thigh"] = Bone.from_endpoints(
             f"{side}_thigh", hip_pt, knee_pt, preferred_forward=knee_fwd,
-            lateral_hint=lateral_right, horizontal=False, reverse_direction=True)
+            lateral_hint=None, horizontal=False, reverse_direction=True)
 
         # Shin: Knee -> Ankle (cranial up is always ankle -> knee = -delta)
         bones[f"{side}_shin"] = Bone.from_endpoints(
             f"{side}_shin", knee_pt, ankle_pt, preferred_forward=knee_fwd,
-            lateral_hint=lateral_right, horizontal=False, reverse_direction=True)
+            lateral_hint=None, horizontal=False, reverse_direction=True)
 
         # Foot: Ankle -> Toe (always horizontal anatomical basis)
+        # Use world-up + shin axis_y as instep-up reference instead of cross(fwd, pelvis_right),
+        # which has a singularity and flips 180 deg whenever the foot points sideways (e.g. crossed legs).
+        shin_up = bones[f"{side}_shin"].axis_y
+        foot_up_ref = _unit(np.array([0.0, 1.0, 0.0]) + 0.35 * shin_up)
         bones[f"{side}_foot"] = Bone.from_endpoints(
-            f"{side}_foot", ankle_pt, toe_pt, preferred_forward=body_fwd,
-            lateral_hint=lateral_right, horizontal=True)
+            f"{side}_foot", ankle_pt, toe_pt, preferred_forward=foot_up_ref,
+            lateral_hint=None, horizontal=True)
+        # Sole-aligned orientation bone (heel -> toe) for foot tracker rotation so
+        # a flat foot on the floor reads ~0 deg pitch instead of ~22 deg downward.
+        heel_pt = pts[f"{side}_heel"]
+        if float(np.linalg.norm(toe_pt - heel_pt)) > 0.08:
+            sole_bone = Bone.from_endpoints(
+                f"{side}_foot_sole", heel_pt, toe_pt, preferred_forward=foot_up_ref,
+                lateral_hint=None, horizontal=True)
+            # Keep ankle->toe start/end so t=0.45 still places the tracker on the instep
+            bones[f"{side}_foot_sole"] = Bone(
+                name=f"{side}_foot_sole",
+                start=ankle_pt,
+                end=toe_pt,
+                axis_x=sole_bone.axis_x,
+                axis_y=sole_bone.axis_y,
+                axis_z=sole_bone.axis_z,
+                length=bones[f"{side}_foot"].length,
+            )
 
     # 3. Arms
+    arm_blend_m = max(knee_blend_m, 0.06)
     for side in ("r", "l"):
         sh_pt = pts[f"{side}_shoulder"]
         elb_pt = pts[f"{side}_elbow"]
         wri_pt = pts[f"{side}_wrist"]
+        # Elbow bend plane: olecranon (back of elbow) points along bend_vec away from sh->wri,
+        # so anterior/inner-bend direction is -bend_vec (matching azimuth_deg=180 for elbow tracker).
+        elbow_fwd = body_fwd
+        if np.linalg.norm(sh_pt - wri_pt) > 0.05:
+            v_arm = _unit(sh_pt - wri_pt)
+            bend_vec = elb_pt - (wri_pt + (v_arm @ (elb_pt - wri_pt)) * v_arm)
+            bend_dist = float(np.linalg.norm(bend_vec))
+            if bend_dist > 1e-4:
+                raw_elbow_fwd = _unit(-bend_vec)
+                w_bend = min(1.0, bend_dist / arm_blend_m)
+                blended = w_bend * raw_elbow_fwd + (1.0 - w_bend) * body_fwd
+                if float(np.linalg.norm(blended)) > 1e-4:
+                    elbow_fwd = _unit(blended)
+                else:
+                    elbow_fwd = raw_elbow_fwd
         if np.linalg.norm(elb_pt - sh_pt) > 0.05:
+            # Do not pass lateral_hint=lateral_right for arms: arms move sideways/overhead
+            # where x @ lateral_right changes sign and would flip axis_z 180 deg.
             bones[f"{side}_upper_arm"] = Bone.from_endpoints(
-                f"{side}_upper_arm", sh_pt, elb_pt, preferred_forward=body_fwd,
-                lateral_hint=lateral_right, horizontal=False, reverse_direction=True)
+                f"{side}_upper_arm", sh_pt, elb_pt, preferred_forward=elbow_fwd,
+                lateral_hint=None, horizontal=False, reverse_direction=True)
         if np.linalg.norm(wri_pt - elb_pt) > 0.05:
             bones[f"{side}_forearm"] = Bone.from_endpoints(
-                f"{side}_forearm", elb_pt, wri_pt, preferred_forward=body_fwd,
-                lateral_hint=lateral_right, horizontal=False, reverse_direction=True)
+                f"{side}_forearm", elb_pt, wri_pt, preferred_forward=elbow_fwd,
+                lateral_hint=None, horizontal=False, reverse_direction=True)
 
     return Skeleton3D(joints=pts, bones=bones)

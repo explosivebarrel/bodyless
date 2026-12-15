@@ -247,6 +247,7 @@ export interface OverlayStyle {
   cam_floor_width: number;
   cam_floor_dash_on: number;
   cam_floor_dash_off: number;
+  privacy_mode?: "off" | "hide" | "skeleton" | "contours" | "posterize" | "body_mosaic";
   iso_skel_color: string;
   iso_skel_width: number;
   iso_anchor_style: "circle" | "axes";
@@ -291,6 +292,7 @@ export interface CameraSlotStatus {
   size: [number, number] | null;
   rotate_deg: number;
   autofocus: boolean;
+  zoom?: number | null;
   manual_exposure?: boolean;
   exposure?: number;
   gain?: number;
@@ -322,6 +324,7 @@ export interface CameraMode {
 export interface Status {
   version: string;
   uptime_s: number;
+  pose_frozen?: boolean;
   camera: CameraStatus;
   cameras?: CameraSlotStatus[];
   secondary_camera?: SecondaryCameraStatus | null;
@@ -554,6 +557,9 @@ export const api = {
   openvrDriverStatus: () => get<{ installed: boolean }>("/api/openvr/driver"),
   openvrDriverInstall: () => post<{ installed?: boolean; driver_path?: string; error?: string }>("/api/openvr/driver/install"),
   openvrDriverUninstall: () => post<{ installed?: boolean; driver_path?: string; error?: string }>("/api/openvr/driver/uninstall"),
+  openvrAlign: (action?: number) => postJson<{ ok: boolean; action: number }>("/api/openvr/align", { action: action ?? 1 }),
+  freezePose: (frozen?: boolean) =>
+    postJson<{ pose_frozen: boolean; has_pose: boolean }>("/api/pose/freeze", frozen === undefined ? {} : { frozen }),
   setOverlay: (patch: Partial<OverlayStyle>) =>
     postJson<{ applied: Record<string, unknown>; overlay: OverlayStyle }>(
       "/api/config/overlay", patch),
@@ -599,7 +605,7 @@ export const api = {
       } | null;
     }>("/api/calib/lens/status"),
   calibLensStop: () => postJson<{ stopping: boolean }>("/api/calib/lens/stop", {}),
-  calibMulticamAruco: (body?: { marker_size_cm?: number; marker_id?: number; marker_ids?: number[] }) =>
+  calibMulticamAruco: (body?: { marker_size_cm?: number; marker_id?: number; marker_ids?: number[]; target?: "aruco" | "charuco" }) =>
     postJson<{
       method?: string;
       markers_used?: number[];

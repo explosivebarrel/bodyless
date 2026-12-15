@@ -385,3 +385,70 @@ def test_rig_elbows_disabled_by_default_and_mounted_when_enabled():
     cfg.slots["l_elbow"].enabled = True
     names_on = [t.name for t in TrackerMounter.mount(skel, cfg)]
     assert "r_elbow" in names_on and "l_elbow" in names_on
+
+
+def test_crossed_leg_foot_and_knee_no_flip():
+    """Sitting with right leg crossed (toes pointing sideways/back) must not flip foot or knee 180 deg."""
+    world = np.zeros((133, 3))
+    world[5] = [0.2, 1.0, 2.9]    # l_shoulder (+X)
+    world[6] = [-0.2, 1.0, 2.9]   # r_shoulder (-X)
+    world[11] = [0.1, 0.5, 2.9]   # l_hip (+X)
+    world[12] = [-0.1, 0.5, 2.9]  # r_hip (-X)
+    # Left leg normal sitting
+    world[13] = [0.15, 0.52, 2.55]
+    world[15] = [0.15, 0.08, 2.55]
+    world[20] = [0.15, 0.04, 2.38]
+    # Right leg crossed over left thigh: knee forward, ankle across to +X, toe pointing +X/+Z
+    world[14] = [-0.08, 0.62, 2.45]
+    world[16] = [0.22, 0.59, 2.68]
+    for dz in (-0.05, 0.0, 0.05, 0.10):
+        world[17] = [0.40, 0.57, 2.68 + dz]
+        skel = build_skeleton_from_world(world)
+        r_foot = skel.bones["r_foot"]
+        r_thigh = skel.bones["r_thigh"]
+        assert r_foot.axis_z[1] > 0.7, f"r_foot flipped at dz={dz}: axis_z={r_foot.axis_z}"
+        # Thigh anterior axis_z must point forward/outward toward camera (-Z or -X), not flip backward (+Z/+X)
+        assert r_thigh.axis_z[2] < 0.3, f"r_thigh flipped at dz={dz}: axis_z={r_thigh.axis_z}"
+
+
+def test_chest_follows_shoulder_yaw_when_torso_twisted():
+    """Chest tracker must track shoulder yaw independently of flat/occluded hips."""
+    from scipy.spatial.transform import Rotation as Rot
+
+    world = np.zeros((133, 3))
+    # Hips facing straight -Z (flat in X)
+    world[11] = [0.1, 0.9, 2.5]
+    world[12] = [-0.1, 0.9, 2.5]
+    # Shoulders twisted ~35 deg
+    world[5] = [0.16, 1.4, 2.61]
+    world[6] = [-0.16, 1.4, 2.39]
+    world[13] = [0.1, 0.5, 2.5]; world[14] = [-0.1, 0.5, 2.5]
+    world[15] = [0.1, 0.1, 2.5]; world[16] = [-0.1, 0.1, 2.5]
+
+    skel = build_skeleton_from_world(world)
+    trackers = {t.name: t for t in TrackerMounter.mount(skel, RigConfig.default())}
+    hip_fwd = Rot.from_quat(trackers["hip"].quat_xyzw).as_matrix()[:, 2]
+    chest_fwd = Rot.from_quat(trackers["chest"].quat_xyzw).as_matrix()[:, 2]
+    # Hip faces ~[0, 0, -1], chest turns noticeably toward +X
+    assert abs(hip_fwd[0]) < 0.1
+    assert chest_fwd[0] > 0.45
+
+
+def test_flat_foot_tracker_is_level_not_pitched_into_floor():
+    """A foot resting flat on the floor (heel and toe at floor height, ankle 7cm above)
+    must emit a level foot tracker (~0 deg pitch), not pitched ~22 deg into the floor."""
+    from scipy.spatial.transform import Rotation as Rot
+
+    world = np.zeros((133, 3))
+    world[5] = [0.2, 1.4, 2.5]; world[6] = [-0.2, 1.4, 2.5]
+    world[11] = [0.1, 0.9, 2.5]; world[12] = [-0.1, 0.9, 2.5]
+    world[13] = [0.1, 0.5, 2.5]; world[14] = [-0.1, 0.5, 2.5]
+    world[15] = [0.1, 0.08, 2.5]; world[16] = [-0.1, 0.08, 2.5]
+    world[17] = [-0.1, 0.02, 2.34]; world[19] = [-0.1, 0.02, 2.54]
+    world[20] = [0.1, 0.02, 2.34]; world[22] = [0.1, 0.02, 2.54]
+
+    skel = build_skeleton_from_world(world)
+    trackers = {t.name: t for t in TrackerMounter.mount(skel, RigConfig.default())}
+    for side in ("r_foot", "l_foot"):
+        fwd = Rot.from_quat(trackers[side].quat_xyzw).as_matrix()[:, 2]
+        assert abs(fwd[1]) < 0.05, f"{side} pitched into floor: fwd={fwd}"

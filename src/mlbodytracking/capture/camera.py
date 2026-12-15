@@ -31,6 +31,7 @@ class Camera:
                  dshow: bool = True, reconnect_s: float = 2.0,
                  mirror_input: bool = False, rotate_deg: int = 0,
                  autofocus: bool = True, focus: float | None = None,
+                 zoom: float | None = None,
                  manual_exposure: bool = False, exposure: float = -5.0,
                  gain: float = 64.0,
                  fourcc: str = "MJPG", target_fps: int = 30):
@@ -41,6 +42,7 @@ class Camera:
         self.rotate_deg = int(rotate_deg) % 360
         self.autofocus = bool(autofocus)
         self.focus = focus
+        self.zoom = float(zoom) if zoom is not None else None
         self.manual_exposure = bool(manual_exposure)
         self.exposure = float(exposure)
         self.gain = float(gain)
@@ -92,6 +94,8 @@ class Camera:
             cap.set(cv2.CAP_PROP_AUTOFOCUS, 1.0 if self.autofocus else 0.0)
             if not self.autofocus and self.focus is not None:
                 cap.set(cv2.CAP_PROP_FOCUS, float(self.focus))
+            if self.zoom is not None:
+                cap.set(cv2.CAP_PROP_ZOOM, float(self.zoom))
         except Exception:
             pass
         self._apply_exposure(cap)
@@ -136,6 +140,27 @@ class Camera:
                 cap.set(cv2.CAP_PROP_AUTOFOCUS, 1.0 if self.autofocus else 0.0)
                 if not self.autofocus and self.focus is not None:
                     cap.set(cv2.CAP_PROP_FOCUS, float(self.focus))
+            except Exception:
+                pass
+
+    def get_zoom(self) -> float | None:
+        """Read current hardware UVC zoom (CAP_PROP_ZOOM), or None if unsupported."""
+        cap = self._cap
+        if cap is None:
+            return self.zoom
+        try:
+            v = float(cap.get(cv2.CAP_PROP_ZOOM))
+            return round(v, 1) if v >= 0 else self.zoom
+        except Exception:
+            return self.zoom
+
+    def set_zoom(self, zoom: float | None) -> None:
+        """Set hardware UVC zoom (CAP_PROP_ZOOM) live."""
+        self.zoom = float(zoom) if zoom is not None else None
+        cap = self._cap
+        if cap is not None and self.zoom is not None:
+            try:
+                cap.set(cv2.CAP_PROP_ZOOM, float(self.zoom))
             except Exception:
                 pass
 

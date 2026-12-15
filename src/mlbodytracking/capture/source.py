@@ -36,6 +36,7 @@ def build_source(config) -> object:
                   rotate_deg=getattr(config.camera, "rotate_deg", 0),
                   autofocus=getattr(config.camera, "autofocus", True),
                   focus=getattr(config.camera, "focus", None),
+                  zoom=getattr(config.camera, "zoom", None),
                   manual_exposure=getattr(config.camera, "manual_exposure", False),
                   exposure=getattr(config.camera, "exposure", -5.0),
                   gain=getattr(config.camera, "gain", 64.0),
@@ -137,6 +138,15 @@ class SourceHub:
     def set_autofocus(self, enabled: bool, focus: float | None = None) -> None:
         if hasattr(self._source, "set_autofocus"):
             self._source.set_autofocus(enabled, focus)
+
+    def get_zoom(self) -> float | None:
+        if hasattr(self._source, "get_zoom"):
+            return self._source.get_zoom()
+        return None
+
+    def set_zoom(self, zoom: float | None) -> None:
+        if hasattr(self._source, "set_zoom"):
+            self._source.set_zoom(zoom)
 
     def set_exposure(self, manual: bool, exposure: float | None = None, gain: float | None = None) -> None:
         if hasattr(self._source, "set_exposure"):

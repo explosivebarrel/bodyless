@@ -532,3 +532,58 @@ def test_filter_endpoint(app_client):
     # status payload carries the block (REST parity with WS)
     res = client.get("/api/status")
     assert "filter" in res.json()
+
+
+def test_pose_freeze_endpoint(app_client):
+    """POST /api/pose/freeze freezes/unfreezes Pipeline and surfaces pose_frozen in status."""
+    import numpy as np
+    from mlbodytracking.solve.contracts import Observation
+    from mlbodytracking.solve.pipeline import Pipeline
+    from mlbodytracking.solve.skeleton import TrackerPose
+
+    client, runtime, _ = app_client
+
+    class DummySolver:
+        def __init__(self):
+            self.x = 0.1
+            self.last_metric = None
+        def solve_obs(self, obs):
+            return [TrackerPose("hip", np.array([self.x, 1.0, 2.0]), np.array([0.0, 0.0, 0.0, 1.0]))]
+
+    class DummySender:
+        def __init__(self):
+            self.sent = []
+        def send(self, trackers):
+            self.sent.append(trackers[0].position[0])
+
+    solver = DummySolver()
+    sender = DummySender()
+    pipe = Pipeline(solver=solver, filters=None, predictor=None, sender=sender,
+                    config=runtime["config"], runtime=runtime)
+    runtime["pipeline"] = pipe
+
+    # Cannot freeze before any valid pose exists
+    res_empty = client.post("/api/pose/freeze", json={"frozen": True})
+    assert res_empty.status_code == 409
+    assert res_empty.json()["pose_frozen"] is False
+
+    # Process one valid pose -> then freeze
+    obs = Observation(world_pts=np.zeros((133, 3)), scores=np.ones(133))
+    pipe.process(obs, {"body_score": 0.9})
+    res_on = client.post("/api/pose/freeze", json={"frozen": True})
+    assert res_on.status_code == 200
+    assert res_on.json()["pose_frozen"] is True
+    assert client.get("/api/status").json()["pose_frozen"] is True
+
+    # Solver moves, or person disappears -> pipeline keeps emitting frozen pose
+    solver.x = 5.0
+    out = pipe.process(Observation(), {})
+    assert out[0].position[0] == pytest.approx(0.1)
+    assert sender.sent[-1] == pytest.approx(0.1)
+
+    # Unfreeze -> resumes tracking new pose
+    res_off = client.post("/api/pose/freeze", json={"frozen": False})
+    assert res_off.status_code == 200
+    assert res_off.json()["pose_frozen"] is False
+    out2 = pipe.process(obs, {})
+    assert out2[0].position[0] == pytest.approx(5.0)

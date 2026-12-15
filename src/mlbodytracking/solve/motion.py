@@ -642,6 +642,8 @@ class MotionEngine:
         self._tracker_names: list[str] = []
         self._obs_count: int = 0
         self._sample_count: int = 0
+        self._frozen: bool = False
+        self._frozen_trackers: list[TrackerPose] = []
 
     def configure(
         self,
@@ -672,11 +674,40 @@ class MotionEngine:
             self._last_obs_time = 0.0
             self._last_trackers.clear()
             self._tracker_names.clear()
+            self._frozen = False
+            self._frozen_trackers.clear()
+
+    def set_frozen(self, frozen: bool, fallback_trackers: list[TrackerPose] | None = None) -> bool:
+        """Freeze or unfreeze high-rate tracker output on the current interpolated pose."""
+        now = time.time()
+        with self._lock:
+            if frozen:
+                if not self._frozen:
+                    snap = self._sample_unlocked(now) or list(self._last_trackers) or list(fallback_trackers or [])
+                    self._frozen_trackers = [
+                        TrackerPose(
+                            tp.name,
+                            np.array(tp.position, dtype=float),
+                            np.array(tp.quat_xyzw, dtype=float) if tp.quat_xyzw is not None else None,
+                        )
+                        for tp in snap
+                    ]
+                    self._frozen = True
+            else:
+                self._frozen = False
+                self._frozen_trackers.clear()
+                # Reset timestamp so unfreezing does not compute a huge dt velocity spike
+                self._last_obs_time = 0.0
+                self.predictor.reset()
+                self.interpolator.reset()
+            return self._frozen
 
     def update_observation(self, trackers: list[TrackerPose], t: float | None = None) -> None:
         """Push a newly solved pose observation from the camera pipeline."""
         now = t if t is not None else time.time()
         with self._lock:
+            if self._frozen:
+                return
             # Drop stale history after long tracking gaps (>1.0s) so re-acquisition does not spike velocity
             if self._last_obs_time > 0.0 and (now - self._last_obs_time) > 1.0:
                 self.predictor.reset()
@@ -689,25 +720,29 @@ class MotionEngine:
                 self.predictor.update(tp.name, np.array(tp.position), np.array(tp.quat_xyzw), now)
                 self.interpolator.push(tp.name, np.array(tp.position), np.array(tp.quat_xyzw), now)
 
+    def _sample_unlocked(self, now: float) -> list[TrackerPose]:
+        if not self._last_trackers:
+            return []
+        if (now - self._last_obs_time) > 0.75:
+            return self._last_trackers
+
+        horizon_s = self.predict_ms / 1000.0
+        self._sample_count += 1
+        out = []
+        for tp in self._last_trackers:
+            pos, quat = self.interpolator.sample(
+                tp.name, now, self.predictor, horizon_s, self.damping
+            )
+            out.append(TrackerPose(name=tp.name, position=pos, quat_xyzw=quat))
+        return out
+
     def sample(self, t: float | None = None) -> list[TrackerPose]:
         """Sample continuous pose at high rate (e.g. 60-144 Hz)."""
         now = t if t is not None else time.time()
         with self._lock:
-            if not self._last_trackers:
-                return []
-            # If observation is older than 0.75s, tracking is lost — don't invent flying poses
-            if (now - self._last_obs_time) > 0.75:
-                return self._last_trackers
-
-            horizon_s = self.predict_ms / 1000.0
-            self._sample_count += 1
-            out = []
-            for tp in self._last_trackers:
-                pos, quat = self.interpolator.sample(
-                    tp.name, now, self.predictor, horizon_s, self.damping
-                )
-                out.append(TrackerPose(name=tp.name, position=pos, quat_xyzw=quat))
-            return out
+            if self._frozen:
+                return self._frozen_trackers
+            return self._sample_unlocked(now)
 
 
 # ==============================================================================

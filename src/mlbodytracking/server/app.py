@@ -10,6 +10,9 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from mlbodytracking.server.adb import _parse_gravity, _parse_gravity_events
+from mlbodytracking.server.routes.anthro import router as anthro_router
+from mlbodytracking.server.routes.calib import router as calib_router
+from mlbodytracking.server.routes.cameras import router as cameras_router
 from mlbodytracking.server.routes.models import router as models_router
 from mlbodytracking.server.routes.outputs import router as outputs_router
 from mlbodytracking.server.routes.source import router as source_router
@@ -67,6 +70,9 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
 
     # Register modular routers
     app.include_router(source_router)
+    app.include_router(calib_router)
+    app.include_router(cameras_router)
+    app.include_router(anthro_router)
     app.include_router(tracking_router)
     app.include_router(models_router)
     app.include_router(outputs_router)

@@ -80,3 +80,25 @@ def swap_filters(state, new_filters) -> None:
     pipe = runtime.get("pipeline")
     if pipe is not None:
         pipe.filters = new_filters
+
+
+def refresh_extrinsics_fov(runtime, slot: int, fov_deg: float) -> None:
+    """Keep cached triangulation extrinsics FOV in sync when a camera's FOV changes."""
+    if runtime is None:
+        return
+    fov = float(fov_deg)
+    tri_map = runtime.get("triangulate_extrinsics_map")
+    if isinstance(tri_map, dict):
+        if slot == 0:
+            for s, entry in list(tri_map.items()):
+                if entry is not None and len(entry) >= 4:
+                    tri_map[s] = (entry[0], entry[1], fov, entry[3])
+        elif slot in tri_map and tri_map[slot] is not None and len(tri_map[slot]) >= 4:
+            entry = tri_map[slot]
+            tri_map[slot] = (entry[0], entry[1], entry[2], fov)
+    tri_ext = runtime.get("triangulate_extrinsics")
+    if tri_ext is not None and len(tri_ext) >= 4:
+        if slot == 0:
+            runtime["triangulate_extrinsics"] = (tri_ext[0], tri_ext[1], fov, tri_ext[3])
+        elif slot == 1:
+            runtime["triangulate_extrinsics"] = (tri_ext[0], tri_ext[1], tri_ext[2], fov)

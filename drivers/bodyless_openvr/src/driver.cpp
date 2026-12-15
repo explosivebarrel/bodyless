@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -22,6 +23,7 @@ namespace {
 
 constexpr uint16_t kListenPort = 39571;
 constexpr uint32_t kPacketMagic = 0x424C5452;  // "BLTR"
+constexpr uint32_t kAlignMagic = 0x424C5441;   // "BLTA"
 constexpr size_t kNumTrackers = 8;
 
 #pragma pack(push, 1)
@@ -33,8 +35,21 @@ struct TrackerPacket {
     float px, py, pz;
     float qx, qy, qz, qw;
 };
+struct AlignPacket {
+    uint32_t magic;
+    uint8_t action;  // 1 = align to HMD, 2 = reset to identity
+    uint8_t reserved[3];
+};
 #pragma pack(pop)
 static_assert(sizeof(TrackerPacket) == 36, "TrackerPacket must be 36 bytes");
+static_assert(sizeof(AlignPacket) == 8, "AlignPacket must be 8 bytes");
+
+struct WorldAlign {
+    double qw = 1.0;
+    double qy = 0.0;
+    double tx = 0.0;
+    double tz = 0.0;
+};
 
 constexpr const char* kRoleTypes[kNumTrackers] = {
     "vive_tracker_waist",
@@ -106,7 +121,7 @@ public:
         return pose_;
     }
 
-    void UpdateFromPacket(const TrackerPacket& pkt, std::chrono::steady_clock::time_point now) {
+    void UpdateFromPacket(const TrackerPacket& pkt, std::chrono::steady_clock::time_point now, const WorldAlign& align) {
         if (object_id_ == vr::k_unTrackedDeviceIndexInvalid) {
             return;
         }
@@ -114,6 +129,10 @@ public:
         {
             std::lock_guard<std::mutex> lock(mu_);
             const bool is_active = (pkt.active != 0);
+            pose_.qWorldFromDriverRotation = {align.qw, 0.0, align.qy, 0.0};
+            pose_.vecWorldFromDriverTranslation[0] = align.tx;
+            pose_.vecWorldFromDriverTranslation[1] = 0.0;
+            pose_.vecWorldFromDriverTranslation[2] = align.tz;
             pose_.deviceIsConnected = is_active;
             pose_.poseIsValid = is_active;
             pose_.result = is_active ? vr::TrackingResult_Running_OK : vr::TrackingResult_Uninitialized;
@@ -132,6 +151,49 @@ public:
             p = pose_;
         }
         vr::VRServerDriverHost()->TrackedDevicePoseUpdated(object_id_, p, sizeof(vr::DriverPose_t));
+    }
+
+    bool GetDriverBodyPose(double& out_x, double& out_z, double& out_yaw, std::chrono::steady_clock::time_point now) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!has_ever_updated_ || !pose_.deviceIsConnected || !pose_.poseIsValid) {
+            return false;
+        }
+        auto age = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_update_).count();
+        if (age > 500) {
+            return false;
+        }
+        out_x = pose_.vecPosition[0];
+        out_z = pose_.vecPosition[2];
+        const double qw = pose_.qRotation.w;
+        const double qx = pose_.qRotation.x;
+        const double qy = pose_.qRotation.y;
+        const double qz = pose_.qRotation.z;
+        const double fwd_x = 2.0 * (qx * qz + qw * qy);
+        const double fwd_z = 1.0 - 2.0 * (qx * qx + qy * qy);
+        out_yaw = std::atan2(fwd_x, fwd_z);
+        return true;
+    }
+
+    void ApplyAlign(const WorldAlign& align) {
+        if (object_id_ == vr::k_unTrackedDeviceIndexInvalid) {
+            return;
+        }
+        vr::DriverPose_t p;
+        bool should_emit = false;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            pose_.qWorldFromDriverRotation = {align.qw, 0.0, align.qy, 0.0};
+            pose_.vecWorldFromDriverTranslation[0] = align.tx;
+            pose_.vecWorldFromDriverTranslation[1] = 0.0;
+            pose_.vecWorldFromDriverTranslation[2] = align.tz;
+            if (has_ever_updated_ && pose_.deviceIsConnected) {
+                p = pose_;
+                should_emit = true;
+            }
+        }
+        if (should_emit) {
+            vr::VRServerDriverHost()->TrackedDevicePoseUpdated(object_id_, p, sizeof(vr::DriverPose_t));
+        }
     }
 
     void CheckTimeout(std::chrono::steady_clock::time_point now) {
@@ -210,7 +272,94 @@ public:
         return vr::k_InterfaceVersions;
     }
 
-    void RunFrame() override {}
+    void RunFrame() override {
+        bool need_align = align_requested_.exchange(false);
+        bool need_reset = reset_requested_.exchange(false);
+
+        if (need_reset) {
+            WorldAlign ident{};
+            {
+                std::lock_guard<std::mutex> lock(align_mu_);
+                align_ = ident;
+            }
+            for (auto& tr : trackers_) {
+                tr->ApplyAlign(ident);
+            }
+        }
+
+        vr::VREvent_t ev{};
+        while (vr::VRServerDriverHost()->PollNextEvent(&ev, sizeof(ev))) {
+            if (ev.eventType == vr::VREvent_SeatedZeroPoseReset ||
+                ev.eventType == vr::VREvent_StandingZeroPoseReset ||
+                ev.eventType == vr::VREvent_ChaperoneUniverseHasChanged) {
+                need_align = true;
+            }
+        }
+
+        vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount]{};
+        vr::VRServerDriverHost()->GetRawTrackedDevicePoses(0.0f, poses, vr::k_unMaxTrackedDeviceCount);
+        const auto& hmd = poses[vr::k_unTrackedDeviceIndex_Hmd];
+        const bool hmd_ok = hmd.bDeviceIsConnected && hmd.bPoseIsValid &&
+                            hmd.eTrackingResult == vr::TrackingResult_Running_OK;
+        if (hmd_ok) {
+            const auto& m = hmd.mDeviceToAbsoluteTracking.m;
+            const double hx = static_cast<double>(m[0][3]);
+            const double hz = static_cast<double>(m[2][3]);
+            const double hyaw = std::atan2(static_cast<double>(m[0][2]), static_cast<double>(m[2][2]));
+
+            if (had_hmd_ever_ && !last_hmd_ok_) {
+                // HMD recovered from tracking/Guardian loss — re-align if it shifted.
+                const double dist = std::hypot(hx - last_hmd_x_, hz - last_hmd_z_);
+                double dy = hyaw - last_hmd_yaw_;
+                while (dy > 3.141592653589793) dy -= 6.283185307179586;
+                while (dy < -3.141592653589793) dy += 6.283185307179586;
+                if (dist > 0.30 || std::abs(dy) > 0.45) {
+                    need_align = true;
+                }
+            } else if (last_hmd_ok_) {
+                const double dist = std::hypot(hx - last_hmd_x_, hz - last_hmd_z_);
+                double dy = hyaw - last_hmd_yaw_;
+                while (dy > 3.141592653589793) dy -= 6.283185307179586;
+                while (dy < -3.141592653589793) dy += 6.283185307179586;
+                if (dist > 0.40 || std::abs(dy) > 0.60) {
+                    // Instantaneous Guardian/universe jump while valid.
+                    need_align = true;
+                }
+            }
+            last_hmd_x_ = hx;
+            last_hmd_z_ = hz;
+            last_hmd_yaw_ = hyaw;
+            last_hmd_ok_ = true;
+            had_hmd_ever_ = true;
+
+            if (need_align) {
+                auto now = std::chrono::steady_clock::now();
+                double bx = 0.0, bz = 0.0, byaw = 0.0;
+                // Prefer chest (slot 1), fall back to waist/hip (slot 0)
+                bool have_body = (trackers_.size() > 1 && trackers_[1]->GetDriverBodyPose(bx, bz, byaw, now)) ||
+                                 (!trackers_.empty() && trackers_[0]->GetDriverBodyPose(bx, bz, byaw, now));
+                if (have_body) {
+                    const double dyaw = hyaw - byaw;
+                    const double c = std::cos(dyaw);
+                    const double s = std::sin(dyaw);
+                    WorldAlign next{};
+                    next.qw = std::cos(dyaw * 0.5);
+                    next.qy = std::sin(dyaw * 0.5);
+                    next.tx = hx - (c * bx + s * bz);
+                    next.tz = hz - (-s * bx + c * bz);
+                    {
+                        std::lock_guard<std::mutex> lock(align_mu_);
+                        align_ = next;
+                    }
+                    for (auto& tr : trackers_) {
+                        tr->ApplyAlign(next);
+                    }
+                }
+            }
+        } else {
+            last_hmd_ok_ = false;
+        }
+    }
 
     bool ShouldBlockStandbyMode() override { return false; }
     void EnterStandby() override {}
@@ -248,13 +397,28 @@ private:
         while (!stop_flag_.load()) {
             int n = recv(sock_, buf, sizeof(buf), 0);
             auto now = std::chrono::steady_clock::now();
-            if (n >= static_cast<int>(sizeof(TrackerPacket))) {
+            if (n == static_cast<int>(sizeof(AlignPacket))) {
+                AlignPacket ap{};
+                std::memcpy(&ap, buf, sizeof(AlignPacket));
+                if (ap.magic == kAlignMagic) {
+                    if (ap.action == 1) {
+                        align_requested_.store(true);
+                    } else if (ap.action == 2) {
+                        reset_requested_.store(true);
+                    }
+                }
+            } else if (n >= static_cast<int>(sizeof(TrackerPacket))) {
+                WorldAlign cur_align{};
+                {
+                    std::lock_guard<std::mutex> lock(align_mu_);
+                    cur_align = align_;
+                }
                 const int count = n / static_cast<int>(sizeof(TrackerPacket));
                 for (int i = 0; i < count; ++i) {
                     TrackerPacket pkt{};
                     std::memcpy(&pkt, buf + i * sizeof(TrackerPacket), sizeof(TrackerPacket));
                     if (pkt.magic == kPacketMagic && pkt.slot < trackers_.size()) {
-                        trackers_[pkt.slot]->UpdateFromPacket(pkt, now);
+                        trackers_[pkt.slot]->UpdateFromPacket(pkt, now, cur_align);
                     }
                 }
             }
@@ -269,6 +433,15 @@ private:
 
     std::vector<std::unique_ptr<BodyLessTracker>> trackers_;
     std::atomic<bool> stop_flag_{false};
+    std::atomic<bool> align_requested_{false};
+    std::atomic<bool> reset_requested_{false};
+    std::mutex align_mu_;
+    WorldAlign align_{};
+    bool had_hmd_ever_ = false;
+    bool last_hmd_ok_ = false;
+    double last_hmd_x_ = 0.0;
+    double last_hmd_z_ = 0.0;
+    double last_hmd_yaw_ = 0.0;
     std::thread rx_thread_;
     SOCKET sock_ = INVALID_SOCKET;
     bool wsa_started_ = false;

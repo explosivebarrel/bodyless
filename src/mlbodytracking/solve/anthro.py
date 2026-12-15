@@ -69,6 +69,14 @@ def measure_from_tpose(pts: np.ndarray, user_height_m: float) -> dict:
     shoulder_mid = _mid(pts[5], pts[6])
     hip_mid = _mid(pts[11], pts[12])
     prior = priors(user_height_m)
+    def _foot_len(heel_i: int, big_i: int, small_i: int) -> float | None:
+        if not _slot_ok(pts, heel_i, big_i):
+            return None
+        toe = _mid(pts[big_i], pts[small_i]) if _slot_ok(pts, small_i) else pts[big_i]
+        return _dist(pts[heel_i], toe)
+
+    foot_vals = [v for v in (_foot_len(19, 17, 18), _foot_len(22, 20, 21)) if v is not None]
+
     seg = {
         "torso_len": _dist(shoulder_mid, hip_mid),
         "shoulder_w": _dist(pts[5], pts[6]),
@@ -78,16 +86,13 @@ def measure_from_tpose(pts: np.ndarray, user_height_m: float) -> dict:
         "forearm": (_dist(pts[7], pts[9]) + _dist(pts[8], pts[10])) / 2.0,
         "thigh": (_dist(pts[11], pts[13]) + _dist(pts[12], pts[14])) / 2.0,
         "shin": (_dist(pts[13], pts[15]) + _dist(pts[14], pts[16])) / 2.0,
-        "foot_len": ((_dist(pts[19], _mid(pts[17], pts[18]))
-                      + _dist(pts[22], _mid(pts[20], pts[21]))) / 2.0),
+        "foot_len": (sum(foot_vals) / len(foot_vals)) if foot_vals else prior["foot_len"],
     }
     # zero-slot guards (values from unmapped joints are 0-distance garbage)
     if not _slot_ok(pts, 7, 8):
         seg["upper_arm"] = prior["upper_arm"]
     if not _slot_ok(pts, 7, 8, 9, 10):
         seg["forearm"] = prior["forearm"]
-    if not _slot_ok(pts, 17, 18, 19, 20, 21, 22):
-        seg["foot_len"] = prior["foot_len"]
 
     # In standard biomechanics (Drillis-Contini):
     # shoulder line sits at 0.818*H, ankle joint sits at ~0.039*H.
@@ -99,11 +104,14 @@ def measure_from_tpose(pts: np.ndarray, user_height_m: float) -> dict:
     nose_over_shoulder = pts[0][1] - shoulder_mid[1]
     segments = {k: round(v * scale, 4) for k, v in seg.items()}
 
-    # Sanity guard: torso_len must remain within plausible human bounds
-    # (22%..36% of user height) so noisy detections cannot poison depth estimation.
+    # Sanity guard: torso_len and foot_len must remain within plausible human bounds
+    # so noisy/partial detections cannot poison depth estimation or saved profiles.
     min_torso = round(0.22 * user_height_m, 4)
     max_torso = round(0.36 * user_height_m, 4)
     segments["torso_len"] = float(np.clip(segments["torso_len"], min_torso, max_torso))
+    min_foot = round(0.10 * user_height_m, 4)
+    max_foot = round(0.22 * user_height_m, 4)
+    segments["foot_len"] = float(np.clip(segments["foot_len"], min_foot, max_foot))
 
     return {"segments": segments, "scale": round(scale, 4),
             "h_implied_m": round(h_implied, 3),

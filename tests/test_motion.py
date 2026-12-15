@@ -133,3 +133,20 @@ def test_motion_engine_resets_after_long_gap():
     engine.update_observation([_make_pose("hip", 1.5, 1.0, 0.0)], t=12.0)
     sampled = engine.sample(t=12.01)
     assert abs(sampled[0].position[0] - 1.5) < 1e-6
+
+
+def test_motion_engine_freeze_holds_pose_and_ignores_updates():
+    engine = MotionEngine(predict_method="none", interp_method="lerp", predict_ms=0.0)
+    now = time.time()
+    engine.update_observation([_make_pose("hip", 0.25, 1.0, 2.0)], t=now)
+    assert engine.set_frozen(True) is True
+
+    # New observations while frozen must not alter the sampled pose
+    engine.update_observation([_make_pose("hip", 9.9, 1.0, 2.0)], t=now + 0.05)
+    frozen_sample = engine.sample(t=now + 0.1)
+    assert frozen_sample[0].position[0] == pytest.approx(0.25)
+
+    assert engine.set_frozen(False) is False
+    engine.update_observation([_make_pose("hip", 0.75, 1.0, 2.0)], t=now + 0.2)
+    live_sample = engine.sample(t=now + 0.21)
+    assert live_sample[0].position[0] == pytest.approx(0.75)

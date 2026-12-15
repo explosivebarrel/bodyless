@@ -227,3 +227,30 @@ def test_apply_trt_failure_falls_back_to_cuda():
         mod._trt_session = orig
     assert est.engine == "cuda"
     assert est.tracker.pose_model.session is original
+
+
+def test_pose_worker_loop_runs_frames():
+    """Regression: PoseWorker._loop must run cleanly with Observation/replace/Any."""
+    import time
+    from mlbodytracking.pose.worker import PoseWorker
+    from mlbodytracking.solve.contracts import Observation
+
+    class DummyCam:
+        def latest(self):
+            return np.zeros((120, 160, 3), dtype=np.uint8), time.time()
+
+    class DummyEst:
+        def process(self, frame, draw=False, slot=0):
+            return (frame if draw else None), {"pose_ms": 1.0}, Observation(world_pts=np.zeros((133, 3)))
+
+    calls = []
+    worker = PoseWorker(DummyCam(), DummyEst(),
+                        frame_hook=lambda f, a, s, o: (calls.append(o) or a, s),
+                        want_draw=lambda: False)
+    try:
+        deadline = time.time() + 1.0
+        while len(calls) < 2 and time.time() < deadline:
+            time.sleep(0.01)
+    finally:
+        worker.close()
+    assert len(calls) >= 2

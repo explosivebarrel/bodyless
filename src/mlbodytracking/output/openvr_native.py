@@ -17,6 +17,8 @@ from typing import Any
 
 PACKET_MAGIC = 0x424C5452  # "BLTR"
 PACKET_STRUCT = struct.Struct("<IBBH7f")  # 36 bytes
+ALIGN_MAGIC = 0x424C5441   # "BLTA"
+ALIGN_STRUCT = struct.Struct("<IB3x")     # 8 bytes
 
 OPENVR_TRACKER_SLOTS: dict[str, int] = {
     "hip": 0,      # Waist
@@ -92,6 +94,14 @@ class OpenVRNativeSender:
         if chunks:
             self._sock.sendto(b"".join(chunks), (self.ip, self.port))
             self.sent_frames += 1
+
+    def align_to_hmd(self) -> None:
+        """Ask driver_bodyless.dll to align its WorldFromDriver transform to the live HMD pose."""
+        self._sock.sendto(ALIGN_STRUCT.pack(ALIGN_MAGIC, 1), (self.ip, self.port))
+
+    def reset_align(self) -> None:
+        """Reset driver_bodyless.dll WorldFromDriver transform back to identity."""
+        self._sock.sendto(ALIGN_STRUCT.pack(ALIGN_MAGIC, 2), (self.ip, self.port))
 
     def disable_all(self) -> None:
         payload = b"".join(pack_tracker_packet(i, False) for i in range(len(OPENVR_TRACKER_SLOTS)))

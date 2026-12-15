@@ -92,6 +92,65 @@ class Pipeline:
         self.telemetry = telemetry
         self._config = config
         self._runtime = runtime
+        self.pose_frozen: bool = False
+        self._frozen_trackers: list[TrackerPose] = []
+        self._last_valid_trackers: list[TrackerPose] = []
+
+    def set_pose_frozen(self, frozen: bool) -> bool:
+        """Freeze or unfreeze tracker output on the last valid pose."""
+        motion_engine = self._runtime.get("motion_engine") if self._runtime else None
+        if frozen:
+            snap: list[TrackerPose] = []
+            if motion_engine is not None:
+                snap = motion_engine.sample(time.time()) or []
+            if not snap:
+                snap = self._last_valid_trackers
+            self._frozen_trackers = [
+                TrackerPose(
+                    t.name,
+                    t.position.copy(),
+                    t.quat_xyzw.copy() if t.quat_xyzw is not None else None,
+                )
+                for t in snap
+            ]
+            self.pose_frozen = bool(self._frozen_trackers)
+            if motion_engine is not None and self.pose_frozen:
+                motion_engine.set_frozen(True, fallback_trackers=self._frozen_trackers)
+        else:
+            self.pose_frozen = False
+            self._frozen_trackers = []
+            if motion_engine is not None:
+                motion_engine.set_frozen(False)
+        if self._runtime is not None:
+            self._runtime["pose_frozen"] = self.pose_frozen
+        return self.pose_frozen
+
+    def _emit_direct(self, trackers: list, cfg, gate: str = "sent"):
+        osc_ms = slimevr_ms = vmt_ms = openvr_native_ms = None
+        if self.sender:
+            t_o = time.perf_counter()
+            self.sender.send([t for t in trackers if not t.name.endswith("_ankle")])
+            osc_ms = (time.perf_counter() - t_o) * 1000
+        if self.vmt:
+            t_v = time.perf_counter()
+            self.vmt.send([t for t in trackers if not t.name.endswith("_ankle")])
+            vmt_ms = (time.perf_counter() - t_v) * 1000
+        if self.openvr_native:
+            t_ov = time.perf_counter()
+            self.openvr_native.send([t for t in trackers if not t.name.endswith("_ankle")])
+            openvr_native_ms = (time.perf_counter() - t_ov) * 1000
+        if self.slimevr:
+            t_sl = time.perf_counter()
+            feed = trackers if gate == "sent" else []
+            yaw = float(getattr(self.solver, "yaw_offset_deg", 0.0)
+                        if self.solver is not None else 0.0)
+            if yaw and feed:
+                feed = undo_yaw(feed, yaw,
+                                getattr(self.solver, "yaw_rotates_position", True),
+                                getattr(self.solver, "yaw_rotates_quats", True))
+            self.slimevr.update(feed, time.time())
+            slimevr_ms = (time.perf_counter() - t_sl) * 1000
+        return osc_ms, slimevr_ms, vmt_ms, openvr_native_ms
 
     # -- config access: live identity when available -------------------------
 
@@ -108,6 +167,19 @@ class Pipeline:
         timings."""
         cfg = self._cfg()
         now = time.monotonic()
+
+        motion_engine = self._runtime.get("motion_engine") if self._runtime else None
+        emitter = self._runtime.get("emitter") if self._runtime else None
+        is_high_rate = bool(
+            emitter and getattr(cfg.filt, "interp_enabled", True) and getattr(cfg.filt, "interp_rate_hz", 0) > 0
+        )
+
+        if self.pose_frozen and self._frozen_trackers:
+            if not is_high_rate:
+                self._emit_direct(self._frozen_trackers, cfg, gate="sent")
+            stats["gate"] = "frozen"
+            stats["trackers_sent"] = len(self._frozen_trackers)
+            return list(self._frozen_trackers)
 
         if obs.keypoints is None and obs.world_pts is None:
             stats["gate"] = "no_person"
@@ -157,12 +229,6 @@ class Pipeline:
         predict_ms = cfg.filt.predict_ms
         t_p = time.perf_counter()
 
-        motion_engine = self._runtime.get("motion_engine") if self._runtime else None
-        emitter = self._runtime.get("emitter") if self._runtime else None
-        is_high_rate = bool(
-            emitter and getattr(cfg.filt, "interp_enabled", True) and getattr(cfg.filt, "interp_rate_hz", 0) > 0
-        )
-
         # hard floor only: really garbage frames are not sent; gating on the
         # 133-landmark mean froze the trackers, the body_score floor (14
         # body joints) is the proven variant
@@ -171,6 +237,14 @@ class Pipeline:
         if (stats.get("body_score") or 0.0) < cfg.solve.min_mean_score:
             gate = "low_score"
         else:
+            self._last_valid_trackers = [
+                TrackerPose(
+                    t.name,
+                    t.position.copy(),
+                    t.quat_xyzw.copy() if t.quat_xyzw is not None else None,
+                )
+                for t in trackers
+            ]
             if motion_engine is not None:
                 motion_engine.update_observation(trackers, time.time())
 
@@ -194,34 +268,7 @@ class Pipeline:
             else:
                 if self.predictor is not None and predict_ms > 0:
                     trackers = self.predictor.apply(trackers, now, predict_ms)
-                if self.sender:
-                    # VRChat OSC/legacy calibration has no ankle role: keep the
-                    # classic 6-tracker set on this path
-                    t_o = time.perf_counter()
-                    self.sender.send([t for t in trackers
-                                      if not t.name.endswith("_ankle")])
-                    osc_ms = (time.perf_counter() - t_o) * 1000
-                if self.vmt:
-                    t_v = time.perf_counter()
-                    self.vmt.send([t for t in trackers
-                                   if not t.name.endswith("_ankle")])
-                    vmt_ms = (time.perf_counter() - t_v) * 1000
-                if self.openvr_native:
-                    t_ov = time.perf_counter()
-                    self.openvr_native.send([t for t in trackers
-                                             if not t.name.endswith("_ankle")])
-                    openvr_native_ms = (time.perf_counter() - t_ov) * 1000
-                if self.slimevr:
-                    t_sl = time.perf_counter()
-                    feed = trackers if gate == "sent" else []
-                    yaw = float(getattr(self.solver, "yaw_offset_deg", 0.0)
-                                if self.solver is not None else 0.0)
-                    if yaw and feed:
-                        feed = undo_yaw(feed, yaw,
-                                        getattr(self.solver, "yaw_rotates_position", True),
-                                        getattr(self.solver, "yaw_rotates_quats", True))
-                    self.slimevr.update(feed, time.time())
-                    slimevr_ms = (time.perf_counter() - t_sl) * 1000
+                osc_ms, slimevr_ms, vmt_ms, openvr_native_ms = self._emit_direct(trackers, cfg, gate=gate)
 
             if self.steamvr and self.solver.last_metric is not None:
                 t_sv = time.perf_counter()

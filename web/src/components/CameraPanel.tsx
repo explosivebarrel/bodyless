@@ -10,6 +10,7 @@ import {
 import { toast } from "../toast";
 import { CameraPreview, MjpegImg } from "./CameraPreview";
 import { PhoneSettingsModal } from "./PhoneSettingsModal";
+import { OutputsControls } from "./OutputsControls";
 import { Panel } from "./Panel";
 
 export function CameraPanel({
@@ -66,6 +67,7 @@ export function CameraPanel({
   const [w, setW] = useState<string>("");
   const [h, setH] = useState<string>("");
   const [fovIn, setFovIn] = useState<string>("");
+  const [zoomIn, setZoomIn] = useState<string>("");
   const [splitScale, setSplitScale] = useState<string>(() => localStorage.getItem("preview_scale") ?? "0.5");
   const [splitFps, setSplitFps] = useState<string>(() => localStorage.getItem("preview_fps") ?? "10");
   const [splitNonce, setSplitNonce] = useState<number>(0);
@@ -267,6 +269,28 @@ export function CameraPanel({
             >
               ⊞ Split View
             </button>
+            <select
+              value={status?.overlay?.privacy_mode ?? "off"}
+              disabled={busy}
+              onChange={(e) => {
+                const mode = e.target.value as "off" | "hide" | "skeleton" | "contours" | "posterize" | "body_mosaic";
+                setBusy(true);
+                api
+                  .setOverlay({ privacy_mode: mode })
+                  .then(() => toast(`Privacy: ${mode}`, "ok"))
+                  .catch((err) => toast(String(err), "error"))
+                  .finally(() => setBusy(false));
+              }}
+              title="Режим приватности/анонимизации для превью камер (не влияет на трекинг)"
+              style={{ height: 30, fontSize: 12, padding: "2px 8px" }}
+            >
+              <option value="off">👁 Privacy: Off</option>
+              <option value="hide">🙈 Hide Video</option>
+              <option value="skeleton">🦴 Skeleton Only</option>
+              <option value="contours">⚡ Contours</option>
+              <option value="posterize">🎨 Posterize / Abstract</option>
+              <option value="body_mosaic">🛡 Body Mosaic (Failsafe)</option>
+            </select>
             {(() => {
               const syncMode = status?.solve?.multicam_sync_mode ?? "sync";
               const isLatest = syncMode === "latest";
@@ -481,6 +505,33 @@ export function CameraPanel({
                 }}
               />
             </div>
+            {activeType === "opencv" && (
+              <div className="md3-field">
+                <span className="md3-label">UVC zoom</span>
+                <input
+                  value={zoomIn}
+                  placeholder={currentSlot.zoom != null ? String(currentSlot.zoom) : "0"}
+                  title="Аппаратный зум камеры (CAP_PROP_ZOOM). Обычно 0 или 100 = без зума. Enter/Apply для применения."
+                  onChange={(e) => setZoomIn(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      const v = parseFloat(zoomIn);
+                      if (!isNaN(v)) {
+                        void updateSlot(slotId, { zoom: v }, `Cam #${slotId} zoom → ${v}`);
+                        setZoomIn("");
+                      }
+                    }
+                  }}
+                  onBlur={() => {
+                    const v = parseFloat(zoomIn);
+                    if (!isNaN(v)) {
+                      void updateSlot(slotId, { zoom: v }, `Cam #${slotId} zoom → ${v}`);
+                      setZoomIn("");
+                    }
+                  }}
+                />
+              </div>
+            )}
             {activeType !== "scrcpy" && modes.length > 0 && (
               <div className="md3-field" style={{ gridColumn: "span 2" }}>
                 <span className="md3-label">mode</span>
@@ -551,23 +602,32 @@ export function CameraPanel({
               </>
             )}
             {activeType === "opencv" && (
-              <label
-                className="check"
-                title="Заблокировать автофокус (CAP_PROP_AUTOFOCUS=0), чтобы фокус не плавал"
-              >
-                <input
-                  type="checkbox"
-                  checked={!currentSlot.autofocus}
-                  onChange={(e) =>
-                    void updateSlot(
-                      slotId,
-                      { autofocus: !e.target.checked },
-                      `Cam #${slotId} autofocus ${e.target.checked ? "locked" : "auto"}`,
-                    )
-                  }
-                />
-                🔒 Lock AF
-              </label>
+              <>
+                <label
+                  className="check"
+                  title="Заблокировать автофокус (CAP_PROP_AUTOFOCUS=0), чтобы фокус не плавал"
+                >
+                  <input
+                    type="checkbox"
+                    checked={!currentSlot.autofocus}
+                    onChange={(e) =>
+                      void updateSlot(
+                        slotId,
+                        { autofocus: !e.target.checked },
+                        `Cam #${slotId} autofocus ${e.target.checked ? "locked" : "auto"}`,
+                      )
+                    }
+                  />
+                  🔒 Lock AF
+                </label>
+                <button
+                  className="chip"
+                  onClick={() => void updateSlot(slotId, { zoom: 0 }, `Cam #${slotId} zoom reset (0)`)}
+                  title="Сбросить аппаратный UVC-зум (CAP_PROP_ZOOM=0)"
+                >
+                  Reset Zoom (0)
+                </button>
+              </>
             )}
             <label
               className="check"
@@ -701,7 +761,21 @@ export function CameraPanel({
       )}
 
       {/* Preview area: either Split Grid (all active cameras) or selected camera */}
-      {splitGrid && slots.length > 1 ? (
+      {(status?.overlay?.privacy_mode ?? "off") === "hide" ? (
+        <div
+          className="hint"
+          style={{
+            padding: "42px 12px",
+            textAlign: "center",
+            background: "var(--surface-low)",
+            border: "1px solid var(--border)",
+            borderRadius: 8,
+            marginBottom: 8,
+          }}
+        >
+          🙈 Превью камер скрыто (Privacy: Hide Video) — трекинг продолжает работать
+        </div>
+      ) : splitGrid && slots.length > 1 ? (
         <div style={{ marginBottom: 8 }}>
           <div
             style={{
@@ -829,76 +903,13 @@ export function CameraPanel({
       })()}
 
       <div className="sep" />
-      <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-        <label
-          className="check"
-          title="Зеркалирует 3D-трекеры в пространстве (X -> -X) с автоматической сменой сторон (R <-> L)"
-        >
-          <input
-            type="checkbox"
-            checked={status?.solve?.mirror_trackers ?? false}
-            onChange={(e) => onMirrorTrackers(e.target.checked)}
-          />
-          mirror trackers
-        </label>
-        <label
-          className="check"
-          title="Передавать координаты трекеров относительно точки якоря (P - P_anchor)"
-        >
-          <input
-            type="checkbox"
-            checked={status?.solve?.anchor_relative ?? false}
-            onChange={(e) => onAnchorRelative?.(e.target.checked)}
-          />
-          anchor relative
-        </label>
-        <label className="check" title="VRChat OSC trackers directly">
-          <input
-            type="checkbox"
-            checked={status?.outputs?.osc ?? false}
-            onChange={(e) => onOutputs(e.target.checked, undefined)}
-          />
-          OSC
-        </label>
-        <label className="check" title="SlimeVR feeder">
-          <input
-            type="checkbox"
-            checked={status?.outputs?.slimevr ?? false}
-            onChange={(e) => onOutputs(undefined, e.target.checked, undefined)}
-          />
-          SlimeVR
-        </label>
-        <label className="check" title="Virtual Motion Tracker (VMT) OSC -> SteamVR / Anthro Heat (port 39570)">
-          <input
-            type="checkbox"
-            checked={status?.outputs?.vmt ?? false}
-            onChange={(e) => onOutputs(undefined, undefined, e.target.checked, undefined)}
-          />
-          VMT (SteamVR)
-        </label>
-        <label className="check" title="Свой нативный C++ OpenVR-драйвер BodyLess (порт 39571, без конфликта с контроллерами рук)">
-          <input
-            type="checkbox"
-            checked={status?.outputs?.openvr_native ?? false}
-            onChange={(e) => onOutputs(undefined, undefined, undefined, e.target.checked)}
-          />
-          SteamVR (Native)
-        </label>
-        <button
-          className="chip"
-          title="Установить/зарегистрировать наш C++ OpenVR-драйвер (driver_bodyless.dll) в SteamVR"
-          onClick={() => {
-            api.openvrDriverInstall()
-              .then(() => toast("BodyLess OpenVR driver installed! Перезапустите SteamVR.", "ok"))
-              .catch((e) => toast(String(e), "error"));
-          }}
-        >
-          ⚙ Install SteamVR Driver
-        </button>
-        <button className="chip" title="overlay style" onClick={onGear}>
-          ⚙ overlay
-        </button>
-      </div>
+      <OutputsControls
+        status={status}
+        onMirrorTrackers={onMirrorTrackers}
+        onAnchorRelative={onAnchorRelative}
+        onOutputs={onOutputs}
+        onGear={onGear}
+      />
 
       {showPhone && (
         <PhoneSettingsModal status={status} onClose={() => setShowPhone(false)} />

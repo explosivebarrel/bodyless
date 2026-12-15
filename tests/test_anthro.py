@@ -125,3 +125,21 @@ def test_solver_uses_measured_torso_len():
     """body_size depth prior must come from the measured torso length."""
     solver = SkeletonSolver(user_height_m=USER_H, torso_len_m=0.55)
     assert solver.torso_len_m == 0.55
+
+
+def test_foot_len_without_small_toe_slots_and_clamped():
+    """Mesh models (e.g. InstantHMR) leave slots 18/21 at (0,0,0); foot_len must
+    use heel->big_toe without averaging with origin, and clamp extreme outliers."""
+    _, _, truth = _tpose_skeleton()
+    truth[18] = np.zeros(3)
+    truth[21] = np.zeros(3)
+    res = measure_from_frames([truth], USER_H)
+    assert "error" not in res
+    foot_len = res["segments"]["foot_len"]
+    assert round(0.10 * USER_H, 4) <= foot_len <= round(0.22 * USER_H, 4)
+
+    # Extreme outlier toe must be clamped to max_foot (0.22 * USER_H)
+    truth[17] = truth[19] + np.array([0.0, 0.0, -2.0])
+    truth[20] = truth[22] + np.array([0.0, 0.0, -2.0])
+    res_outlier = measure_from_frames([truth], USER_H)
+    assert res_outlier["segments"]["foot_len"] == pytest.approx(round(0.22 * USER_H, 4))

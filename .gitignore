@@ -44,3 +44,8 @@ web/dist/
 .codesearch.db/
 config.json.bak
 .zcode/
+
+# Secrets / local environment
+.env
+.env.*
+!.env.example

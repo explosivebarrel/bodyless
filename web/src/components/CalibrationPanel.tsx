@@ -84,6 +84,15 @@ export function CalibrationPanel({
   const [humanRefining, setHumanRefining] = useState(false);
   const [lensMode, setLensMode] = useState<"charuco" | "aruco">("charuco");
   const [lensState, setLensState] = useState<{ active: boolean; collected: number; target: number } | null>(null);
+  const [lensResult, setLensResult] = useState<{
+    slot: number;
+    fov_deg?: number;
+    rms_px?: number;
+    frames_used?: number;
+    profile_key?: string;
+    dist_coeffs?: number[];
+    error?: string;
+  } | null>(null);
   const [markerCm, setMarkerCm] = useState(() => {
     try {
       return localStorage.getItem("aruco_marker_cm") || "16";
@@ -428,9 +437,25 @@ export function CalibrationPanel({
                 },
               );
             }}
-            title="Откалибровать все активные камеры одновременно по общему ArUco-маркеру ID 0 на полу"
+            title="Откалибровать все активные камеры одновременно по общим ArUco-маркерам на полу"
           >
             📐 Calibrate Multi-Cam (ArUco)
+          </button>
+          <button
+            className="chip"
+            onClick={() => {
+              act(
+                () => api.calibMulticamAruco({ target: "charuco" }),
+                (raw) => {
+                  const r = raw as { calibrated_slots?: number[]; baseline_m?: number; convergence_deg?: number };
+                  const cSlots = r.calibrated_slots?.map((s) => `#${s}`).join(", ") ?? "all";
+                  return `Multi-Cam ChArUco (${cSlots}): baseline ${r.baseline_m ?? "?"}m, angle ${r.convergence_deg ?? "?"}°`;
+                },
+              );
+            }}
+            title="Положите лист ChArUco плашмя на пол в зоне видимости обеих камер — намного точнее одиночного ArUco"
+          >
+            🎯 Multi-Cam (ChArUco Floor)
           </button>
           <button
             className={`chip ${humanRefining ? "on" : ""}`}
@@ -660,6 +685,7 @@ export function CalibrationPanel({
           disabled={Boolean(lensState?.active)}
           onClick={() => {
             const cm = parseFloat(markerCm) || 16;
+            setLensResult(null);
             setLensState({ active: true, collected: 0, target: 24 });
             api.calibLensStart({ slot: fovSlot, mode: lensMode, duration_s: 12.0, marker_size_cm: cm })
               .then(() => {
@@ -671,28 +697,32 @@ export function CalibrationPanel({
                       if (!st.active) {
                         clearInterval(timer);
                         setLensState(null);
-                        if (st.result?.error) {
-                          toast(st.result.error, "error");
-                        } else if (st.result?.fov_deg != null) {
+                        const res = st.result ?? { error: "Калибровка завершилась без результата" };
+                        setLensResult({ slot: fovSlot, ...res });
+                        if (res.error) {
+                          toast(res.error, "error");
+                        } else if (res.fov_deg != null) {
                           toast(
-                            `Cam #${fovSlot} (${st.result.profile_key ?? ""}): FOV = ${st.result.fov_deg}°, RMS = ${st.result.rms_px} px (${st.result.frames_used} кадров)`,
+                            `Cam #${fovSlot} (${res.profile_key ?? ""}): FOV = ${res.fov_deg}°, RMS = ${res.rms_px} px (${res.frames_used} кадров)`,
                             "ok",
                           );
                         }
                       }
                     })
-                    .catch(() => {
+                    .catch((e) => {
                       clearInterval(timer);
                       setLensState(null);
+                      setLensResult({ slot: fovSlot, error: String(e) });
                     });
                 }, 400);
               })
               .catch((e) => {
                 toast(String(e), "error");
                 setLensState(null);
+                setLensResult({ slot: fovSlot, error: String(e) });
               });
           }}
-          title="Калибрует точный FOV и дисторсию линзы для текущего разрешения камеры за 8 секунд"
+          title="Калибрует точный FOV и дисторсию линзы для текущего разрешения камеры за 12 секунд"
         >
           {lensState?.active
             ? `⏳ Collecting (${lensState.collected}/${lensState.target})…`
@@ -704,7 +734,7 @@ export function CalibrationPanel({
           rel="noreferrer"
           className="chip"
           style={{ textDecoration: "none" }}
-          title="Скачать/распечатать ChArUco-доску 5×7 на лист A4 (100% масштаб)"
+          title="Скачать/распечатать ChArUco-доску 4×5 на лист A4 (100% масштаб)"
         >
           🖨 ChArUco A4
         </a>
@@ -721,8 +751,34 @@ export function CalibrationPanel({
           );
         })()}
       </div>
+      {lensResult && (
+        <div
+          className="hint"
+          style={{
+            marginTop: 6,
+            padding: "8px 12px",
+            borderRadius: 8,
+            background: "var(--surface-low)",
+            border: `1px solid ${lensResult.error ? "var(--bad)" : "var(--accent)"}`,
+            color: lensResult.error ? "var(--bad)" : "var(--text)",
+          }}
+        >
+          {lensResult.error ? (
+            <>✕ Cam #{lensResult.slot}: {lensResult.error}</>
+          ) : (
+            <>
+              <span className="ok">✓ Откалибровано:</span> Cam #{lensResult.slot}
+              {lensResult.profile_key ? ` (${lensResult.profile_key})` : ""} —{" "}
+              <b>FOV = {lensResult.fov_deg}°</b> · RMS = {lensResult.rms_px} px · {lensResult.frames_used} кадров
+              {lensResult.dist_coeffs && lensResult.dist_coeffs.length > 0 && (
+                <> · dist = [{lensResult.dist_coeffs.slice(0, 5).map((v) => v.toFixed(3)).join(", ")}]</>
+              )}
+            </>
+          )}
+        </div>
+      )}
       <div className="hint">
-        ChArUco за 8 сек вычисляет точный FOV и дисторсию линзы для текущего разрешения (сохраняется отдельно для каждой камеры и разрешения).
+        ChArUco за 12 сек вычисляет точный FOV и дисторсию линзы для текущего разрешения (сохраняется отдельно для каждой камеры и разрешения).
       </div>
     </Panel>
   );

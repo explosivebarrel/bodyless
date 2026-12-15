@@ -64,7 +64,8 @@ def main() -> None:
     if config.pose.enabled:
         if os.path.exists(config.pose.model_path):
             try:
-                from mlbodytracking.pose.rtmw3d import RTMW3D, PoseWorker, resolve_precision
+                from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
+                from mlbodytracking.pose.worker import PoseWorker
                 if config.pose.detector == "multihmr":
                     from mlbodytracking.pose.multihmr import MultiHMRDetector
                     estimator = MultiHMRDetector(

@@ -121,3 +121,26 @@ async def openvr_driver_uninstall():
     if "error" in res:
         return JSONResponse(res, status_code=400)
     return res
+
+
+@router.post("/api/openvr/align")
+async def openvr_align(request: Request):
+    from mlbodytracking.output.openvr_native import OpenVRNativeSender
+    body = {}
+    try:
+        body = (await request.json()) or {}
+    except Exception:
+        body = {}
+    action = int(body.get("action", 1))
+    runtime = getattr(request.app.state, "runtime", None) or {}
+    ovn = runtime.get("openvr_native")
+    if ovn is None:
+        cfg = get_config(request.app.state)
+        ip = cfg.openvr_native.ip if (cfg and getattr(cfg, "openvr_native", None)) else "127.0.0.1"
+        port = cfg.openvr_native.port if (cfg and getattr(cfg, "openvr_native", None)) else 39571
+        ovn = OpenVRNativeSender(ip=ip, port=port)
+    if action == 2:
+        ovn.reset_align()
+    else:
+        ovn.align_to_hmd()
+    return {"ok": True, "action": action}
