@@ -287,6 +287,27 @@ class InstantHMRDetector:
                     for k in ("mhr_params", "shape_params", "cam_trans", "joints_2d"):
                         hmr._binding.bind_output(k, "cuda", dev_id)
                 hmr.warmup(1)
+                # Swap full 18,439-vertex MHR body graph to the pruned 468-vertex
+                # joints-only model on CPU (~0.9 ms vs ~8.6 ms on GTX 1660 CUDA).
+                if not is_dml and getattr(hmr, "body", None) is not None:
+                    try:
+                        import onnxruntime as ort
+                        from mlbodytracking.pose.mhr_prune import ensure_pruned_mhr_body
+                        pruned_body = ensure_pruned_mhr_body(body_path)
+                        if Path(pruned_body) != Path(body_path):
+                            bopts = ort.SessionOptions()
+                            bopts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                            bopts.intra_op_num_threads = 2
+                            bopts.log_severity_level = 3
+                            hmr.body = ort.InferenceSession(
+                                str(pruned_body),
+                                sess_options=bopts,
+                                providers=["CPUExecutionProvider"],
+                            )
+                            log.info("InstantHMR body swapped to pruned %s (CPUExecutionProvider, 2 threads)",
+                                     pruned_body.name)
+                    except Exception as exc:
+                        log.warning("Could not load pruned MHR body (%s); keeping original", exc)
                 self.provider = hmr.network.get_providers()[0]
                 self._hmr = hmr
 
