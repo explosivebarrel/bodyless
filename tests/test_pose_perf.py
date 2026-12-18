@@ -254,3 +254,48 @@ def test_pose_worker_loop_runs_frames():
     finally:
         worker.close()
     assert len(calls) >= 2
+
+
+def test_pose_worker_skips_extra_cams_when_multicam_triangulate_false():
+    """When solve.multicam_triangulate is False, PoseWorker must only run
+    single-camera inference (skipping process_batch and multi_hub sync)."""
+    import time
+    from types import SimpleNamespace
+    from mlbodytracking.pose.worker import PoseWorker
+    from mlbodytracking.solve.contracts import Observation
+
+    class DummyCam:
+        def latest(self):
+            return np.zeros((120, 160, 3), dtype=np.uint8), time.time()
+
+    class DummyMultiHub:
+        secondary = object()
+        def latest_synced(self, max_skew_ms=90.0):
+            raise AssertionError("latest_synced must not be called in 1-cam low-latency mode")
+
+    class DummyEst:
+        def __init__(self):
+            self.batch_called = False
+            self.single_calls = 0
+        def process(self, frame, draw=False, slot=0):
+            self.single_calls += 1
+            return None, {"pose_ms": 1.0}, Observation(world_pts=np.zeros((133, 3)))
+        def process_batch(self, frames, draw=False):
+            self.batch_called = True
+            raise AssertionError("process_batch must not be called in 1-cam low-latency mode")
+
+    cfg = SimpleNamespace(
+        solve=SimpleNamespace(multicam_triangulate=False, multicam_sync_mode="sync", multicam_max_skew_ms=90.0),
+        overlay=SimpleNamespace(privacy_mode="off"),
+    )
+    est = DummyEst()
+    worker = PoseWorker(DummyCam(), est, multi_hub=DummyMultiHub(),
+                        runtime={"config": cfg}, want_draw=lambda: False)
+    try:
+        deadline = time.time() + 1.0
+        while est.single_calls < 2 and time.time() < deadline:
+            time.sleep(0.01)
+    finally:
+        worker.close()
+    assert est.single_calls >= 2
+    assert est.batch_called is False

@@ -8,6 +8,7 @@ import { DebugPanel, TelemetryPanel } from "./components/DebugPanel";
 import { TrackersPanel } from "./components/TrackersPanel";
 import { FilteringPanel } from "./components/FilteringPanel";
 import { ModelPanel } from "./components/ModelPanel";
+import { VrMenuPanel } from "./components/VrMenuPanel";
 import { OverlayModal } from "./components/OverlayModal";
 import { Toasts } from "./components/Toasts";
 import { Panel } from "./components/Panel";
@@ -36,14 +37,14 @@ export default function App() {
   // the client keeps the rolling buffer the charts render
   const [telRecords, setTelRecords] = useState<TelemetryRecord[]>([]);
   const [showOverlayCfg, setShowOverlayCfg] = useState(false);
-  const [activeTab, setActiveTab] = useState<"engine" | "calib" | "debug" | "all">(() => {
+  const [activeTab, setActiveTab] = useState<"engine" | "calib" | "vr" | "debug" | "all">(() => {
     try {
       const saved = localStorage.getItem("md3_active_tab");
-      if (saved === "engine" || saved === "calib" || saved === "debug" || saved === "all") return saved;
+      if (saved === "engine" || saved === "calib" || saved === "vr" || saved === "debug" || saved === "all") return saved;
     } catch {}
     return "engine";
   });
-  const selectTab = useCallback((t: "engine" | "calib" | "debug" | "all") => {
+  const selectTab = useCallback((t: "engine" | "calib" | "vr" | "debug" | "all") => {
     setActiveTab(t);
     try { localStorage.setItem("md3_active_tab", t); } catch {}
   }, []);
@@ -197,6 +198,12 @@ export default function App() {
           📐 Calibration &amp; Rig
         </button>
         <button
+          className={`md3-tab ${activeTab === "vr" ? "active" : ""}`}
+          onClick={() => selectTab("vr")}
+        >
+          🥽 VR Menu
+        </button>
+        <button
           className={`md3-tab ${activeTab === "debug" ? "active" : ""}`}
           onClick={() => selectTab("debug")}
         >
@@ -304,6 +311,10 @@ export default function App() {
               filter={status?.filter}
             />
           </>
+        )}
+
+        {(activeTab === "vr" || activeTab === "all") && (
+          <VrMenuPanel vrOverlay={status?.vr_overlay} defaultOpen={true} />
         )}
 
         {(activeTab === "debug" || activeTab === "all") && (

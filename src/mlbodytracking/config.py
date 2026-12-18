@@ -204,6 +204,7 @@ class SolveConfig:
     ground_constraint: bool = True
     multicam_sync_mode: str = "sync"     # sync | latest
     multicam_max_skew_ms: float = 90.0   # max timestamp skew when multicam_sync_mode == "sync"
+    multicam_triangulate: bool = True    # False = 1-cam low-latency inference (keeps cam1 calibration)
 
 
 @dataclass
@@ -297,6 +298,31 @@ class OpenVRNativeConfig:
 
 
 @dataclass
+class VROverlayConfig:
+    """In-VR SteamVR Overlay plugin (pyopenvr + Pillow + D3D11)."""
+    enabled: bool = False
+    mode: str = "dashboard"  # dashboard | left_hand | right_hand | hmd | world
+    width_m: float = 1.6
+    fps: int = 12
+    alpha: float = 0.95      # 0.1..1.0 overlay opacity
+    gaze_fade_deg: float = 0.0  # 0 = always visible; >0 = fade out when view angle exceeds threshold (like fpsVR)
+    pos_x: float = 0.0
+    pos_y: float = 0.08
+    pos_z: float = -0.15
+    rot_pitch: float = -25.0
+    rot_yaw: float = 0.0
+    rot_roll: float = 0.0
+
+
+@dataclass
+class VirtualCamConfig:
+    """Virtual webcam output (pyvirtualcam -> OBS Virtual Camera) streaming the privacy-filtered preview."""
+    enabled: bool = False
+    fps: int = 30
+    slot: int = 0
+
+
+@dataclass
 class OverlayConfig:
     """Preview/isoview overlay style — SEPARATE per view (the user tunes
     each independently). Colors are RGB hex — the server converts to BGR
@@ -313,6 +339,11 @@ class OverlayConfig:
     cam_floor_dash_on: int = 4         # 0/0 = solid line
     cam_floor_dash_off: int = 4
     privacy_mode: str = "off"          # off | hide | skeleton | contours | posterize | body_mosaic
+    privacy_blur_body: bool = True     # body_mosaic: pixelate torso & limbs
+    privacy_blur_head: bool = True     # body_mosaic: pixelate head & face
+    privacy_mosaic_px: int = 16        # pixelation block size (6..48 px)
+    privacy_posterize_levels: int = 4  # posterize color quantization levels (2..8)
+    privacy_contours_edge: int = 45    # contours Canny low threshold (15..120)
     # isometric view overlay
     iso_skel_color: str = "#99aadd"
     iso_skel_width: int = 3
@@ -339,6 +370,8 @@ class AppConfig:
     slimevr: SlimeVRConfig = field(default_factory=SlimeVRConfig)
     vmt: VMTConfig = field(default_factory=VMTConfig)
     openvr_native: OpenVRNativeConfig = field(default_factory=OpenVRNativeConfig)
+    vr_overlay: VROverlayConfig = field(default_factory=VROverlayConfig)
+    virtual_cam: VirtualCamConfig = field(default_factory=VirtualCamConfig)
     filt: FilterConfig = field(default_factory=FilterConfig)
     anthro: AnthroConfig = field(default_factory=AnthroConfig)
     debug: DebugConfig = field(default_factory=DebugConfig)
@@ -389,6 +422,8 @@ class AppConfig:
             cfg.slimevr = merge("slimevr", cfg.slimevr)
             cfg.vmt = merge("vmt", cfg.vmt)
             cfg.openvr_native = merge("openvr_native", cfg.openvr_native)
+            cfg.vr_overlay = merge("vr_overlay", cfg.vr_overlay)
+            cfg.virtual_cam = merge("virtual_cam", cfg.virtual_cam)
             cfg.filt = merge("filt", cfg.filt)
             cfg.anthro = merge("anthro", cfg.anthro)
             cfg.debug = merge("debug", cfg.debug)

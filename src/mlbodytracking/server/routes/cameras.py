@@ -387,10 +387,13 @@ async def config_multicam_sync(request: Request):
             sv.multicam_max_skew_ms = float(max(10.0, min(500.0, float(body["max_skew_ms"]))))
         except (TypeError, ValueError):
             return JSONResponse({"error": "invalid max_skew_ms"}, status_code=400)
+    if "triangulate" in body and body["triangulate"] is not None:
+        sv.multicam_triangulate = bool(body["triangulate"])
     cfg_app.save()
     return {
         "saved": True,
         "multicam_sync_mode": sv.multicam_sync_mode,
         "multicam_max_skew_ms": sv.multicam_max_skew_ms,
+        "multicam_triangulate": bool(getattr(sv, "multicam_triangulate", True)),
     }
 

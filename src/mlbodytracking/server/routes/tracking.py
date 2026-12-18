@@ -31,8 +31,12 @@ _OVERLAY_INT_KEYS = {
     "iso_skel_width": (1, 8),
     "iso_floor_width": (1, 6),
     "iso_floor_dash_on": (0, 12),
-    "iso_floor_dash_off": (0, 12)
+    "iso_floor_dash_off": (0, 12),
+    "privacy_mosaic_px": (6, 48),
+    "privacy_posterize_levels": (2, 8),
+    "privacy_contours_edge": (15, 120),
 }
+_OVERLAY_BOOL_KEYS = ("privacy_blur_body", "privacy_blur_head")
 _OVERLAY_FLOAT_KEYS = {
     "cam_anchor_size_cm": (5.0, 40.0),
     "iso_anchor_size_cm": (5.0, 40.0)
@@ -367,6 +371,10 @@ async def config_overlay(request: Request, body: dict = None):
     for k, allowed in _OVERLAY_ENUM_KEYS.items():
         if body.get(k) in allowed:
             setattr(ov, k, body[k])
+            applied[k] = getattr(ov, k)
+    for k in _OVERLAY_BOOL_KEYS:
+        if k in body and body[k] is not None:
+            setattr(ov, k, bool(body[k]))
             applied[k] = getattr(ov, k)
     cfg_app.save()
     pw = getattr(request.app.state, "pose_worker", None)

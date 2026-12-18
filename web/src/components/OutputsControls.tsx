@@ -106,6 +106,23 @@ export function OutputsControls({
       >
         {status?.pose_frozen ? "▶ Unfreeze Pose" : "❄ Freeze Pose"}
       </button>
+      <button
+        className={`chip${status?.virtual_cam?.enabled ? " active" : ""}`}
+        title="Транслировать обработанное превью (с Privacy и скелетом) в виртуальную вебкамеру (OBS Virtual Camera) для Discord/OBS"
+        onClick={() => {
+          const next = !(status?.virtual_cam?.enabled ?? false);
+          api.configVirtualCam(next)
+            .then((r) => {
+              if (r.error) toast(`Virtual Cam: ${r.error}`, "error");
+              else toast(r.enabled ? "Virtual Webcam включена (выберите OBS Virtual Camera в Discord)" : "Virtual Webcam выключена", "ok");
+            })
+            .catch((e) => toast(String(e), "error"));
+        }}
+      >
+        {status?.virtual_cam?.enabled
+          ? (status.virtual_cam.active ? `📹 Virtual Cam (${status.virtual_cam.device ?? "ON"})` : "📹 Virtual Cam (Starting…)")
+          : "📹 Virtual Cam"}
+      </button>
       <button className="chip" title="overlay style" onClick={onGear}>
         ⚙ overlay
       </button>

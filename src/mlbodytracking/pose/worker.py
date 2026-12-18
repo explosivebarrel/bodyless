@@ -63,16 +63,17 @@ class PoseWorker:
                 skews: dict[int, float] = {}
                 cfg_app = self.runtime.get("config") if self.runtime is not None else None
                 solve_cfg = getattr(cfg_app, "solve", None)
+                triangulate_on = bool(getattr(solve_cfg, "multicam_triangulate", True))
                 sync_mode = str(getattr(solve_cfg, "multicam_sync_mode", "sync") or "sync").lower()
                 max_skew_ms = (
                     1e9 if sync_mode == "latest"
                     else float(getattr(solve_cfg, "multicam_max_skew_ms", 90.0) or 90.0)
                 )
-                if self.multi_hub is not None and hasattr(self.multi_hub, "latest_synced_all"):
+                if triangulate_on and self.multi_hub is not None and hasattr(self.multi_hub, "latest_synced_all"):
                     synced, all_frames, skews = self.multi_hub.latest_synced_all(max_skew_ms=max_skew_ms)
                     if 0 in synced:
                         frame, ts = synced[0]
-                elif self.multi_hub is not None and self.multi_hub.secondary is not None:
+                elif triangulate_on and self.multi_hub is not None and self.multi_hub.secondary is not None:
                     (f0, ts0), sec_pair, skew_ms = self.multi_hub.latest_synced(max_skew_ms=max_skew_ms)
                     if f0 is not None:
                         frame, ts = f0, ts0
@@ -98,7 +99,7 @@ class PoseWorker:
                     if self.estimator is None:
                         time.sleep(0.02)
                         continue
-                    iter_slots = sorted(all_frames.keys()) if draw else sorted(synced.keys())
+                    iter_slots = (sorted(all_frames.keys()) if draw else sorted(synced.keys())) if triangulate_on else [0]
                     extra_slots = [s for s in iter_slots if s != 0]
                     if extra_slots and hasattr(self.estimator, "process_batch"):
                         frames_batch = {0: frame}
@@ -147,13 +148,21 @@ class PoseWorker:
                         fov = float(getattr(getattr(cfg_app, "solve", None), "fov_deg", 80.0))
                         return (fw_i * 0.5) / max(_math.tan(_math.radians(fov * 0.5)), 1e-4)
 
+                    ov_cfg = getattr(cfg_app, "overlay", None)
+                    priv_kw = {
+                        "blur_body": bool(getattr(ov_cfg, "privacy_blur_body", True)),
+                        "blur_head": bool(getattr(ov_cfg, "privacy_blur_head", True)),
+                        "mosaic_px": int(getattr(ov_cfg, "privacy_mosaic_px", 16) or 16),
+                        "posterize_levels": int(getattr(ov_cfg, "privacy_posterize_levels", 4) or 4),
+                        "contours_edge": int(getattr(ov_cfg, "privacy_contours_edge", 45) or 45),
+                    }
                     k0_raw = raw.k2d if (raw is not None and raw.k2d is not None) else (raw.keypoints if raw is not None else None)
                     sc0_raw = raw.scores if raw is not None else None
                     w0_raw = raw.world_pts if raw is not None else None
                     f0_px = _focal_for(frame, 0)
                     annotated = self._privacy.apply(
                         frame, privacy_mode, k2d=k0_raw, scores=sc0_raw,
-                        world_pts=w0_raw, focal_px=f0_px, slot=0,
+                        world_pts=w0_raw, focal_px=f0_px, slot=0, **priv_kw,
                     )
                     if privacy_mode != "hide":
                         if k0_raw is not None and sc0_raw is not None:
@@ -169,7 +178,7 @@ class PoseWorker:
                         fi_px = _focal_for(s_frm, s)
                         ann_s = self._privacy.apply(
                             s_frm, privacy_mode, k2d=ki_raw, scores=sci_raw,
-                            world_pts=wi_raw, focal_px=fi_px, slot=s,
+                            world_pts=wi_raw, focal_px=fi_px, slot=s, **priv_kw,
                         )
                         if privacy_mode != "hide":
                             if ki_raw is not None and sci_raw is not None:
@@ -260,6 +269,13 @@ class PoseWorker:
                         for s, ann_i in ann_slots.items():
                             if s in ext_map:
                                 draw_slot_floor_geometry(ann_i, sv, ext_map[s], overlay=ov)
+                if draw and self.runtime is not None:
+                    vcam = self.runtime.get("virtual_cam")
+                    if vcam is not None:
+                        v_slot = int(getattr(vcam, "slot", 0))
+                        v_frame = ann_slots.get(v_slot, annotated) if v_slot != 0 else annotated
+                        if v_frame is not None:
+                            vcam.send(v_frame)
             except Exception:  # keep the worker alive on single-frame failures
                 log.exception("pose stage failed")
                 time.sleep(0.2)

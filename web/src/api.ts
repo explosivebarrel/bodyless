@@ -195,6 +195,7 @@ export interface SolveStatus {
   limb_max_step_m?: number;
   multicam_sync_mode?: "sync" | "latest";
   multicam_max_skew_ms?: number;
+  multicam_triangulate?: boolean;
   bone_len_tol?: number;
   knee_blend_m?: number;
   det_precision?: string;
@@ -248,6 +249,11 @@ export interface OverlayStyle {
   cam_floor_dash_on: number;
   cam_floor_dash_off: number;
   privacy_mode?: "off" | "hide" | "skeleton" | "contours" | "posterize" | "body_mosaic";
+  privacy_blur_body?: boolean;
+  privacy_blur_head?: boolean;
+  privacy_mosaic_px?: number;
+  privacy_posterize_levels?: number;
+  privacy_contours_edge?: number;
   iso_skel_color: string;
   iso_skel_width: number;
   iso_anchor_style: "circle" | "axes";
@@ -339,6 +345,31 @@ export interface Status {
   outputs?: { osc: boolean; slimevr: boolean; vmt?: boolean; openvr_native?: boolean };
   vmt?: { enabled: boolean; ip: string; port: number; sent_frames: number };
   openvr_native?: { enabled: boolean; ip: string; port: number; sent_frames: number };
+  vr_overlay?: {
+    enabled: boolean;
+    mode?: "dashboard" | "left_hand" | "right_hand" | "hmd" | "world";
+    width_m?: number;
+    fps?: number;
+    alpha?: number;
+    gaze_fade_deg?: number;
+    pos_x?: number;
+    pos_y?: number;
+    pos_z?: number;
+    rot_pitch?: number;
+    rot_yaw?: number;
+    rot_roll?: number;
+    connected: boolean;
+    visible: boolean;
+    error: string | null;
+  };
+  virtual_cam?: {
+    enabled: boolean;
+    active: boolean;
+    device: string | null;
+    slot: number;
+    sent_frames: number;
+    error: string | null;
+  };
   debug: DebugStatus;
   telemetry: TelemetryState;
   timing?: Record<string, TimingBlock> | null;
@@ -560,6 +591,29 @@ export const api = {
   openvrAlign: (action?: number) => postJson<{ ok: boolean; action: number }>("/api/openvr/align", { action: action ?? 1 }),
   freezePose: (frozen?: boolean) =>
     postJson<{ pose_frozen: boolean; has_pose: boolean }>("/api/pose/freeze", frozen === undefined ? {} : { frozen }),
+  configVrOverlay: (body?: {
+    enabled?: boolean;
+    mode?: "dashboard" | "left_hand" | "right_hand" | "hmd" | "world";
+    width_m?: number;
+    fps?: number;
+    alpha?: number;
+    gaze_fade_deg?: number;
+    pos_x?: number;
+    pos_y?: number;
+    pos_z?: number;
+    rot_pitch?: number;
+    rot_yaw?: number;
+    rot_roll?: number;
+  } | boolean) =>
+    postJson<{ enabled: boolean; mode?: string; connected: boolean; saved: boolean }>(
+      "/api/config/vr-overlay",
+      body === undefined ? {} : typeof body === "boolean" ? { enabled: body } : body,
+    ),
+  configVirtualCam: (body?: { enabled?: boolean; slot?: number; fps?: number } | boolean) =>
+    postJson<{ enabled: boolean; slot: number; fps: number; device: string | null; error: string | null; saved: boolean }>(
+      "/api/config/virtual-cam",
+      body === undefined ? {} : typeof body === "boolean" ? { enabled: body } : body,
+    ),
   setOverlay: (patch: Partial<OverlayStyle>) =>
     postJson<{ applied: Record<string, unknown>; overlay: OverlayStyle }>(
       "/api/config/overlay", patch),
@@ -688,8 +742,8 @@ export const api = {
     postJson<{ current: string; info: SourceInfo }>("/api/source/switch", patch),
   configCameras: (body: Record<string, unknown>) =>
     postJson<{ saved: boolean; action?: string; slot?: number }>("/api/config/cameras", body),
-  configMulticamSync: (body: { mode?: "sync" | "latest"; max_skew_ms?: number }) =>
-    postJson<{ saved: boolean; multicam_sync_mode: string; multicam_max_skew_ms: number }>(
+  configMulticamSync: (body: { mode?: "sync" | "latest"; max_skew_ms?: number; triangulate?: boolean }) =>
+    postJson<{ saved: boolean; multicam_sync_mode: string; multicam_max_skew_ms: number; multicam_triangulate?: boolean }>(
       "/api/config/multicam-sync", body),
   replayStatus: () =>
     get<ReplayStatus & { clips: ReplayClip[] }>("/api/replay/status"),

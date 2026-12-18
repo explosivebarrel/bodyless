@@ -44,7 +44,11 @@ def test_record_and_replay_roundtrip(tmp_path):
 
     res = mgr.start_recording(hub0, multi_hub=multi, duration_s=2.0, name="test_clip")
     assert res["started"] is True
-    time.sleep(0.18)
+    deadline = time.time() + 2.0
+    while time.time() < deadline:
+        if mgr.status().get("record_frames", 0) >= 2:
+            break
+        time.sleep(0.02)
     stop_res = mgr.stop_recording()
     assert stop_res["stopped"] is True
 

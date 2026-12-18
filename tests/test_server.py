@@ -587,3 +587,16 @@ def test_pose_freeze_endpoint(app_client):
     assert res_off.json()["pose_frozen"] is False
     out2 = pipe.process(obs, {})
     assert out2[0].position[0] == pytest.approx(5.0)
+
+
+def test_multicam_triangulate_toggle(app_client):
+    client, runtime, _ = app_client
+    res = client.post("/api/config/multicam-sync", json={"triangulate": False})
+    assert res.status_code == 200
+    assert res.json()["multicam_triangulate"] is False
+    assert runtime["config"].solve.multicam_triangulate is False
+    assert client.get("/api/status").json()["solve"]["multicam_triangulate"] is False
+
+    res2 = client.post("/api/config/multicam-sync", json={"triangulate": True})
+    assert res2.status_code == 200
+    assert res2.json()["multicam_triangulate"] is True

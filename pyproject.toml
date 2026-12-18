@@ -21,6 +21,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+vr = ["openvr>=2.0", "Pillow>=10.0"]
+vcam = ["pyvirtualcam>=0.14"]
 # Pose inference: install onnxruntime-gpu AND rtmlib manually — pip would pull
 # the CPU onnxruntime as rtmlib's dependency and shadow the GPU build:
 #   pip install onnxruntime-gpu

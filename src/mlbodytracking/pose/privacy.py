@@ -22,10 +22,12 @@ def _pixelate(frame: np.ndarray, block_px: int = 18) -> np.ndarray:
     return cv2.resize(small, (w, h), interpolation=cv2.INTER_NEAREST)
 
 
-def _posterize_mosaic(frame: np.ndarray) -> np.ndarray:
-    pix = _pixelate(frame, block_px=16)
-    quant = (pix // 64) * 64 + 32
-    return np.clip(quant.astype(np.float32) * 0.82, 0, 255).astype(np.uint8)
+def _posterize_mosaic(frame: np.ndarray, block_px: int = 16, levels: int = 4) -> np.ndarray:
+    pix = _pixelate(frame, block_px=block_px)
+    lv = max(2, min(8, int(levels)))
+    step = max(1, 256 // lv)
+    quant = (pix // step) * step + step // 2
+    return np.clip(quant.astype(np.float32) * 0.85, 0, 255).astype(np.uint8)
 
 
 def _skeleton_bg(h: int, w: int) -> np.ndarray:
@@ -38,10 +40,11 @@ def _skeleton_bg(h: int, w: int) -> np.ndarray:
     return canvas
 
 
-def _contours_bg(frame: np.ndarray) -> np.ndarray:
+def _contours_bg(frame: np.ndarray, low_thresh: int = 45) -> np.ndarray:
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
     blur = cv2.GaussianBlur(gray, (5, 5), 0)
-    edges = cv2.Canny(blur, 45, 130)
+    lo = max(10, min(150, int(low_thresh)))
+    edges = cv2.Canny(blur, lo, min(255, lo * 3))
     edges = cv2.dilate(edges, np.ones((2, 2), dtype=np.uint8), iterations=1)
     out = np.full((frame.shape[0], frame.shape[1], 3), (22, 18, 14), dtype=np.uint8)
     out[edges > 0] = (220, 195, 95)
@@ -63,6 +66,11 @@ class PrivacyProcessor:
         world_pts: np.ndarray | None = None,
         focal_px: float | None = None,
         slot: int = 0,
+        blur_body: bool = True,
+        blur_head: bool = True,
+        mosaic_px: int = 16,
+        posterize_levels: int = 4,
+        contours_edge: int = 45,
     ) -> np.ndarray:
         if frame is None or frame.size == 0 or mode == "off":
             return frame
@@ -86,14 +94,15 @@ class PrivacyProcessor:
             return _skeleton_bg(h, w)
 
         if mode == "contours":
-            return _contours_bg(frame)
+            return _contours_bg(frame, low_thresh=contours_edge)
 
         if mode == "posterize":
-            return _posterize_mosaic(frame)
+            return _posterize_mosaic(frame, block_px=mosaic_px, levels=posterize_levels)
 
         if mode == "body_mosaic":
             return self._apply_body_mosaic_failsafe(
-                frame, k2d=k2d, scores=scores, world_pts=world_pts, focal_px=focal_px, slot=slot
+                frame, k2d=k2d, scores=scores, world_pts=world_pts, focal_px=focal_px, slot=slot,
+                blur_body=blur_body, blur_head=blur_head, mosaic_px=mosaic_px,
             )
 
         return frame
@@ -106,8 +115,13 @@ class PrivacyProcessor:
         world_pts: np.ndarray | None = None,
         focal_px: float | None = None,
         slot: int = 0,
+        blur_body: bool = True,
+        blur_head: bool = True,
+        mosaic_px: int = 16,
     ) -> np.ndarray:
-        """Pixelate only the person when tracking is solid; fall back to full-frame mosaic otherwise."""
+        """Pixelate body and/or head when tracking is solid; fall back to full-frame mosaic otherwise."""
+        if not blur_body and not blur_head:
+            return frame
         h, w = frame.shape[:2]
         pts: np.ndarray | None = None
         body_scores: np.ndarray | None = None
@@ -159,51 +173,53 @@ class PrivacyProcessor:
             sh_w = float(max(40.0, (vis_pts[:, 0].max() - vis_pts[:, 0].min()) * 0.45))
         limb_thick = max(38, int(round(0.45 * max(sh_w, 40.0))))
 
-        # 1. Thick limb capsules along all visible edges
-        for a, b in EDGES:
-            if a < 17 and b < 17 and vis[a] and vis[b]:
-                pa = (int(round(pts[a, 0])), int(round(pts[a, 1])))
-                pb = (int(round(pts[b, 0])), int(round(pts[b, 1])))
-                cv2.line(mask, pa, pb, 255, limb_thick, cv2.LINE_AA)
+        if blur_body:
+            # 1. Thick limb capsules along all visible edges
+            for a, b in EDGES:
+                if a < 17 and b < 17 and vis[a] and vis[b]:
+                    pa = (int(round(pts[a, 0])), int(round(pts[a, 1])))
+                    pb = (int(round(pts[b, 0])), int(round(pts[b, 1])))
+                    cv2.line(mask, pa, pb, 255, limb_thick, cv2.LINE_AA)
 
-        # 2. Filled torso polygon
-        if vis[5] and vis[6] and vis[11] and vis[12]:
-            poly = np.array([pts[5], pts[6], pts[12], pts[11]], dtype=np.int32)
-            cv2.fillConvexPoly(mask, poly, 255)
+            # 2. Filled torso polygon
+            if vis[5] and vis[6] and vis[11] and vis[12]:
+                poly = np.array([pts[5], pts[6], pts[12], pts[11]], dtype=np.int32)
+                cv2.fillConvexPoly(mask, poly, 255)
 
-        # 3. Generous head/hair coverage along actual spine/neck direction (invariant to sideways turn & lean)
-        has_hips = bool(vis[11] and vis[12])
-        if vis[5] and vis[6]:
-            mid_sh = 0.5 * (pts[5] + pts[6])
-        else:
-            vis_pts = pts[vis]
-            mid_sh = np.array([vis_pts[:, 0].mean(), vis_pts[:, 1].min()], dtype=np.float32)
+        if blur_head:
+            # 3. Generous head/hair coverage along actual spine/neck direction (invariant to sideways turn & lean)
+            has_hips = bool(vis[11] and vis[12])
+            if vis[5] and vis[6]:
+                mid_sh = 0.5 * (pts[5] + pts[6])
+            else:
+                vis_pts = pts[vis]
+                mid_sh = np.array([vis_pts[:, 0].mean(), vis_pts[:, 1].min()], dtype=np.float32)
 
-        if vis[5] and vis[6] and has_hips:
-            mid_hip = 0.5 * (pts[11] + pts[12])
-            spine_vec = mid_sh - mid_hip
-            torso_len = float(np.linalg.norm(spine_vec))
-            spine_dir = spine_vec / max(torso_len, 1e-4)
-        else:
-            torso_len = max(sh_w * 1.8, 90.0)
-            spine_dir = np.array([0.0, -1.0], dtype=np.float32)
+            if vis[5] and vis[6] and has_hips:
+                mid_hip = 0.5 * (pts[11] + pts[12])
+                spine_vec = mid_sh - mid_hip
+                torso_len = float(np.linalg.norm(spine_vec))
+                spine_dir = spine_vec / max(torso_len, 1e-4)
+            else:
+                torso_len = max(sh_w * 1.8, 90.0)
+                spine_dir = np.array([0.0, -1.0], dtype=np.float32)
 
-        hr = max(60, int(round(max(0.42 * torso_len, 1.15 * sh_w))))
-        head_pts = [pts[i] for i in range(5) if vis[i]]
-        if head_pts:
-            hc = np.mean(head_pts, axis=0)
-            cv2.circle(mask, (int(round(hc[0])), int(round(hc[1]))), hr, 255, -1)
-        # Always cover neck + head along spine_dir (handles InstantHMR where head_pts are 0, and sideways turns)
-        for frac in (0.25, 0.50):
-            hc_est = mid_sh + frac * torso_len * spine_dir
-            cv2.circle(mask, (int(round(hc_est[0])), int(round(hc_est[1]))), hr, 255, -1)
+            hr = max(60, int(round(max(0.42 * torso_len, 1.15 * sh_w))))
+            head_pts = [pts[i] for i in range(5) if vis[i]]
+            if head_pts:
+                hc = np.mean(head_pts, axis=0)
+                cv2.circle(mask, (int(round(hc[0])), int(round(hc[1]))), hr, 255, -1)
+            # Always cover neck + head along spine_dir (handles InstantHMR where head_pts are 0, and sideways turns)
+            for frac in (0.25, 0.50):
+                hc_est = mid_sh + frac * torso_len * spine_dir
+                cv2.circle(mask, (int(round(hc_est[0])), int(round(hc_est[1]))), hr, 255, -1)
 
         # 4. Dilate mask generously so edges of clothing/head are covered
         ksize = max(19, limb_thick // 2) | 1
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ksize, ksize))
         mask = cv2.dilate(mask, kernel, iterations=1)
 
-        mosaic = _pixelate(frame, block_px=16)
+        mosaic = _pixelate(frame, block_px=max(6, min(48, int(mosaic_px))))
         out = frame.copy()
         sel = mask > 0
         out[sel] = mosaic[sel]

@@ -152,6 +152,27 @@ def main() -> None:
                 openvr_native = OpenVRNativeSender(ip=config.openvr_native.ip,
                                                    port=config.openvr_native.port) \
                     if config.openvr_native.enabled else None
+                vr_overlay = None
+                if getattr(config, "vr_overlay", None) and config.vr_overlay.enabled:
+                    from mlbodytracking.output.vr_overlay import VROverlayPlugin
+                    vr_overlay = VROverlayPlugin(
+                        runtime=runtime,
+                        mode=config.vr_overlay.mode,
+                        width_m=config.vr_overlay.width_m,
+                        fps=config.vr_overlay.fps,
+                        alpha=config.vr_overlay.alpha,
+                        gaze_fade_deg=config.vr_overlay.gaze_fade_deg,
+                        pos_xyz=(config.vr_overlay.pos_x, config.vr_overlay.pos_y, config.vr_overlay.pos_z),
+                        rot_pyr=(config.vr_overlay.rot_pitch, config.vr_overlay.rot_yaw, config.vr_overlay.rot_roll),
+                    )
+                    vr_overlay.start()
+                virtual_cam = None
+                if getattr(config, "virtual_cam", None) and config.virtual_cam.enabled:
+                    from mlbodytracking.output.virtual_cam import VirtualCamOutput
+                    virtual_cam = VirtualCamOutput(
+                        fps=config.virtual_cam.fps,
+                        slot=config.virtual_cam.slot,
+                    )
 
                 filters = TrackerFilterSet(min_cutoff=config.filt.min_cutoff,
                                            beta=config.filt.beta,
@@ -185,6 +206,8 @@ def main() -> None:
                 runtime.update({"solver": solver, "sender": sender,
                                 "steamvr": steamvr, "slimevr": slimevr, "vmt": vmt,
                                 "openvr_native": openvr_native,
+                                "vr_overlay": vr_overlay,
+                                "virtual_cam": virtual_cam,
                                 "filters": filters, "pattern": pattern,
                                 "telemetry": telemetry,
                                 "motion_engine": motion_engine, "emitter": emitter})
@@ -244,7 +267,7 @@ def main() -> None:
 
                 pose_worker = PoseWorker(
                     source, estimator, frame_hook=frame_hook,
-                    want_draw=lambda: runtime.get("preview_clients", 0) > 0,
+                    want_draw=lambda: runtime.get("preview_clients", 0) > 0 or runtime.get("virtual_cam") is not None,
                     multi_hub=multi_hub, runtime=runtime)
                 log.info("pose: enabled, providers=%s",
                          getattr(estimator, "providers", None))
@@ -287,6 +310,10 @@ def main() -> None:
             runtime["vmt"].close()
         if runtime.get("openvr_native") is not None and hasattr(runtime["openvr_native"], "close"):
             runtime["openvr_native"].close()
+        if runtime.get("vr_overlay") is not None and hasattr(runtime["vr_overlay"], "close"):
+            runtime["vr_overlay"].close()
+        if runtime.get("virtual_cam") is not None and hasattr(runtime["virtual_cam"], "close"):
+            runtime["virtual_cam"].close()
         multi_hub.close()
         source.close()
 

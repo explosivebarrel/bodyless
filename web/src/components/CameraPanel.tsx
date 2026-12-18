@@ -10,6 +10,7 @@ import {
 import { toast } from "../toast";
 import { CameraPreview, MjpegImg } from "./CameraPreview";
 import { PhoneSettingsModal } from "./PhoneSettingsModal";
+import { PrivacyModal } from "./PrivacyModal";
 import { OutputsControls } from "./OutputsControls";
 import { Panel } from "./Panel";
 
@@ -64,6 +65,7 @@ export function CameraPanel({
   const [tiltBusy, setTiltBusy] = useState(false);
   const [multiBusy, setMultiBusy] = useState(false);
   const [showPhone, setShowPhone] = useState(false);
+  const [showPrivacyCfg, setShowPrivacyCfg] = useState(false);
   const [w, setW] = useState<string>("");
   const [h, setH] = useState<string>("");
   const [fovIn, setFovIn] = useState<string>("");
@@ -269,55 +271,115 @@ export function CameraPanel({
             >
               ⊞ Split View
             </button>
-            <select
-              value={status?.overlay?.privacy_mode ?? "off"}
-              disabled={busy}
-              onChange={(e) => {
-                const mode = e.target.value as "off" | "hide" | "skeleton" | "contours" | "posterize" | "body_mosaic";
-                setBusy(true);
-                api
-                  .setOverlay({ privacy_mode: mode })
-                  .then(() => toast(`Privacy: ${mode}`, "ok"))
-                  .catch((err) => toast(String(err), "error"))
-                  .finally(() => setBusy(false));
-              }}
-              title="Режим приватности/анонимизации для превью камер (не влияет на трекинг)"
-              style={{ height: 30, fontSize: 12, padding: "2px 8px" }}
+            {(() => {
+              const privMode = status?.overlay?.privacy_mode ?? "off";
+              const isOff = privMode === "off";
+              return (
+                <select
+                  value={privMode}
+                  disabled={busy}
+                  onChange={(e) => {
+                    const mode = e.target.value as "off" | "hide" | "skeleton" | "contours" | "posterize" | "body_mosaic";
+                    if (mode === "off" && privMode !== "off") {
+                      const ok = window.confirm(
+                        "ВНИМАНИЕ: Отключить Privacy?\nВ превью (и в Virtual Cam, если включена) пойдёт открытое видео с камеры!",
+                      );
+                      if (!ok) return;
+                    }
+                    setBusy(true);
+                    api
+                      .setOverlay({ privacy_mode: mode })
+                      .then(() => toast(`Privacy: ${mode}`, mode === "off" ? "error" : "ok"))
+                      .catch((err) => toast(String(err), "error"))
+                      .finally(() => setBusy(false));
+                  }}
+                  title="Режим приватности/анонимизации для превью камер (не влияет на трекинг)"
+                  style={{
+                    height: 30,
+                    fontSize: 12,
+                    padding: "2px 8px",
+                    ...(isOff
+                      ? {
+                          borderColor: "#ef4444",
+                          background: "rgba(239, 68, 68, 0.22)",
+                          color: "#fecaca",
+                          fontWeight: 600,
+                        }
+                      : {}),
+                  }}
+                >
+                  <option value="off" style={{ background: "#7f1d1d", color: "#fecaca" }}>
+                    ⚠ Privacy: OFF (RAW VIDEO)
+                  </option>
+                  <option value="hide">🙈 Hide Video</option>
+                  <option value="skeleton">🦴 Skeleton Only</option>
+                  <option value="contours">⚡ Contours</option>
+                  <option value="posterize">🎨 Posterize / Abstract</option>
+                  <option value="body_mosaic">🛡 Body Mosaic (Failsafe)</option>
+                </select>
+              );
+            })()}
+            <button
+              className="chip"
+              title="Настройки приватности (блюр только головы/лица, размер мозаики и т.д.)"
+              onClick={() => setShowPrivacyCfg(true)}
+              style={{ height: 30, padding: "0 10px" }}
             >
-              <option value="off">👁 Privacy: Off</option>
-              <option value="hide">🙈 Hide Video</option>
-              <option value="skeleton">🦴 Skeleton Only</option>
-              <option value="contours">⚡ Contours</option>
-              <option value="posterize">🎨 Posterize / Abstract</option>
-              <option value="body_mosaic">🛡 Body Mosaic (Failsafe)</option>
-            </select>
+              ⚙
+            </button>
             {(() => {
               const syncMode = status?.solve?.multicam_sync_mode ?? "sync";
               const isLatest = syncMode === "latest";
+              const triOn = status?.solve?.multicam_triangulate ?? true;
               return (
-                <button
-                  className={isLatest ? "chip on" : "chip"}
-                  disabled={busy}
-                  onClick={() => {
-                    const next = isLatest ? "sync" : "latest";
-                    setBusy(true);
-                    api
-                      .configMulticamSync({ mode: next })
-                      .then(() =>
-                        toast(
-                          next === "latest"
-                            ? "Pairing: Latest (без ожидания синхронизации)"
-                            : "Pairing: Sync (до 90 ms)",
-                          "ok",
-                        ),
-                      )
-                      .catch((e) => toast(String(e), "error"))
-                      .finally(() => setBusy(false));
-                  }}
-                  title="Стратегия спаривания кадров мультикамеры: Sync (строгое совпадение до 90 мс) или Latest (брать последний кадр без ожидания)"
-                >
-                  {isLatest ? "⚡ Pair: Latest" : "⏱ Pair: Sync (90ms)"}
-                </button>
+                <>
+                  <button
+                    className={triOn ? "chip on" : "chip"}
+                    disabled={busy}
+                    onClick={() => {
+                      const next = !triOn;
+                      setBusy(true);
+                      api
+                        .configMulticamSync({ triangulate: next })
+                        .then(() =>
+                          toast(
+                            next
+                              ? "2-Cam Triangulation: ON (максимальная точность)"
+                              : "1-Cam Low-Latency: инференс только на Cam #0 (калибровка Cam #1 сохранена)",
+                            "ok",
+                          ),
+                        )
+                        .catch((e) => toast(String(e), "error"))
+                        .finally(() => setBusy(false));
+                    }}
+                    title="Переключатель: 2-Cam Triangulation (точность) или 1-Cam Low-Latency (быстрее на ~2x без потери калибровки второй камеры)"
+                  >
+                    {triOn ? "📐 2-Cam Triangulate" : "⚡ 1-Cam Low-Latency"}
+                  </button>
+                  <button
+                    className={isLatest ? "chip on" : "chip"}
+                    disabled={busy || !triOn}
+                    onClick={() => {
+                      const next = isLatest ? "sync" : "latest";
+                      setBusy(true);
+                      api
+                        .configMulticamSync({ mode: next })
+                        .then(() =>
+                          toast(
+                            next === "latest"
+                              ? "Pairing: Latest (без ожидания синхронизации)"
+                              : "Pairing: Sync (до 90 ms)",
+                            "ok",
+                          ),
+                        )
+                        .catch((e) => toast(String(e), "error"))
+                        .finally(() => setBusy(false));
+                    }}
+                    title="Стратегия спаривания кадров мультикамеры: Sync (строгое совпадение до 90 мс) или Latest (брать последний кадр без ожидания)"
+                  >
+                    {isLatest ? "⚡ Pair: Latest" : "⏱ Pair: Sync (90ms)"}
+                  </button>
+                </>
               );
             })()}
           </>
@@ -913,6 +975,9 @@ export function CameraPanel({
 
       {showPhone && (
         <PhoneSettingsModal status={status} onClose={() => setShowPhone(false)} />
+      )}
+      {showPrivacyCfg && status?.overlay && (
+        <PrivacyModal overlay={status.overlay} onClose={() => setShowPrivacyCfg(false)} />
       )}
     </Panel>
   );
