@@ -78,6 +78,8 @@ def main() -> None:
                     from mlbodytracking.pose.instanthmr import \
                         InstantHMRDetector
                     estimator = InstantHMRDetector(
+                        model=config.pose.ihmr_model,
+                        engine=config.pose.detector_engine,
                         device=config.pose.device
                         if config.pose.device.startswith("cuda")
                         else "cuda:0",
