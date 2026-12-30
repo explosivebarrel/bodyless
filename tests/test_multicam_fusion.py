@@ -28,8 +28,8 @@ def test_undistort_k2_ignores_corrupted_coeffs():
 
 def test_scale_reproj_px():
     assert scale_reproj_px(28.0, 640, 480) == 28.0
-    assert scale_reproj_px(28.0, 1280, 720) == 42.0
-    assert scale_reproj_px(28.0, 1920, 1080) == 63.0
+    assert round(scale_reproj_px(28.0, 1280, 720), 2) == round(28.0 * (720 / 480) ** 0.5, 2)
+    assert round(scale_reproj_px(28.0, 1920, 1080), 2) == round(28.0 * (1080 / 480) ** 0.5, 2)
 
 
 def test_fuse_multiview_poses_averages_agreeing_views():
@@ -99,7 +99,8 @@ def test_fuse_multiview_poses_rejects_joint_outlier_and_blends_tri():
     assert stats["rejected_outliers"] == 1
     assert stats["tri_blended"] == 1
     np.testing.assert_allclose(fused[9], p0[9], atol=1e-6)
-    np.testing.assert_allclose(fused[10], [0.4, -0.3, 2.035], atol=1e-6)
+    # Without per-joint reproj error, adaptive weight uses conservative 0.5 * 0.35 = 0.175
+    np.testing.assert_allclose(fused[10], [0.4, -0.3, 2.0175], atol=1e-6)
 
 
 def test_fuse_multiview_poses_anchors_root_to_2d_triangulation():
@@ -134,3 +135,33 @@ def test_fuse_multiview_poses_anchors_root_to_2d_triangulation():
     np.testing.assert_allclose(fused[11], real_pose[11], atol=1e-6)
     np.testing.assert_allclose(fused[12], real_pose[12], atol=1e-6)
     np.testing.assert_allclose(fused[9], real_pose[9], atol=1e-6)
+
+
+def test_fuse_multiview_poses_adaptive_weight_and_ema_anchor():
+    from mlbodytracking.solve.triangulate import _reproj_weight
+
+    assert _reproj_weight(2.0, 0.55) == 0.55
+    assert _reproj_weight(12.0, 0.55) == 0.275
+    assert _reproj_weight(22.0, 0.55) == 0.0
+
+    # EMA anchor smoothly damps a sudden raw triangulated jump
+    p0 = np.zeros((17, 3), dtype=np.float64)
+    p0[11] = [-0.1, 0.0, 2.0]
+    p0[12] = [0.1, 0.0, 2.0]
+    tri = p0.copy()
+    tri[[11, 12]] += np.array([0.0, 0.0, 0.40])  # sudden +0.40m jump
+    tv = np.zeros(17, dtype=bool)
+    tv[[11, 12]] = True
+    fused, stats = fuse_multiview_poses(
+        p0,
+        [],
+        tri_pts=tri,
+        tri_valid=tv,
+        prev_anchor_shift=np.zeros(3),
+        anchor_ema=0.25,
+        anchor_max_step_m=0.12,
+        tri_blend=0.0,
+    )
+    # Only moves +0.10m (25% of 0.40m), not the full 0.40m snap!
+    np.testing.assert_allclose(stats["anchor_shift"], [0.0, 0.0, 0.10], atol=1e-6)
+    np.testing.assert_allclose(fused[11], [-0.1, 0.0, 2.10], atol=1e-6)

@@ -267,7 +267,10 @@ class PoseWorker:
                                 extra_3d_views,
                                 tri_pts=w_pts if tri_stats["triangulated"] >= 4 else None,
                                 tri_valid=valid if tri_stats["triangulated"] >= 4 else None,
+                                tri_reproj_px=tri_stats.get("joint_reproj_px"),
+                                prev_anchor_shift=getattr(self, "_tri_shift_ema", None),
                             )
+                            self._tri_shift_ema = fuse_stats.get("anchor_shift")
                             obs = replace(obs, world_pts=fused_pts)
                             stats["fused_views"] = fuse_stats["fused_views"]
                             stats["fusion_rejected_views"] = fuse_stats["rejected_views"]
