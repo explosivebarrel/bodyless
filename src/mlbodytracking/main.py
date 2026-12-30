@@ -21,9 +21,8 @@ log = logging.getLogger("mlbodytracking")
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO,
-                        format="%(asctime)s %(name)s: %(message)s",
-                        datefmt="%H:%M:%S")
+    from mlbodytracking.logging_setup import setup_logging
+    setup_logging()
     config = AppConfig.load()
     log.info("source: %s (camera index=%s %sx%s dshow=%s)",
              config.source.type, config.camera.index, config.camera.width,

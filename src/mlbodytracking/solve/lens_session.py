@@ -25,23 +25,12 @@ DEFAULT_BOARD_SPECS: tuple[tuple[int, int, float, float], ...] = (
     (5, 7, 35.0, 26.0),  # legacy A4 ChArUco
 )
 
-_CALIB_LOG_PATH = Path("logs/calib.log")
-_calib_logger = logging.getLogger("mlbodytracking.calib_file")
-if not _calib_logger.handlers:
-    _CALIB_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    _fh = logging.FileHandler(str(_CALIB_LOG_PATH), encoding="utf-8")
-    _fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-    _calib_logger.addHandler(_fh)
-    _calib_logger.setLevel(logging.INFO)
-    _calib_logger.propagate = False
+_calib_logger = logging.getLogger("mlbodytracking.calib")
 
 
 def log_calib(msg: str, *args: Any) -> None:
-    """Write a structured calibration diagnostic entry to logs/calib.log."""
-    try:
-        _calib_logger.info(msg, *args)
-    except Exception:
-        pass
+    """Write a structured calibration diagnostic entry to the central logger."""
+    _calib_logger.info(msg, *args)
 
 
 def _laplacian_sharpness(gray: np.ndarray) -> float:
