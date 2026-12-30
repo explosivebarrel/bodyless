@@ -2,6 +2,15 @@ import { CSSProperties, memo, useEffect, useRef, useState } from "react";
 import { MJPEG_URL } from "../api";
 
 const FPS_CAPS = ["0", "5", "10", "15", "30"];
+export const PREVIEW_RESOLUTIONS = [
+  "native",
+  "1080p",
+  "720p",
+  "480p",
+  "360p",
+  "144p",
+  "72p",
+] as const;
 
 const load = (key: string, fallback: string) =>
   localStorage.getItem(key) ?? fallback;
@@ -82,7 +91,7 @@ export const CameraPreview = memo(function CameraPreview({
   const [failed, setFailed] = useState(false);
   const [paused, setPaused] = useState(document.hidden);
   const [nonce, setNonce] = useState(0);
-  const [scale, setScale] = useState(() => load(`${storagePrefix}_scale`, "1"));
+  const [res, setRes] = useState(() => load(`${storagePrefix}_res`, "480p"));
   const [fps, setFps] = useState(() => load(`${storagePrefix}_fps`, "0"));
   const retryTimer = useRef<number | undefined>(undefined);
 
@@ -105,7 +114,7 @@ export const CameraPreview = memo(function CameraPreview({
 
   const pick = (key: string, v: string) => {
     localStorage.setItem(`${storagePrefix}_${key}`, v);
-    if (key === "scale") setScale(v);
+    if (key === "res") setRes(v);
     else setFps(v);
     setNonce((n) => n + 1); // reattach the stream with the new params
   };
@@ -119,18 +128,20 @@ export const CameraPreview = memo(function CameraPreview({
         <MjpegImg
           className="cam"
           alt="camera"
-          src={`${url}?scale=${scale}&fps=${fps}&ts=${nonce}`}
+          src={`${url}?res=${res}&fps=${fps}&ts=${nonce}`}
           onError={() => setFailed(true)}
           onLoad={() => setFailed(false)}
         />
       )}
       <div className="row">
         <span className="hint">preview</span>
-        <select value={scale} onChange={(e) => pick("scale", e.target.value)}
+        <select value={res} onChange={(e) => pick("res", e.target.value)}
                 title="preview resolution">
-          <option value="1">full</option>
-          <option value="0.5">½</option>
-          <option value="0.25">¼</option>
+          {PREVIEW_RESOLUTIONS.map((r) => (
+            <option key={r} value={r}>
+              {r}
+            </option>
+          ))}
         </select>
         <select value={fps} onChange={(e) => pick("fps", e.target.value)}
                 title="max preview fps">

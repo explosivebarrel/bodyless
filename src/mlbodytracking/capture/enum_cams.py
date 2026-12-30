@@ -180,7 +180,9 @@ def _format_to_fourcc(fmt: str) -> str:
     return _FORMAT_TO_FOURCC.get(key, key.upper())
 
 
-def list_camera_modes(index: int, name: str | None = None) -> list[dict[str, Any]]:
+def list_camera_modes(
+    index: int, name: str | None = None, dshow: bool = True
+) -> list[dict[str, Any]]:
     """Query supported (width, height, fps, formats, fourccs) modes for a capture device."""
     import re
     import shutil
@@ -198,7 +200,7 @@ def list_camera_modes(index: int, name: str | None = None) -> list[dict[str, Any
         if dev_name:
             dup_num = sum(1 for d in devs if d["index"] < index and d["name"] == dev_name)
 
-    cache_key = f"{index}:{dev_name or ''}"
+    cache_key = f"{index}:{dev_name or ''}:{'dshow' if dshow else 'msmf'}"
     if cache_key in _MODE_CACHE:
         return _MODE_CACHE[cache_key]
 
@@ -224,6 +226,21 @@ def list_camera_modes(index: int, name: str | None = None) -> list[dict[str, Any
                     modes_map.setdefault((w, h, fps), set()).add(fmt)
         except Exception:
             pass
+
+    if os.name == "nt" and not dshow:
+        # DirectShow often omits compressed MJPG 30fps modes that Windows MediaFoundation
+        # (CAP_MSMF) negotiates natively without locking the camera here.
+        seen_res = {w_h for (w_h, _) in [((k[0], k[1]), k[2]) for k in modes_map]}
+        base_res = [(1920, 1080), (1440, 1080), (1280, 960), (1280, 720), (640, 480), (640, 360)]
+        for rw, rh in base_res:
+            if not seen_res or (rw, rh) in seen_res or (rw, rh) == (1440, 1080):
+                # Replace low-fps uncompressed dshow-only caps with MSMF 30fps entries
+                for stale in [k for k in modes_map if k[0] == rw and k[1] == rh and k[2] < 30]:
+                    del modes_map[stale]
+                modes_map.setdefault((rw, rh, 30), set()).add("mjpeg")
+        if not modes_map:
+            for rw, rh in base_res:
+                modes_map[(rw, rh, 30)] = {"mjpeg"}
 
     if modes_map:
         out = [

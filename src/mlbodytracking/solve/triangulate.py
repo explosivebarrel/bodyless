@@ -14,7 +14,14 @@ from typing import Any
 import cv2
 import numpy as np
 
+from mlbodytracking.solve.cam_calib import is_sane_distortion
 from mlbodytracking.solve.geometry import focal_px
+
+
+def scale_reproj_px(base_px: float, w: int, h: int, ref_height: float = 480.0) -> float:
+    """Scale a pixel reprojection threshold proportionally to the frame height."""
+    scale = max(0.5, float(h) / max(1.0, ref_height))
+    return float(base_px) * scale
 
 
 def relative_extrinsics(
@@ -83,7 +90,7 @@ def _intersect_rays_midpoint(
 def _undistort_k2(
     k2: np.ndarray, w: int, h: int, fov_deg: float, dist: list[float] | np.ndarray | None
 ) -> np.ndarray:
-    if dist is None or len(dist) < 4:
+    if not is_sane_distortion(dist):
         return k2
     d = np.asarray(dist, dtype=np.float64).reshape(-1)
     if not np.any(d):
@@ -445,4 +452,139 @@ def refine_extrinsics_bundle(
         "before_px": round(before_px, 2),
         "after_px": round(after_px, 2),
         "pairs_used": len(uv0_list),
+    }
+
+
+def fuse_multiview_poses(
+    primary_w3d: np.ndarray,
+    extra_views: list[dict[str, Any]],
+    tri_pts: np.ndarray | None = None,
+    tri_valid: np.ndarray | None = None,
+    max_root_delta_m: float = 0.85,
+    max_joint_spread_m: float = 0.45,
+    tri_blend: float = 0.35,
+    tri_max_delta_m: float = 0.25,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Fuse metric 3D skeletons from multiple calibrated cameras in Camera 0 space.
+
+    Each item in ``extra_views`` must provide:
+      - ``w3d``: (N, 3) metric 3D keypoints in that camera's OpenCV frame
+      - ``R_to_0``: (3, 3) rotation from camera i to camera 0
+      - ``t_to_0``: (3,) translation from camera i to camera 0
+      - optional ``weight``: float (default 1.0)
+
+    Combines predictions robustly:
+      1. Transforms every view's 3D skeleton into Camera 0 coordinates.
+      2. Rejects any extra view whose pelvis center disagrees with Cam 0 by
+         more than ``max_root_delta_m`` (protects against bad extrinsics/skew).
+      3. Averages valid joints across agreeing views (rejecting outliers >
+         ``max_joint_spread_m`` from the median; falls back to Cam 0 if 2 views
+         strongly disagree).
+      4. Optionally blends confirmed 2D-triangulated joints (within
+         ``tri_max_delta_m`` of the fused 3D joint) with weight ``tri_blend``.
+    """
+    p0 = np.asarray(primary_w3d, dtype=np.float64)
+    n_j = len(p0)
+    fused = p0.copy()
+
+    def _valid_pt(pt: np.ndarray) -> bool:
+        return bool(np.all(np.isfinite(pt)) and np.linalg.norm(pt) > 1e-4)
+
+    def _hip_center(pts: np.ndarray) -> np.ndarray | None:
+        if len(pts) > 12 and _valid_pt(pts[11]) and _valid_pt(pts[12]):
+            return 0.5 * (pts[11] + pts[12])
+        return None
+
+    hip0 = _hip_center(p0)
+    accepted: list[tuple[np.ndarray, float]] = [(p0, 1.0)]
+    root_deltas: list[float] = []
+    rejected_views = 0
+
+    for v in extra_views:
+        w_i = v.get("w3d")
+        if w_i is None:
+            continue
+        w_arr = np.asarray(w_i, dtype=np.float64)
+        if w_arr.shape != p0.shape:
+            continue
+        R = np.asarray(v["R_to_0"], dtype=np.float64).reshape(3, 3)
+        t = np.asarray(v["t_to_0"], dtype=np.float64).reshape(3)
+        wt = max(0.05, float(v.get("weight", 1.0)))
+
+        # Only transform non-zero valid joints
+        nonzero = np.linalg.norm(w_arr, axis=1) > 1e-4
+        w_in_0 = np.zeros_like(w_arr)
+        if nonzero.any():
+            w_in_0[nonzero] = (w_arr[nonzero] @ R.T) + t
+
+        hip_i = _hip_center(w_in_0)
+        if hip0 is not None and hip_i is not None:
+            delta_m = float(np.linalg.norm(hip_i - hip0))
+            if not np.isfinite(delta_m) or delta_m > max_root_delta_m:
+                rejected_views += 1
+                continue
+            root_deltas.append(delta_m)
+
+        accepted.append((w_in_0, wt))
+
+    fused_joints = 0
+    rejected_outliers = 0
+    tri_blended = 0
+
+    if len(accepted) >= 2:
+        for j in range(n_j):
+            cands: list[tuple[np.ndarray, float]] = []
+            for pts, wt in accepted:
+                pt = pts[j]
+                if _valid_pt(pt):
+                    cands.append((pt, wt))
+            if len(cands) < 2:
+                continue
+
+            coords = np.stack([c[0] for c in cands], axis=0)
+            if len(cands) == 2:
+                spread = float(np.linalg.norm(coords[0] - coords[1]))
+                if spread > max_joint_spread_m:
+                    # Views contradict each other: keep Cam 0 rather than splitting the difference
+                    rejected_outliers += 1
+                    continue
+                ws = np.array([cands[0][1], cands[1][1]], dtype=np.float64)
+                fused[j] = (coords * ws[:, None]).sum(axis=0) / ws.sum()
+                fused_joints += 1
+            else:
+                med = np.median(coords, axis=0)
+                dists = np.linalg.norm(coords - med, axis=1)
+                keep = dists <= max_joint_spread_m
+                if not keep.any():
+                    rejected_outliers += 1
+                    continue
+                rejected_outliers += int((~keep).sum())
+                ws = np.array([c[1] for c in cands], dtype=np.float64)[keep]
+                fused[j] = (coords[keep] * ws[:, None]).sum(axis=0) / ws.sum()
+                fused_joints += 1
+
+    # Softly blend 2D-triangulated points that agree with the 3D-fused pose
+    if tri_pts is not None and tri_valid is not None and tri_blend > 0.0:
+        tp = np.asarray(tri_pts, dtype=np.float64)
+        tv = np.asarray(tri_valid, dtype=bool)
+        n_t = min(n_j, len(tp), len(tv))
+        alpha = float(np.clip(tri_blend, 0.0, 1.0))
+        for j in range(n_t):
+            if not tv[j] or not _valid_pt(tp[j]):
+                continue
+            if _valid_pt(fused[j]):
+                if float(np.linalg.norm(tp[j] - fused[j])) <= tri_max_delta_m:
+                    fused[j] = (1.0 - alpha) * fused[j] + alpha * tp[j]
+                    tri_blended += 1
+            else:
+                fused[j] = tp[j]
+                tri_blended += 1
+
+    return fused, {
+        "fused_views": len(accepted),
+        "rejected_views": rejected_views,
+        "fused_joints": fused_joints,
+        "rejected_outliers": rejected_outliers,
+        "tri_blended": tri_blended,
+        "root_delta_m": round(float(np.mean(root_deltas)), 3) if root_deltas else None,
     }

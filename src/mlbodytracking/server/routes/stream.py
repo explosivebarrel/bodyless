@@ -11,6 +11,47 @@ from mlbodytracking.server.status import build_status_payload
 
 router = APIRouter()
 
+_PREVIEW_HEIGHTS = {
+    "native": 0,
+    "full": 0,
+    "0": 0,
+    "1080p": 1080,
+    "720p": 720,
+    "480p": 480,
+    "360p": 360,
+    "144p": 144,
+    "72p": 72,
+}
+
+
+def _parse_preview_height(res_param: str | None) -> int | None:
+    if res_param is None:
+        return None
+    key = res_param.strip().lower()
+    if key in _PREVIEW_HEIGHTS:
+        return _PREVIEW_HEIGHTS[key]
+    if key.endswith("p"):
+        key = key[:-1]
+    try:
+        return max(0, int(key))
+    except ValueError:
+        return None
+
+
+def _resize_preview(frame, target_h: int | None, scale: float):
+    if target_h is not None:
+        if target_h <= 0:
+            return frame
+        h, w = frame.shape[:2]
+        if target_h >= h:
+            return frame
+        new_w = max(2, int(round(w * (target_h / h))))
+        return cv2.resize(frame, (new_w, target_h), interpolation=cv2.INTER_AREA)
+    if scale != 1.0:
+        h, w = frame.shape[:2]
+        return cv2.resize(frame, (max(1, int(w * scale)), max(1, int(h * scale))))
+    return frame
+
 
 @router.get("/api/status")
 async def status(request: Request):
@@ -38,6 +79,7 @@ async def video_mjpeg(request: Request):
     fps — max encode rate (0 = every new frame). Frames are deduplicated:
     a stalled camera produces no re-encoded copies anymore. The client
     count gates skeleton drawing in the pose worker (draw-on-demand)."""
+    res = _parse_preview_height(request.query_params.get("res"))
     scale = float(request.query_params.get("scale", "1"))
     fps = float(request.query_params.get("fps", "0"))
     min_interval = 1.0 / fps if fps > 0 else 0.0
@@ -57,28 +99,24 @@ async def video_mjpeg(request: Request):
                 ts = camera.meta()[1]
                 fresh = ts is not None and ts != last_ts
                 if not fresh or (time.monotonic() - last_sent) < min_interval:
-                    time.sleep(0.02)
+                    time.sleep(0.005)
                     continue
                 if pose_worker is not None:
                     frame = pose_worker.annotated()
                 else:
                     frame, _ = camera.latest()
                 if frame is None:
-                    time.sleep(0.02)
+                    time.sleep(0.005)
                     continue
                 last_ts = ts
                 last_sent = time.monotonic()
-                if scale != 1.0:
-                    h, w = frame.shape[:2]
-                    frame = cv2.resize(frame, (max(1, int(w * scale)),
-                                               max(1, int(h * scale))))
+                frame = _resize_preview(frame, res, scale)
                 ok, buf = cv2.imencode(".jpg", frame,
                                        [cv2.IMWRITE_JPEG_QUALITY, 80])
                 if ok:
                     yield (b"--frame\r\n"
                            b"Content-Type: image/jpeg\r\n\r\n"
                            + buf.tobytes() + b"\r\n")
-                time.sleep(0.02)
         finally:
             runtime["preview_clients"] = runtime.get("preview_clients", 0) - 1
 
@@ -88,6 +126,7 @@ async def video_mjpeg(request: Request):
 @router.get("/video_cam/{slot}.mjpeg")
 async def video_cam_slot_mjpeg(slot: int, request: Request):
     """MJPEG preview for any camera slot (0 = primary raw, 1..N = secondary/extra)."""
+    res = _parse_preview_height(request.query_params.get("res"))
     scale = float(request.query_params.get("scale", "0.5"))
     fps = float(request.query_params.get("fps", "10"))
     min_interval = 1.0 / fps if fps > 0 else 0.0
@@ -112,7 +151,7 @@ async def video_cam_slot_mjpeg(slot: int, request: Request):
                     continue
                 frame, ts = src.latest()
                 if frame is None or ts == last_ts or (time.monotonic() - last_sent) < min_interval:
-                    time.sleep(0.03)
+                    time.sleep(0.005)
                     continue
                 if slot >= 1 and pose_worker is not None and hasattr(pose_worker, "annotated_slot"):
                     ann = pose_worker.annotated_slot(slot)
@@ -120,15 +159,12 @@ async def video_cam_slot_mjpeg(slot: int, request: Request):
                         frame = ann
                 last_ts = ts
                 last_sent = time.monotonic()
-                if scale != 1.0:
-                    h, w = frame.shape[:2]
-                    frame = cv2.resize(frame, (max(1, int(w * scale)), max(1, int(h * scale))))
+                frame = _resize_preview(frame, res, scale)
                 ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
                 if ok:
                     yield (b"--frame\r\n"
                            b"Content-Type: image/jpeg\r\n\r\n"
                            + buf.tobytes() + b"\r\n")
-                time.sleep(0.02)
         finally:
             if runtime is not None:
                 runtime["preview_clients"] = max(0, runtime.get("preview_clients", 0) - 1)
@@ -139,6 +175,7 @@ async def video_cam_slot_mjpeg(slot: int, request: Request):
 @router.get("/video_secondary.mjpeg")
 async def video_secondary_mjpeg(request: Request):
     """MJPEG preview for the optional secondary camera."""
+    res = _parse_preview_height(request.query_params.get("res"))
     scale = float(request.query_params.get("scale", "0.5"))
     fps = float(request.query_params.get("fps", "10"))
     min_interval = 1.0 / fps if fps > 0 else 0.0
@@ -158,19 +195,16 @@ async def video_secondary_mjpeg(request: Request):
                 continue
             frame, ts = sec.latest()
             if frame is None or ts == last_ts or (time.monotonic() - last_sent) < min_interval:
-                time.sleep(0.03)
+                time.sleep(0.005)
                 continue
             last_ts = ts
             last_sent = time.monotonic()
-            if scale != 1.0:
-                h, w = frame.shape[:2]
-                frame = cv2.resize(frame, (max(1, int(w * scale)), max(1, int(h * scale))))
+            frame = _resize_preview(frame, res, scale)
             ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
             if ok:
                 yield (b"--frame\r\n"
                        b"Content-Type: image/jpeg\r\n\r\n"
                        + buf.tobytes() + b"\r\n")
-            time.sleep(0.02)
 
     return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
 

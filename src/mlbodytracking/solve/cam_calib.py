@@ -18,6 +18,20 @@ import numpy as np
 from mlbodytracking.solve.geometry import focal_px
 
 
+def is_sane_distortion(dist: list[float] | np.ndarray | None) -> bool:
+    """Reject physically exploded Brown-Conrady polynomial distortion fits (e.g. k3=-373)."""
+    if dist is None or len(dist) < 4:
+        return False
+    d = np.asarray(dist, dtype=np.float64).reshape(-1)
+    if not np.all(np.isfinite(d)):
+        return False
+    k1, k2, p1, p2 = float(d[0]), float(d[1]), float(d[2]), float(d[3])
+    k3 = float(d[4]) if len(d) >= 5 else 0.0
+    if abs(k1) > 0.8 or abs(k2) > 2.0 or abs(p1) > 0.1 or abs(p2) > 0.1 or abs(k3) > 5.0:
+        return False
+    return True
+
+
 def up_vec_to_pitch_roll(ux: float, uy: float, uz: float) -> tuple[float, float]:
     """Convert world-UP unit vector (ux, uy, uz) in OpenCV camera frame (X right, Y down, Z fwd)
     into (camera_pitch_deg, camera_roll_deg) matching geometry.world_to_pixel.
@@ -408,10 +422,17 @@ def calibrate_multiview_aruco(
 
     # Camera 0 center in ref_id marker space: C0 = -R_c02m @ t0
     cam0_pos_m = -(R_c02m @ t0)
+    dist0 = (
+        np.asarray(dist0_raw, dtype=np.float64).reshape(-1)
+        if is_sane_distortion(dist0_raw)
+        else None
+    )
     for mid in seen0:
         if mid == ref_id:
             continue
-        pts_px = m0[mid]
+        pts_px = m0[mid].astype(np.float64)
+        if dist0 is not None:
+            pts_px = cv2.undistortPoints(pts_px.reshape(-1, 1, 2), K0, dist0, P=K0).reshape(-1, 2)
         pts_3d = np.zeros((4, 3), dtype=np.float64)
         valid_proj = True
         for ci in range(4):
@@ -854,7 +875,14 @@ def calibrate_lens_from_samples(
     v_obj = [o for o, _ in valid]
     v_img = [i for _, i in valid]
 
-    flags = cv2.CALIB_FIX_ASPECT_RATIO
+    # Fix aspect ratio, principal point, k3, and tangential distortion to prevent
+    # polynomial overfitting (e.g. k2=+59, k3=-373) on consumer webcams.
+    flags = (
+        cv2.CALIB_FIX_ASPECT_RATIO
+        | cv2.CALIB_FIX_PRINCIPAL_POINT
+        | cv2.CALIB_ZERO_TANGENT_DIST
+        | cv2.CALIB_FIX_K3
+    )
     try:
         rms, K, dist, _, _ = cv2.calibrateCamera(
             v_obj,
@@ -884,6 +912,12 @@ def calibrate_lens_from_samples(
     cy = float(K[1, 2])
     fov_deg = round(float(fov_from_focal(int(frame_w), int(frame_h), fx)), 1)
     dist_list = [round(float(v), 6) for v in dist.ravel()[:5]]
+    if not (30.0 <= fov_deg <= 140.0):
+        return {"error": f"implausible calibrated FOV ({fov_deg} deg); capture more tilted board views"}
+    if not is_sane_distortion(dist_list):
+        return {
+            "error": f"unstable distortion fit {dist_list}; capture more evenly spread board angles across the frame"
+        }
     return {
         "fov_deg": fov_deg,
         "fx": round(fx, 2),

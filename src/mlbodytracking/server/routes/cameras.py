@@ -161,6 +161,9 @@ async def config_cameras(request: Request):
         if "index" in body and int(body["index"]) != cfg_app.camera.index:
             cfg_app.camera.index = int(body["index"])
             need_switch = True
+        if "dshow" in body and bool(body["dshow"]) != bool(getattr(cfg_app.camera, "dshow", True)):
+            cfg_app.camera.dshow = bool(body["dshow"])
+            need_switch = True
         if "fourcc" in body and str(body["fourcc"]) != getattr(cfg_app.camera, "fourcc", "MJPG"):
             cfg_app.camera.fourcc = str(body["fourcc"])
             if not need_switch and getattr(camera, "kind", "opencv") == "opencv" and hasattr(camera, "apply_capture_settings"):
@@ -239,7 +242,7 @@ async def config_cameras(request: Request):
               "rotate_deg", "autofocus", "focus", "zoom", "manual_exposure", "exposure",
               "gain", "fourcc", "fps", "fov_deg", "height_m", "pitch_deg", "roll_deg"):
         if k in body:
-            if k in ("index", "enabled"):
+            if k in ("index", "enabled", "dshow"):
                 switch_new = True
             elif k in ("width", "height", "fps", "fourcc"):
                 reopen_same = True

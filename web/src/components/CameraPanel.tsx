@@ -8,7 +8,7 @@ import {
   type Status,
 } from "../api";
 import { toast } from "../toast";
-import { CameraPreview, MjpegImg } from "./CameraPreview";
+import { CameraPreview, MjpegImg, PREVIEW_RESOLUTIONS } from "./CameraPreview";
 import { PhoneSettingsModal } from "./PhoneSettingsModal";
 import { PrivacyModal } from "./PrivacyModal";
 import { OutputsControls } from "./OutputsControls";
@@ -70,7 +70,7 @@ export function CameraPanel({
   const [h, setH] = useState<string>("");
   const [fovIn, setFovIn] = useState<string>("");
   const [zoomIn, setZoomIn] = useState<string>("");
-  const [splitScale, setSplitScale] = useState<string>(() => localStorage.getItem("preview_scale") ?? "0.5");
+  const [splitRes, setSplitRes] = useState<string>(() => localStorage.getItem("preview_res") ?? "480p");
   const [splitFps, setSplitFps] = useState<string>(() => localStorage.getItem("preview_fps") ?? "10");
   const [splitNonce, setSplitNonce] = useState<number>(0);
 
@@ -104,11 +104,11 @@ export function CameraPanel({
     }
     const dev = devices.find((d) => d.index === currentSlot.index);
     let cancelled = false;
-    api.cameraModes(currentSlot.index, dev?.name)
+    api.cameraModes(currentSlot.index, dev?.name, currentSlot.dshow)
       .then((r) => { if (!cancelled) setModes(r.modes ?? []); })
       .catch(() => { if (!cancelled) setModes([]); });
     return () => { cancelled = true; };
-  }, [currentSlot?.index, activeType, devices]);
+  }, [currentSlot?.index, currentSlot?.dshow, activeType, devices]);
 
   const deviceLabel = (idx: number) => {
     const found = devices.find((d) => d.index === idx);
@@ -636,6 +636,24 @@ export function CameraPanel({
                   <input value={h} onChange={(e) => setH(e.target.value)} placeholder="720" />
                 </div>
                 <div className="md3-field">
+                  <span className="md3-label">backend</span>
+                  <select
+                    value={currentSlot.dshow === false ? "msmf" : "dshow"}
+                    onChange={(e) => {
+                      const useDshow = e.target.value === "dshow";
+                      void updateSlot(
+                        slotId,
+                        { dshow: useDshow },
+                        `Cam #${slotId} backend → ${useDshow ? "DSHOW" : "MSMF"}`,
+                      );
+                    }}
+                    title="Бэкенд захвата Windows: MSMF (1080p/720p @ 30fps, буфер ~2–3 кадра) или DSHOW (на 480p мин. буфер ~1 кадр)"
+                  >
+                    <option value="msmf">MSMF (1080p/720p 30fps)</option>
+                    <option value="dshow">DSHOW (480p min buffer)</option>
+                  </select>
+                </div>
+                <div className="md3-field">
                   <span className="md3-label">stream format</span>
                   <select
                     value={currentSlot.fourcc ?? "MJPG"}
@@ -863,8 +881,8 @@ export function CameraPanel({
                   <MjpegImg
                     src={
                       s.slot === 0
-                        ? `/video.mjpeg?scale=${splitScale}&fps=${splitFps}&ts=${splitNonce}`
-                        : `/video_cam/${s.slot}.mjpeg?scale=${splitScale}&fps=${splitFps}&ts=${splitNonce}`
+                        ? `/video.mjpeg?res=${splitRes}&fps=${splitFps}&ts=${splitNonce}`
+                        : `/video_cam/${s.slot}.mjpeg?res=${splitRes}&fps=${splitFps}&ts=${splitNonce}`
                     }
                     alt={`cam ${s.slot}`}
                     style={{ width: "100%", borderRadius: 3, display: "block" }}
@@ -880,17 +898,19 @@ export function CameraPanel({
           <div className="row">
             <span className="hint">preview</span>
             <select
-              value={splitScale}
+              value={splitRes}
               onChange={(e) => {
-                localStorage.setItem("preview_scale", e.target.value);
-                setSplitScale(e.target.value);
+                localStorage.setItem("preview_res", e.target.value);
+                setSplitRes(e.target.value);
                 setSplitNonce((n) => n + 1);
               }}
               title="preview resolution"
             >
-              <option value="1">full</option>
-              <option value="0.5">½</option>
-              <option value="0.25">¼</option>
+              {PREVIEW_RESOLUTIONS.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
             </select>
             <select
               value={splitFps}

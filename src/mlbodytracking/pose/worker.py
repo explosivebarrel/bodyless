@@ -242,11 +242,38 @@ class PoseWorker:
                                         ki.copy(),
                                         raw_i.scores.copy() if raw_i.scores is not None else None,
                                     ))
-                        from mlbodytracking.solve.triangulate import triangulate_multiview
+                        from mlbodytracking.solve.triangulate import (
+                            fuse_multiview_poses,
+                            scale_reproj_px,
+                            triangulate_multiview,
+                        )
                         cfg_app = self.runtime.get("config") if self.runtime is not None else None
-                        reproj_thr = float(getattr(getattr(cfg_app, "solve", None), "reproj_max_px", 28.0))
+                        base_reproj = float(getattr(getattr(cfg_app, "solve", None), "reproj_max_px", 28.0))
+                        reproj_thr = scale_reproj_px(base_reproj, w0, h0)
                         w_pts, valid, tri_stats = triangulate_multiview(views, max_reproj_px=reproj_thr)
-                        if tri_stats["triangulated"] >= 8:
+                        extra_3d_views = [
+                            {
+                                "w3d": raw_i.world_pts,
+                                "R_to_0": ext_map[s][0],
+                                "t_to_0": ext_map[s][1],
+                            }
+                            for s, raw_i in sorted(raw_synced.items())
+                            if s in ext_map and raw_i.world_pts is not None
+                        ]
+                        if obs.world_pts is not None and extra_3d_views:
+                            fused_pts, fuse_stats = fuse_multiview_poses(
+                                obs.world_pts,
+                                extra_3d_views,
+                                tri_pts=w_pts if tri_stats["triangulated"] >= 4 else None,
+                                tri_valid=valid if tri_stats["triangulated"] >= 4 else None,
+                            )
+                            obs = replace(obs, world_pts=fused_pts)
+                            stats["fused_views"] = fuse_stats["fused_views"]
+                            stats["fused_joints"] = fuse_stats["fused_joints"]
+                            stats["fusion_outliers"] = fuse_stats["rejected_outliers"]
+                            if fuse_stats["root_delta_m"] is not None:
+                                stats["root_delta_m"] = fuse_stats["root_delta_m"]
+                        elif tri_stats["triangulated"] >= 8:
                             if obs.world_pts is not None and len(obs.world_pts) == len(w_pts) and valid.any():
                                 delta = np.median(w_pts[valid] - obs.world_pts[valid], axis=0)
                                 merged = obs.world_pts.copy() + delta

@@ -303,6 +303,7 @@ export interface CameraSlotStatus {
   exposure?: number;
   gain?: number;
   fourcc?: string;
+  dshow?: boolean;
   mirror_input: boolean;
   fov_deg: number;
   pitch_deg: number;
@@ -736,8 +737,12 @@ export const api = {
   reloadConfig: () => post<Record<string, unknown>>("/api/config/reload"),
   anthroMeasure: () => post<{ measuring: boolean; frames_needed: number }>("/api/anthro/measure"),
   sourceDevices: () => get<{ devices: CaptureDevice[] }>("/api/source/devices"),
-  cameraModes: (index: number, name?: string) =>
-    get<{ modes: CameraMode[] }>(`/api/camera/modes?index=${index}${name ? `&name=${encodeURIComponent(name)}` : ""}`),
+  cameraModes: (index: number, name?: string, dshow?: boolean) =>
+    get<{ modes: CameraMode[] }>(
+      `/api/camera/modes?index=${index}${name ? `&name=${encodeURIComponent(name)}` : ""}${
+        dshow != null ? `&dshow=${dshow ? "true" : "false"}` : ""
+      }`
+    ),
   sourceSwitch: (patch: Partial<SourceConfigState> & { camera_index?: number }) =>
     postJson<{ current: string; info: SourceInfo }>("/api/source/switch", patch),
   configCameras: (body: Record<string, unknown>) =>

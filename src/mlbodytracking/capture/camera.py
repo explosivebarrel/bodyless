@@ -48,7 +48,11 @@ class Camera:
         self.gain = float(gain)
         self.fourcc = (fourcc or "").strip().upper()
         self.target_fps = int(target_fps) if target_fps else 0
-        self._backend = cv2.CAP_DSHOW if (dshow and os.name == "nt") else cv2.CAP_ANY
+        self._backend = (
+            (cv2.CAP_DSHOW if dshow else cv2.CAP_MSMF)
+            if os.name == "nt"
+            else cv2.CAP_ANY
+        )
         self._reconnect_s = reconnect_s
         self._reopen = False
         self._actual: tuple[int, int] | None = None   # actual delivered frame size
@@ -88,7 +92,7 @@ class Camera:
                 pass
         if self.target_fps > 0:
             cap.set(cv2.CAP_PROP_FPS, self.target_fps)
-        if self._backend == cv2.CAP_DSHOW:
+        if self._backend in (cv2.CAP_DSHOW, cv2.CAP_MSMF):
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         try:
             cap.set(cv2.CAP_PROP_AUTOFOCUS, 1.0 if self.autofocus else 0.0)
