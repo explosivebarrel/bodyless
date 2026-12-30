@@ -214,6 +214,7 @@ export const TelemetryPanel = memo(function TelemetryPanel({
     ["det (2D person box)", timing?.det_ms],
     ["pose (regressor NN)", timing?.pose_ms],
     ["infer (model total)", timing?.infer_ms],
+    ["fusion (triang + 3D fuse)", timing?.fusion_ms],
     ["solve (skeleton & rig)", timing?.solve_ms],
     ["filter (OneEuro)", timing?.filt_ms],
     ["pred (motion predict)", timing?.pred_ms],
@@ -228,48 +229,7 @@ export const TelemetryPanel = memo(function TelemetryPanel({
   ];
   return (
     <Panel title="Telemetry" collapsible={collapsible} defaultOpen={defaultOpen}>
-      <TelemetryCharts records={records} cameras={cameras} />
-      {pose && (pose.fused_views != null || pose.triangulated != null) && (
-        <>
-          <div className="sep" />
-          <div className="section-title">3d pose fusion &amp; multicam</div>
-          <div className="calib-metrics" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(115px, 1fr))", marginBottom: 8 }}>
-            <div className="calib-metric">
-              <span>Fused views</span>
-              <strong style={{ color: (pose.fused_views ?? 0) >= 2 ? "#4ade80" : "#facc15" }}>
-                {pose.fused_views ?? "—"}{(pose.fusion_rejected_views ?? 0) > 0 ? ` (-${pose.fusion_rejected_views})` : ""}
-              </strong>
-            </div>
-            <div className="calib-metric">
-              <span>Fused joints</span>
-              <strong>{pose.fused_joints ?? "—"}</strong>
-            </div>
-            <div className="calib-metric">
-              <span>Outliers dropped</span>
-              <strong style={{ color: (pose.fusion_outliers ?? 0) > 0 ? "#fb923c" : undefined }}>
-                {pose.fusion_outliers ?? 0}
-              </strong>
-            </div>
-            <div className="calib-metric">
-              <span>Root Δ (cam1↔0)</span>
-              <strong style={{ color: pose.root_delta_m != null ? (pose.root_delta_m <= 0.25 ? "#4ade80" : pose.root_delta_m <= 0.55 ? "#facc15" : "#fb923c") : undefined }}>
-                {pose.root_delta_m != null ? `${pose.root_delta_m.toFixed(2)} m` : "—"}
-              </strong>
-            </div>
-            <div className="calib-metric">
-              <span>2D triang / blend</span>
-              <strong>{pose.triangulated ?? "—"} / {pose.tri_blended ?? 0}</strong>
-            </div>
-            <div className="calib-metric">
-              <span>Reproj / skew</span>
-              <strong>
-                {pose.reproj_px != null ? `${pose.reproj_px} px` : "—"}
-                {pose.cam_skew_ms != null ? ` · ${Math.round(pose.cam_skew_ms)} ms` : ""}
-              </strong>
-            </div>
-          </div>
-        </>
-      )}
+      <TelemetryCharts records={records} cameras={cameras} pose={pose} />
       <div className="sep" />
       <div className="section-title">stage timings (p1 / p50 / p90 / p99 ms)</div>
       <div className="timings-table">

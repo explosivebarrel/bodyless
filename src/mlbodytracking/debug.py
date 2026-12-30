@@ -60,6 +60,7 @@ class Telemetry:
         return items
 
     def percentiles(self, keys=("queue_ms", "det_ms", "pose_ms", "infer_ms",
+                                "fusion_ms",
                                 "solve_ms", "filt_ms", "pred_ms", "interp_ms",
                                 "draw_ms", "osc_ms", "slimevr_ms", "steamvr_ms",
                                 "vmt_ms", "openvr_native_ms", "e2e_ms")) -> dict[str, dict]:

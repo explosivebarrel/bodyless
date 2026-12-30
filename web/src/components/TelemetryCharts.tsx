@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, useMemo } from "react";
-import type { CameraSlotStatus, TelemetryRecord } from "../api";
+import type { CameraSlotStatus, PoseStatus, TelemetryRecord } from "../api";
 
 interface TelemetryChartsProps {
   records: TelemetryRecord[];
   cameras?: CameraSlotStatus[] | null;
+  pose?: PoseStatus | null;
 }
 
 type ChartMode = "latency" | "motion";
 
-export function TelemetryCharts({ records, cameras }: TelemetryChartsProps) {
+export function TelemetryCharts({ records, cameras, pose }: TelemetryChartsProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -489,7 +490,17 @@ export function TelemetryCharts({ records, cameras }: TelemetryChartsProps) {
               <span className="legend-item"><i style={{ background: "#34d399" }} /> Solve</span>
             </>
           ) : (
-            <span className="legend-item"><i style={{ background: "#38bdf8" }} /> Hip Depth Z (m)</span>
+            <>
+              <span className="legend-item"><i style={{ background: "#38bdf8" }} /> Hip Depth Z (m)</span>
+              {pose?.fused_views != null && (
+                <span className="legend-item" style={{ marginLeft: 8, color: pose.fused_views >= 2 ? "#4ade80" : "#facc15" }}>
+                  fuse {pose.fused_views}v{(pose.fusion_rejected_views ?? 0) > 0 ? `(-${pose.fusion_rejected_views})` : ""} · {pose.fused_joints ?? 0}j · out:{pose.fusion_outliers ?? 0}
+                  {pose.root_delta_m != null ? ` · Δ${pose.root_delta_m.toFixed(2)}m` : ""}
+                  {pose.triangulated != null ? ` · 2D:${pose.triangulated}/${pose.tri_blended ?? 0}` : ""}
+                  {pose.reproj_px != null ? ` · ${pose.reproj_px}px` : ""}
+                </span>
+              )}
+            </>
           )}
         </div>
 

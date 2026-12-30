@@ -247,6 +247,7 @@ class PoseWorker:
                             scale_reproj_px,
                             triangulate_multiview,
                         )
+                        t_fuse = time.perf_counter()
                         cfg_app = self.runtime.get("config") if self.runtime is not None else None
                         base_reproj = float(getattr(getattr(cfg_app, "solve", None), "reproj_max_px", 28.0))
                         reproj_thr = scale_reproj_px(base_reproj, w0, h0)
@@ -282,6 +283,7 @@ class PoseWorker:
                                 merged[valid] = w_pts[valid]
                                 w_pts = merged
                             obs = replace(obs, world_pts=w_pts)
+                        stats["fusion_ms"] = round((time.perf_counter() - t_fuse) * 1000.0, 2)
                         stats["triangulated"] = tri_stats["triangulated"]
                         stats["reproj_px"] = tri_stats["mean_reproj_px"]
                         if skews:
