@@ -519,11 +519,18 @@ def fuse_multiview_poses(
 
         hip_i = _hip_center(w_in_0)
         if hip0 is not None and hip_i is not None:
-            delta_m = float(np.linalg.norm(hip_i - hip0))
-            if not np.isfinite(delta_m) or delta_m > max_root_delta_m:
+            delta_vec = hip_i - hip0
+            delta_m = float(np.linalg.norm(delta_vec))
+            if not np.isfinite(delta_m):
                 rejected_views += 1
                 continue
             root_deltas.append(delta_m)
+            # If monocular depth/root differs strongly (> max_root_delta_m), align the
+            # extra camera's pelvis to Cam 0 so we still fuse accurate local limb angles
+            # without pulling the global root halfway to a biased depth estimate.
+            if delta_m > max_root_delta_m:
+                w_in_0[nonzero] -= delta_vec
+                rejected_views += 1
 
         accepted.append((w_in_0, wt))
 

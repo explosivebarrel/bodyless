@@ -52,19 +52,23 @@ def test_fuse_multiview_poses_averages_agreeing_views():
     np.testing.assert_allclose(fused[9], [-0.35, -0.3, 2.0], atol=1e-6)
 
 
-def test_fuse_multiview_poses_rejects_bad_extrinsics_view():
+def test_fuse_multiview_poses_root_aligns_large_depth_delta():
     p0 = np.zeros((17, 3), dtype=np.float64)
     p0[11] = [-0.1, 0.0, 2.0]
     p0[12] = [0.1, 0.0, 2.0]
+    p0[9] = [-0.4, -0.3, 2.0]
 
-    p1_bad = p0 + np.array([2.5, 0.0, 0.0])  # way off (> 0.85m root delta)
+    # View 1 has the exact same local pose, but pelvis shifted by +2.5m (> 0.85m root delta)
+    p1_shifted = p0 + np.array([2.5, 0.0, 0.0])
+    p1_shifted[9] = p0[9] + np.array([2.5, 0.0, -0.1])  # slight local arm difference
     fused, stats = fuse_multiview_poses(
         p0,
-        [{"w3d": p1_bad, "R_to_0": np.eye(3), "t_to_0": np.zeros(3)}],
+        [{"w3d": p1_shifted, "R_to_0": np.eye(3), "t_to_0": np.zeros(3)}],
     )
-    assert stats["fused_views"] == 1
-    assert stats["rejected_views"] == 1
-    np.testing.assert_array_equal(fused, p0)
+    assert stats["fused_views"] == 2
+    assert stats["rejected_views"] == 1  # flagged as root-aligned due to large delta
+    np.testing.assert_allclose(fused[11], p0[11], atol=1e-6)
+    np.testing.assert_allclose(fused[9], [-0.4, -0.3, 1.95], atol=1e-6)
 
 
 def test_fuse_multiview_poses_rejects_joint_outlier_and_blends_tri():
