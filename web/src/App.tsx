@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CameraPanel } from "./components/CameraPanel";
 import { IsoView } from "./components/IsoView";
 import { CalibrationPanel } from "./components/CalibrationPanel";
+import { CalibrationStudio } from "./components/CalibrationStudio";
 import { AnthroPanel } from "./components/AnthroPanel";
 import { RigPanel } from "./components/RigPanel";
 import { DebugPanel, TelemetryPanel } from "./components/DebugPanel";
@@ -10,17 +11,55 @@ import { FilteringPanel } from "./components/FilteringPanel";
 import { ModelPanel } from "./components/ModelPanel";
 import { VrMenuPanel } from "./components/VrMenuPanel";
 import { OverlayModal } from "./components/OverlayModal";
+import { StudioSidebar, type StudioRoute } from "./components/StudioSidebar";
+import { RightLiveDock } from "./components/RightLiveDock";
 import { Toasts } from "./components/Toasts";
 import { Panel } from "./components/Panel";
 import { api } from "./api";
 import { toast } from "./toast";
 import { useStatusSocket } from "./hooks";
-import { WS_STATUS_URL } from "./api";
 import type {
   Status, TelemetryRecord, TelemetryState, ResolutionState,
 } from "./api";
 
 const TEL_BUFFER_MAX = 7400;
+const VALID_ROUTES: readonly StudioRoute[] = [
+  "live", "cameras", "calibration", "engine", "rig", "vr", "debug",
+];
+
+function parseHashRoute(): StudioRoute {
+  const raw = window.location.hash.replace(/^#\/?/, "").trim().toLowerCase();
+  if ((VALID_ROUTES as readonly string[]).includes(raw)) {
+    return raw as StudioRoute;
+  }
+  try {
+    const saved = localStorage.getItem("studio_route");
+    if (saved && (VALID_ROUTES as readonly string[]).includes(saved)) {
+      return saved as StudioRoute;
+    }
+  } catch {}
+  return "live";
+}
+
+function useHashRoute(): [StudioRoute, (r: StudioRoute) => void] {
+  const [route, setRoute] = useState<StudioRoute>(parseHashRoute);
+
+  useEffect(() => {
+    const onHash = () => setRoute(parseHashRoute());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  const navigate = useCallback((r: StudioRoute) => {
+    setRoute(r);
+    if (window.location.hash !== `#/${r}`) {
+      window.location.hash = `#/${r}`;
+    }
+    try { localStorage.setItem("studio_route", r); } catch {}
+  }, []);
+
+  return [route, navigate];
+}
 
 const MemoCalibration = memo(CalibrationPanel);
 const MemoRig = memo(RigPanel);
@@ -29,34 +68,38 @@ const MemoModel = memo(ModelPanel);
 const MemoAnthro = memo(AnthroPanel);
 
 export default function App() {
-  // `up` must come from the socket state, not `status !== null`: data keeps
-  // the last payload after a disconnect, which froze the "server online" chip
   const { data: status, up } = useStatusSocket<Status>();
+  const [route, navigate] = useHashRoute();
+  const [leftCollapsed, setLeftCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem("studio_left_collapsed") === "1"; } catch { return false; }
+  });
+  const [rightOpen, setRightOpen] = useState<boolean>(() => {
+    try { return localStorage.getItem("studio_right_open") !== "0"; } catch { return true; }
+  });
 
-  // telemetry arrives incrementally over the same socket (only unseen seqs);
-  // the client keeps the rolling buffer the charts render
+  const toggleLeft = useCallback(() => {
+    setLeftCollapsed((prev) => {
+      const next = !prev;
+      try { localStorage.setItem("studio_left_collapsed", next ? "1" : "0"); } catch {}
+      return next;
+    });
+  }, []);
+  const toggleRight = useCallback(() => {
+    setRightOpen((prev) => {
+      const next = !prev;
+      try { localStorage.setItem("studio_right_open", next ? "1" : "0"); } catch {}
+      return next;
+    });
+  }, []);
+
   const [telRecords, setTelRecords] = useState<TelemetryRecord[]>([]);
   const [showOverlayCfg, setShowOverlayCfg] = useState(false);
-  const [activeTab, setActiveTab] = useState<"engine" | "calib" | "vr" | "debug" | "all">(() => {
-    try {
-      const saved = localStorage.getItem("md3_active_tab");
-      if (saved === "engine" || saved === "calib" || saved === "vr" || saved === "debug" || saved === "all") return saved;
-    } catch {}
-    return "engine";
-  });
-  const selectTab = useCallback((t: "engine" | "calib" | "vr" | "debug" | "all") => {
-    setActiveTab(t);
-    try { localStorage.setItem("md3_active_tab", t); } catch {}
-  }, []);
+
   const lastSeq = useRef(0);
-  // charts don't need 20 Hz: increments coalesce in a pending buffer and
-  // flush at 5 Hz — every flush re-renders all sparklines over the ring
   const pendingTel = useRef<TelemetryRecord[]>([]);
   const flushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // a server restart restarts seq at 1 — on a fresh connection, drop the
-  // buffer and the seq watermark or every new record is filtered out and
-  // the charts freeze until a page reload
   const wasUp = useRef(false);
+
   useEffect(() => {
     if (up && !wasUp.current) {
       lastSeq.current = 0;
@@ -69,6 +112,7 @@ export default function App() {
     }
     wasUp.current = up;
   }, [up]);
+
   useEffect(() => {
     const inc = status?.telemetry;
     if (!inc || inc.records.length === 0) return;
@@ -84,8 +128,7 @@ export default function App() {
           const batch = pendingTel.current;
           pendingTel.current = [];
           if (batch.length > 0) {
-            setTelRecords((prev) => [...prev, ...batch]
-              .slice(-TEL_BUFFER_MAX));
+            setTelRecords((prev) => [...prev, ...batch].slice(-TEL_BUFFER_MAX));
           }
         }, 200);
       }
@@ -94,9 +137,6 @@ export default function App() {
 
   const pose = status?.pose;
   const solve = status?.solve;
-
-  // ---- memo-isolation slices: settings panels get primitives/stable refs,
-  // so 20 Hz status frames never re-render the input-heavy components ----
 
   const anthroSegments = useMemo(
     () => JSON.parse(JSON.stringify(status?.anthro?.segments_m ?? {})),
@@ -109,8 +149,7 @@ export default function App() {
   const anthroMeasuring = status?.anthro?.measuring ?? false;
   const anthroFrames = status?.anthro?.frames ?? null;
   const anthroDone = !!status?.anthro?.result;
-  const onManual = useCallback(
-    (segs: Record<string, number>) => api.anthroManual(segs), []);
+  const onManual = useCallback((segs: Record<string, number>) => api.anthroManual(segs), []);
   const onReset = useCallback(() => api.anthroReset(), []);
 
   const resolution: ResolutionState | null = useMemo(() => status
@@ -121,225 +160,247 @@ export default function App() {
           ? Math.round((status.camera.width / status.camera.height) * 1000) / 1000
           : null,
       }
-    : null, [status?.camera.width, status?.camera.height,
-            status?.camera.requested]);
+    : null, [status?.camera.width, status?.camera.height, status?.camera.requested]);
 
   const telRecording = status?.telemetry.recording ?? false;
-  // stable identity between record batches: memoized panels compare refs
   const telemetry: TelemetryState = useMemo(
     () => ({ records: telRecords, recording: telRecording }),
     [telRecords, telRecording],
   );
   const trackers = pose?.trackers ?? [];
+  const openOverlay = useCallback(() => setShowOverlayCfg(true), []);
+
+  // Auto-hide the right dock on pages that already show full-size cameras/isometric view
+  const showRightDock = route !== "live" && route !== "cameras" && route !== "calibration";
 
   return (
-    <div className="app">
-      <header>
-        <span className="brand">BodyLess</span>
-        <span className={up ? "dot ok" : "dot bad"} />
-        <span className="conn">{up ? "server online" : "server offline"}</span>
-        <span className="grow" />
-        <span className="chip">
-          {pose?.detected ? "person" : "no person"} ·{" "}
-          {pose?.body_score != null ? `body_score ${pose.body_score}` : "—"}
-        </span>
-        <span className="chip">{pose?.infer_ms ?? "—"} ms infer</span>
-        <span className="chip">
-          {status?.debug.pattern_active ? "TEST PATTERN" : "idle"}
-        </span>
-        {status?.slimevr?.enabled && (
-          <>
-            <span
-              className="chip"
-              style={{
-                borderColor: status?.slimevr?.connected ? "var(--ok)" : "#777",
-                color: status?.slimevr?.connected ? "#a5d6a7" : "#aaa",
-              }}
-            >
-              {status.slimevr.connected ? "SlimeVR: Connected"
-                                        : "SlimeVR: Offline"}
-            </span>
-            <button className="chip" title="re-handshake with SlimeVR Server"
-                    onClick={() => api.slimevrReconnect().catch((e) => toast(String(e), "error"))}>
-              ↻
-            </button>
-          </>
-        )}
-        {status?.steamvr?.enabled && (
-          <>
-            <span
-              className="chip"
-              style={{
-                borderColor: status?.steamvr?.connected ? "var(--ok)" : "#777",
-                color: status?.steamvr?.connected ? "#a5d6a7" : "#aaa",
-              }}
-            >
-              {status.steamvr.connected ? "SteamVR: Connected" : "SteamVR: Offline"}
-            </span>
-            <button className="chip" title="re-initialize the SteamVR driver trackers"
-                    onClick={() => api.steamvrReconnect().catch((e) => toast(String(e), "error"))}>
-              ↻
-            </button>
-          </>
-        )}
-      </header>
+    <div className="studio-shell">
+      <StudioSidebar
+        route={route}
+        onNavigate={navigate}
+        collapsed={leftCollapsed}
+        onToggleCollapse={toggleLeft}
+        up={up}
+        status={status}
+      />
 
-      <nav className="md3-nav" aria-label="Workspace sections">
-        <button
-          className={`md3-tab ${activeTab === "engine" ? "active" : ""}`}
-          onClick={() => selectTab("engine")}
-        >
-          ⚡ Engine &amp; Telemetry
-        </button>
-        <button
-          className={`md3-tab ${activeTab === "calib" ? "active" : ""}`}
-          onClick={() => selectTab("calib")}
-        >
-          📐 Calibration &amp; Rig
-        </button>
-        <button
-          className={`md3-tab ${activeTab === "vr" ? "active" : ""}`}
-          onClick={() => selectTab("vr")}
-        >
-          🥽 VR Menu
-        </button>
-        <button
-          className={`md3-tab ${activeTab === "debug" ? "active" : ""}`}
-          onClick={() => selectTab("debug")}
-        >
-          🎬 Trackers &amp; Replay
-        </button>
-        <button
-          className={`md3-tab ${activeTab === "all" ? "active" : ""}`}
-          onClick={() => selectTab("all")}
-          title="Показать все панели на одном экране"
-        >
-          ⊞ All Panels
-        </button>
-      </nav>
+      <main className="studio-main">
+        <header className="studio-topbar">
+          <span className="studio-page-title">
+            {route === "live" && "Live Overview"}
+            {route === "cameras" && "Cameras & Privacy"}
+            {route === "calibration" && "Calibration Studio"}
+            {route === "engine" && "Engine, AI & Telemetry"}
+            {route === "rig" && "Rig & Body Proportions"}
+            {route === "vr" && "VR Menu Plugin"}
+            {route === "debug" && "Trackers, Debug & Replay"}
+          </span>
+          <span className="grow" />
+          <span className="chip">
+            {pose?.detected ? "person" : "no person"} ·{" "}
+            {pose?.body_score != null ? `score ${pose.body_score}` : "—"}
+          </span>
+          <span className="chip">{pose?.infer_ms ?? "—"} ms infer</span>
+          {status?.slimevr?.enabled && (
+            <>
+              <span
+                className="chip"
+                style={{
+                  borderColor: status?.slimevr?.connected ? "var(--ok)" : "#777",
+                  color: status?.slimevr?.connected ? "#a5d6a7" : "#aaa",
+                }}
+              >
+                {status.slimevr.connected ? "SlimeVR: On" : "SlimeVR: Off"}
+              </span>
+              <button
+                className="chip"
+                title="re-handshake with SlimeVR Server"
+                onClick={() => api.slimevrReconnect().catch((e) => toast(String(e), "error"))}
+              >
+                ↻
+              </button>
+            </>
+          )}
+          {status?.steamvr?.enabled && (
+            <>
+              <span
+                className="chip"
+                style={{
+                  borderColor: status?.steamvr?.connected ? "var(--ok)" : "#777",
+                  color: status?.steamvr?.connected ? "#a5d6a7" : "#aaa",
+                }}
+              >
+                {status.steamvr.connected ? "SteamVR: On" : "SteamVR: Off"}
+              </span>
+              <button
+                className="chip"
+                title="re-initialize the SteamVR driver trackers"
+                onClick={() => api.steamvrReconnect().catch((e) => toast(String(e), "error"))}
+              >
+                ↻
+              </button>
+            </>
+          )}
+        </header>
 
-      <main>
-        <div className="duo">
-          <CameraPanel
-            status={status}
-            resolution={resolution}
-            onMirror={(v) => api.setMirror(v).catch((e) => toast(String(e), "error"))}
-            onMirrorTrackers={(v) => api.setMirrorTrackers(v).catch((e) => toast(String(e), "error"))}
-            onAnchorRelative={(v) => api.setAnchorRelative(v).catch((e) => toast(String(e), "error"))}
-            onOutputs={(osc, slimevr, vmt, openvr_native) =>
-              api.setOutputs(osc, slimevr, vmt, openvr_native).catch((e) => toast(String(e), "error"))
-            }
-            onResolution={(w, h) => api.setResolution(w, h).catch((e) => toast(String(e), "error"))}
-            onGear={() => setShowOverlayCfg(true)}
-          />
-          <Panel title="Skeleton (isometric)">
-            <IsoView
-              trackers={trackers}
-              skeleton={status?.skeleton ?? null}
-              anchorM={solve?.hip_depth_m}
-              anchorX={solve?.anchor_x_m}
-              camHeight={solve?.camera_height_m}
-              hipHeight={solve?.hip_height_m}
-              camPitch={solve?.camera_pitch_deg}
-              camRoll={solve?.camera_roll_deg}
-              yawDeg={solve?.yaw_offset_deg}
-              yawRotates={solve?.yaw_rotates_output}
-              anchorRelative={solve?.anchor_relative}
-              mirrorTrackers={solve?.mirror_trackers}
-              overlay={status?.overlay ?? null}
-              fovDeg={solve?.fov_deg ?? null}
-              aspect={status?.camera.width && status?.camera.height
-                ? status.camera.width / status.camera.height : null}
-              secondaryCamera={status?.secondary_camera ?? null}
-              cameras={status?.cameras ?? null}
-              onGear={() => setShowOverlayCfg(true)}
+        <div className="studio-content">
+          {route === "live" && (
+            <div className="duo">
+              <CameraPanel
+                status={status}
+                resolution={resolution}
+                onMirror={(v) => api.setMirror(v).catch((e) => toast(String(e), "error"))}
+                onMirrorTrackers={(v) => api.setMirrorTrackers(v).catch((e) => toast(String(e), "error"))}
+                onAnchorRelative={(v) => api.setAnchorRelative(v).catch((e) => toast(String(e), "error"))}
+                onOutputs={(osc, slimevr, vmt, openvr_native) =>
+                  api.setOutputs(osc, slimevr, vmt, openvr_native).catch((e) => toast(String(e), "error"))
+                }
+                onResolution={(w, h) => api.setResolution(w, h).catch((e) => toast(String(e), "error"))}
+                onGear={openOverlay}
+              />
+              <Panel title="Skeleton (isometric)">
+                <IsoView
+                  trackers={trackers}
+                  skeleton={status?.skeleton ?? null}
+                  anchorM={solve?.hip_depth_m}
+                  anchorX={solve?.anchor_x_m}
+                  camHeight={solve?.camera_height_m}
+                  hipHeight={solve?.hip_height_m}
+                  camPitch={solve?.camera_pitch_deg}
+                  camRoll={solve?.camera_roll_deg}
+                  yawDeg={solve?.yaw_offset_deg}
+                  yawRotates={solve?.yaw_rotates_output}
+                  anchorRelative={solve?.anchor_relative}
+                  mirrorTrackers={solve?.mirror_trackers}
+                  overlay={status?.overlay ?? null}
+                  fovDeg={solve?.fov_deg ?? null}
+                  aspect={status?.camera.width && status?.camera.height
+                    ? status.camera.width / status.camera.height : null}
+                  secondaryCamera={status?.secondary_camera ?? null}
+                  cameras={status?.cameras ?? null}
+                  onGear={openOverlay}
+                />
+              </Panel>
+            </div>
+          )}
+
+          {route === "cameras" && (
+            <CameraPanel
+              status={status}
+              resolution={resolution}
+              onMirror={(v) => api.setMirror(v).catch((e) => toast(String(e), "error"))}
+              onMirrorTrackers={(v) => api.setMirrorTrackers(v).catch((e) => toast(String(e), "error"))}
+              onAnchorRelative={(v) => api.setAnchorRelative(v).catch((e) => toast(String(e), "error"))}
+              onOutputs={(osc, slimevr, vmt, openvr_native) =>
+                api.setOutputs(osc, slimevr, vmt, openvr_native).catch((e) => toast(String(e), "error"))
+              }
+              onResolution={(w, h) => api.setResolution(w, h).catch((e) => toast(String(e), "error"))}
+              onGear={openOverlay}
             />
-          </Panel>
+          )}
+
+          {route === "calibration" && (
+            <CalibrationStudio status={status} onGear={openOverlay}>
+              <MemoCalibration
+                height={solve?.user_height_m}
+                steamvrEnabled={status?.steamvr?.enabled}
+                steamvrConnected={status?.steamvr?.connected}
+                steamvrCalibrated={status?.steamvr?.calibrated}
+                scaleM={solve?.scale_m}
+                yawDeg={solve?.yaw_offset_deg}
+                depthMode={solve?.depth_mode}
+                fovDeg={solve?.fov_deg}
+                camHeight={solve?.camera_height_m}
+                pitchDeg={solve?.camera_pitch_deg}
+                rollDeg={solve?.camera_roll_deg}
+                hipHeight={solve?.hip_height_m}
+                hipHeightAuto={solve?.hip_height_auto}
+                anchorM={solve?.hip_depth_m}
+                anchorX={solve?.anchor_x_m}
+                hipYOffsetM={solve?.hip_y_offset_m}
+                floorClamp={solve?.floor_clamp}
+                dzGain={solve?.dz_gain}
+                legDzGain={solve?.leg_dz_gain}
+                legDzMax={solve?.leg_dz_max_m}
+                kinZPrior={solve?.kin_z_prior}
+                kinFlipDeg={solve?.kin_flip_deg}
+                reprojMaxPx={solve?.reproj_max_px}
+                limbMaxStepM={solve?.limb_max_step_m}
+                boneLenTol={solve?.bone_len_tol}
+                kneeBlendM={solve?.knee_blend_m}
+                cameras={status?.cameras}
+              />
+            </CalibrationStudio>
+          )}
+
+          {route === "engine" && (
+            <>
+              <MemoModel
+                model={status?.model ?? null}
+                timing={status?.timing ?? null}
+                solve={status?.solve ?? null}
+                pose={status?.pose ?? null}
+                hardware={status?.hardware ?? null}
+              />
+              <TelemetryPanel telemetry={telemetry} timing={status?.timing ?? null} cameras={status?.cameras ?? null} />
+              <MemoFiltering filter={status?.filter} />
+            </>
+          )}
+
+          {route === "rig" && (
+            <>
+              <MemoAnthro
+                segments={anthroSegments}
+                source={anthroSource}
+                measuring={anthroMeasuring}
+                frames={anthroFrames}
+                measuringDone={anthroDone}
+                onManual={onManual}
+                onReset={onReset}
+              />
+              <MemoRig rig={status?.rig ?? null} defaultOpen={true} />
+            </>
+          )}
+
+          {route === "vr" && (
+            <VrMenuPanel vrOverlay={status?.vr_overlay} defaultOpen={true} />
+          )}
+
+          {route === "debug" && (
+            <>
+              <TrackersPanel
+                trackers={trackers}
+                scaleM={solve?.scale_m}
+                yawDeg={solve?.yaw_offset_deg}
+                depthMode={solve?.depth_mode}
+              />
+              <DebugPanel
+                telemetry={telemetry}
+                patternActive={status?.debug.pattern_active ?? false}
+                replay={status?.replay ?? null}
+                defaultOpen={true}
+              />
+            </>
+          )}
         </div>
-
-        {(activeTab === "calib" || activeTab === "all") && (
-          <>
-            <MemoCalibration
-              height={solve?.user_height_m}
-              steamvrEnabled={status?.steamvr?.enabled}
-              steamvrConnected={status?.steamvr?.connected}
-              steamvrCalibrated={status?.steamvr?.calibrated}
-              scaleM={solve?.scale_m}
-              yawDeg={solve?.yaw_offset_deg}
-              depthMode={solve?.depth_mode}
-              fovDeg={solve?.fov_deg}
-              camHeight={solve?.camera_height_m}
-              pitchDeg={solve?.camera_pitch_deg}
-              rollDeg={solve?.camera_roll_deg}
-              hipHeight={solve?.hip_height_m}
-              hipHeightAuto={solve?.hip_height_auto}
-              anchorM={solve?.hip_depth_m}
-              anchorX={solve?.anchor_x_m}
-              hipYOffsetM={solve?.hip_y_offset_m}
-              floorClamp={solve?.floor_clamp}
-              dzGain={solve?.dz_gain}
-              legDzGain={solve?.leg_dz_gain}
-              legDzMax={solve?.leg_dz_max_m}
-              kinZPrior={solve?.kin_z_prior}
-              kinFlipDeg={solve?.kin_flip_deg}
-              reprojMaxPx={solve?.reproj_max_px}
-              limbMaxStepM={solve?.limb_max_step_m}
-              boneLenTol={solve?.bone_len_tol}
-              kneeBlendM={solve?.knee_blend_m}
-              cameras={status?.cameras}
-            />
-            <MemoAnthro
-              segments={anthroSegments}
-              source={anthroSource}
-              measuring={anthroMeasuring}
-              frames={anthroFrames}
-              measuringDone={anthroDone}
-              onManual={onManual}
-              onReset={onReset}
-            />
-            <MemoRig rig={status?.rig ?? null} defaultOpen={activeTab === "calib"} />
-          </>
-        )}
-
-        {(activeTab === "engine" || activeTab === "all") && (
-          <>
-            <MemoModel model={status?.model ?? null} timing={status?.timing ?? null}
-                       solve={status?.solve ?? null} pose={status?.pose ?? null}
-                       hardware={status?.hardware ?? null} />
-            <TelemetryPanel telemetry={telemetry} timing={status?.timing ?? null} cameras={status?.cameras ?? null} />
-            <MemoFiltering
-              filter={status?.filter}
-            />
-          </>
-        )}
-
-        {(activeTab === "vr" || activeTab === "all") && (
-          <VrMenuPanel vrOverlay={status?.vr_overlay} defaultOpen={true} />
-        )}
-
-        {(activeTab === "debug" || activeTab === "all") && (
-          <>
-            <TrackersPanel
-              trackers={trackers}
-              scaleM={solve?.scale_m}
-              yawDeg={solve?.yaw_offset_deg}
-              depthMode={solve?.depth_mode}
-            />
-            <DebugPanel
-              telemetry={telemetry}
-              patternActive={status?.debug.pattern_active ?? false}
-              replay={status?.replay ?? null}
-              defaultOpen={activeTab === "debug"}
-            />
-          </>
-        )}
       </main>
+
+      {showRightDock && (
+        <RightLiveDock
+          open={rightOpen}
+          onToggle={toggleRight}
+          status={status}
+          onOpenCameras={() => navigate("cameras")}
+          onGear={openOverlay}
+        />
+      )}
+
       <Toasts />
       {showOverlayCfg && status?.overlay && (
         <OverlayModal
           overlay={status.overlay}
           onClose={() => setShowOverlayCfg(false)}
-          onApplied={() => { /* stay open: keep tuning, toast confirms */ }}
+          onApplied={() => {}}
         />
       )}
     </div>
