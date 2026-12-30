@@ -662,6 +662,12 @@ async def calib_multicam_aruco_multi(request: Request):
     if cfg_app is not None:
         cfg_app.save()
 
+    from mlbodytracking.solve.lens_session import log_calib
+    log_calib(
+        "ARUCO MULTI ref=%s markers=%s frames=%s baseline=%s conv=%s slots=%s errors=%s",
+        mv["ref_marker_id"], mv["markers_used"], mv["frames_used"],
+        mv["baseline_m"], mv["convergence_deg"], sorted(calibrated_slots.keys()), errors,
+    )
     return {
         "method": "multicam_aruco_multi",
         "marker_id": mv["ref_marker_id"],
@@ -950,7 +956,7 @@ async def calib_lens_studio_start(request: Request):
     except Exception:
         body = {}
     slot = max(0, int(body.get("slot", 0)))
-    target = max(8, min(40, int(body.get("target_frames", 20))))
+    target = max(8, min(200, int(body.get("target_frames", 60))))
     runtime = getattr(request.app.state, "runtime", None)
     if runtime is None:
         return JSONResponse({"error": "no runtime"}, status_code=503)
@@ -1025,6 +1031,8 @@ async def calib_lens_studio_apply(request: Request):
             cfg_app.extra_cameras[slot - 2].fov_deg = fov
         cfg_app.save()
     refresh_extrinsics_fov(runtime, slot, fov)
+    from mlbodytracking.solve.lens_session import log_calib
+    log_calib("LENS APPLY profile=%s fov=%.1f dist=%s rms=%.3f", prof_key, fov, dist, res["rms_px"])
     return {"applied": True, "profile": prof_key, **res}
 
 

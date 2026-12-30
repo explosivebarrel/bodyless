@@ -6,19 +6,19 @@ from mlbodytracking.solve.lens_session import LensCalibrationSession, _board_sig
 
 
 def test_board_signature_buckets_grid_and_scale():
-    # Small board in top-left corner -> cell 0, far
-    pts_tl = np.array([[10, 10], [110, 10], [110, 110], [10, 110]], dtype=np.float32)
+    # Small board in top-left corner -> cell 0, far (area = 40*40 / (640*480) = 0.005)
+    pts_tl = np.array([[10, 10], [50, 10], [50, 50], [10, 50]], dtype=np.float32)
     cx, cy, area, cell, bucket = _board_signature(pts_tl, 640, 480)
     assert cell == 0
     assert bucket == "far"
     assert 0.0 < cx < 0.33 and 0.0 < cy < 0.33
 
-    # Large board in bottom-right corner -> cell 8, near
+    # Large board in bottom-right corner -> cell 8, near (area > 0.06)
     pts_br = np.array([[300, 200], [630, 200], [630, 470], [300, 470]], dtype=np.float32)
     cx2, cy2, area2, cell2, bucket2 = _board_signature(pts_br, 640, 480)
     assert cell2 == 8
     assert bucket2 == "near"
-    assert area2 > 0.22
+    assert area2 > 0.06
 
 
 def test_session_rejects_blank_and_blurry_frames():

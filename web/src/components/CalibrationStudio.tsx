@@ -110,15 +110,15 @@ export const CalibrationStudio = memo(function CalibrationStudio({
   const startLensCapture = async () => {
     try {
       setLensPreview(null);
-      await api.lensStudioStart(lensSlot, 20);
+      await api.lensStudioStart(lensSlot, 60);
       setLensState({
         count: 0,
-        target: 20,
+        target: 60,
         grid_3x3: [0, 0, 0, 0, 0, 0, 0, 0, 0],
         coverage_pct: 0,
         covered_cells: 0,
         scales: { near: 0, mid: 0, far: 0 },
-        reason: "show ChArUco board across all 9 cells & tilts",
+        reason: "show ChArUco board — wave/tilt across frame",
         accepted: false,
         locked_spec: null,
       });
