@@ -322,6 +322,26 @@ class PoseWorker:
                 for stale in [k for k in self._annotated_slots if k not in active_slots]:
                     del self._annotated_slots[stale]
                 self._stats = stats
+            # Lightweight 30s health snapshot (~100 KB per 6-hour session, auto-rotated)
+            now_mono = time.monotonic()
+            if stats.get("detected") and (now_mono - getattr(self, "_last_health_log", 0.0)) >= 30.0:
+                self._last_health_log = now_mono
+                log.info(
+                    "health: pose=%.1fms det=%.1fms fusion=%.1fms | fuse=%sv(-%s) j=%s out=%s clamp=%s root_d=%s | 2d=%s/%s reproj=%spx skew=%sms",
+                    float(stats.get("pose_ms") or 0.0),
+                    float(stats.get("det_ms") or 0.0),
+                    float(stats.get("fusion_ms") or 0.0),
+                    stats.get("fused_views", "-"),
+                    stats.get("fusion_rejected_views", 0),
+                    stats.get("fused_joints", "-"),
+                    stats.get("fusion_outliers", 0),
+                    stats.get("bone_clamped", 0),
+                    stats.get("root_delta_m", "-"),
+                    stats.get("triangulated", "-"),
+                    stats.get("tri_blended", 0),
+                    stats.get("reproj_px", "-"),
+                    stats.get("cam_skew_ms", "-"),
+                )
 
     def annotated(self):
         with self._lock:
