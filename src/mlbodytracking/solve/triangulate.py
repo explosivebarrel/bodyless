@@ -462,30 +462,21 @@ def fuse_multiview_poses(
     tri_valid: np.ndarray | None = None,
     max_root_delta_m: float = 0.85,
     max_joint_spread_m: float = 0.45,
-    tri_blend: float = 0.35,
-    tri_max_delta_m: float = 0.25,
+    tri_blend: float = 0.60,
+    tri_max_delta_m: float = 0.40,
 ) -> tuple[np.ndarray, dict[str, Any]]:
-    """Fuse metric 3D skeletons from multiple calibrated cameras in Camera 0 space.
+    """Hybrid 2D-Triangulation + 3D-Pose-Fusion in Camera 0 space.
 
-    Each item in ``extra_views`` must provide:
-      - ``w3d``: (N, 3) metric 3D keypoints in that camera's OpenCV frame
-      - ``R_to_0``: (3, 3) rotation from camera i to camera 0
-      - ``t_to_0``: (3,) translation from camera i to camera 0
-      - optional ``weight``: float (default 1.0)
-
-    Combines predictions robustly:
-      1. Transforms every view's 3D skeleton into Camera 0 coordinates.
-      2. Rejects any extra view whose pelvis center disagrees with Cam 0 by
-         more than ``max_root_delta_m`` (protects against bad extrinsics/skew).
-      3. Averages valid joints across agreeing views (rejecting outliers >
-         ``max_joint_spread_m`` from the median; falls back to Cam 0 if 2 views
-         strongly disagree).
-      4. Optionally blends confirmed 2D-triangulated joints (within
-         ``tri_max_delta_m`` of the fused 3D joint) with weight ``tri_blend``.
+    1. Anchors the global pelvis/root to 2D ray triangulation (hips 11 & 12,
+       or median of valid torso/limb triangulated joints) so monocular depth
+       drift (e.g. when squatting) does not slide the body along a camera ray.
+    2. Root-aligns every camera's metric 3D skeleton to that anchor and fuses
+       local joint positions with outlier rejection.
+    3. Blends confirmed 2D-triangulated joints into the fused pose with weight
+       ``tri_blend`` (default 0.60) when within ``tri_max_delta_m``.
     """
     p0 = np.asarray(primary_w3d, dtype=np.float64)
     n_j = len(p0)
-    fused = p0.copy()
 
     def _valid_pt(pt: np.ndarray) -> bool:
         return bool(np.all(np.isfinite(pt)) and np.linalg.norm(pt) > 1e-4)
@@ -495,8 +486,40 @@ def fuse_multiview_poses(
             return 0.5 * (pts[11] + pts[12])
         return None
 
-    hip0 = _hip_center(p0)
-    accepted: list[tuple[np.ndarray, float]] = [(p0, 1.0)]
+    # Compute the global anchor from 2D triangulation when available
+    tri_anchor_shift: np.ndarray | None = None
+    tp_arr: np.ndarray | None = None
+    tv_arr: np.ndarray | None = None
+    hip0_raw = _hip_center(p0)
+
+    if tri_pts is not None and tri_valid is not None:
+        tp_arr = np.asarray(tri_pts, dtype=np.float64)
+        tv_arr = np.asarray(tri_valid, dtype=bool)
+        n_t = min(n_j, len(tp_arr), len(tv_arr))
+        if n_t > 12 and tv_arr[11] and tv_arr[12] and _valid_pt(tp_arr[11]) and _valid_pt(tp_arr[12]) and hip0_raw is not None:
+            hip_tri = 0.5 * (tp_arr[11] + tp_arr[12])
+            shift = hip_tri - hip0_raw
+            if np.all(np.isfinite(shift)) and float(np.linalg.norm(shift)) < 2.5:
+                tri_anchor_shift = shift
+        else:
+            # Fallback: median translation over valid COCO torso/limb joints (5..16)
+            deltas = []
+            for j in range(5, min(17, n_t)):
+                if tv_arr[j] and _valid_pt(tp_arr[j]) and _valid_pt(p0[j]):
+                    deltas.append(tp_arr[j] - p0[j])
+            if len(deltas) >= 4:
+                shift = np.median(np.stack(deltas, axis=0), axis=0)
+                if np.all(np.isfinite(shift)) and float(np.linalg.norm(shift)) < 2.5:
+                    tri_anchor_shift = shift
+
+    p0_aligned = p0.copy()
+    p0_nz = np.linalg.norm(p0_aligned, axis=1) > 1e-4
+    if tri_anchor_shift is not None and p0_nz.any():
+        p0_aligned[p0_nz] += tri_anchor_shift
+
+    fused = p0_aligned.copy()
+    hip0 = _hip_center(p0_aligned)
+    accepted: list[tuple[np.ndarray, float]] = [(p0_aligned, 1.0)]
     root_deltas: list[float] = []
     rejected_views = 0
 
@@ -511,7 +534,6 @@ def fuse_multiview_poses(
         t = np.asarray(v["t_to_0"], dtype=np.float64).reshape(3)
         wt = max(0.05, float(v.get("weight", 1.0)))
 
-        # Only transform non-zero valid joints
         nonzero = np.linalg.norm(w_arr, axis=1) > 1e-4
         w_in_0 = np.zeros_like(w_arr)
         if nonzero.any():
@@ -519,18 +541,17 @@ def fuse_multiview_poses(
 
         hip_i = _hip_center(w_in_0)
         if hip0 is not None and hip_i is not None:
-            delta_vec = hip_i - hip0
-            delta_m = float(np.linalg.norm(delta_vec))
-            if not np.isfinite(delta_m):
+            raw_delta = float(np.linalg.norm(hip_i - (hip0_raw if hip0_raw is not None else hip0)))
+            if not np.isfinite(raw_delta):
                 rejected_views += 1
                 continue
-            root_deltas.append(delta_m)
-            # If monocular depth/root differs strongly (> max_root_delta_m), align the
-            # extra camera's pelvis to Cam 0 so we still fuse accurate local limb angles
-            # without pulling the global root halfway to a biased depth estimate.
-            if delta_m > max_root_delta_m:
-                w_in_0[nonzero] -= delta_vec
-                rejected_views += 1
+            root_deltas.append(raw_delta)
+            # Always align secondary pelvis to the consensus (triangulated) anchor
+            # when depth differs so local 3D limb angles fuse cleanly without depth jump.
+            if tri_anchor_shift is not None or raw_delta > max_root_delta_m:
+                w_in_0[nonzero] += (hip0 - hip_i)
+                if raw_delta > max_root_delta_m:
+                    rejected_views += 1
 
         accepted.append((w_in_0, wt))
 
@@ -552,7 +573,6 @@ def fuse_multiview_poses(
             if len(cands) == 2:
                 spread = float(np.linalg.norm(coords[0] - coords[1]))
                 if spread > max_joint_spread_m:
-                    # Views contradict each other: keep Cam 0 rather than splitting the difference
                     rejected_outliers += 1
                     continue
                 ws = np.array([cands[0][1], cands[1][1]], dtype=np.float64)
@@ -570,21 +590,19 @@ def fuse_multiview_poses(
                 fused[j] = (coords[keep] * ws[:, None]).sum(axis=0) / ws.sum()
                 fused_joints += 1
 
-    # Softly blend 2D-triangulated points that agree with the 3D-fused pose
-    if tri_pts is not None and tri_valid is not None and tri_blend > 0.0:
-        tp = np.asarray(tri_pts, dtype=np.float64)
-        tv = np.asarray(tri_valid, dtype=bool)
-        n_t = min(n_j, len(tp), len(tv))
+    # Strongly blend confirmed 2D-triangulated joints into the root-aligned 3D pose
+    if tp_arr is not None and tv_arr is not None and tri_blend > 0.0:
+        n_t = min(n_j, len(tp_arr), len(tv_arr))
         alpha = float(np.clip(tri_blend, 0.0, 1.0))
         for j in range(n_t):
-            if not tv[j] or not _valid_pt(tp[j]):
+            if not tv_arr[j] or not _valid_pt(tp_arr[j]):
                 continue
             if _valid_pt(fused[j]):
-                if float(np.linalg.norm(tp[j] - fused[j])) <= tri_max_delta_m:
-                    fused[j] = (1.0 - alpha) * fused[j] + alpha * tp[j]
+                if float(np.linalg.norm(tp_arr[j] - fused[j])) <= tri_max_delta_m:
+                    fused[j] = (1.0 - alpha) * fused[j] + alpha * tp_arr[j]
                     tri_blended += 1
             else:
-                fused[j] = tp[j]
+                fused[j] = tp_arr[j]
                 tri_blended += 1
 
     return fused, {
@@ -593,5 +611,6 @@ def fuse_multiview_poses(
         "fused_joints": fused_joints,
         "rejected_outliers": rejected_outliers,
         "tri_blended": tri_blended,
+        "tri_anchored": tri_anchor_shift is not None,
         "root_delta_m": round(float(np.mean(root_deltas)), 3) if root_deltas else None,
     }

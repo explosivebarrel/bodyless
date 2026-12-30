@@ -100,3 +100,37 @@ def test_fuse_multiview_poses_rejects_joint_outlier_and_blends_tri():
     assert stats["tri_blended"] == 1
     np.testing.assert_allclose(fused[9], p0[9], atol=1e-6)
     np.testing.assert_allclose(fused[10], [0.4, -0.3, 2.035], atol=1e-6)
+
+
+def test_fuse_multiview_poses_anchors_root_to_2d_triangulation():
+    # Real pelvis is at [0, 0, 2.0]; when squatting, monocular HMR drifts:
+    # Cam 0 pushes pelvis +0.6m back in Z, Cam 1 pushes pelvis +0.5m right in X.
+    real_pose = np.zeros((17, 3), dtype=np.float64)
+    real_pose[11] = [-0.1, 0.0, 2.0]
+    real_pose[12] = [0.1, 0.0, 2.0]
+    real_pose[9] = [-0.4, -0.3, 2.0]
+
+    p0_drifted = real_pose.copy()
+    p0_drifted[[9, 11, 12]] += np.array([0.0, 0.0, 0.6])
+    p1_drifted = real_pose.copy()
+    p1_drifted[[9, 11, 12]] += np.array([0.5, 0.0, 0.0])
+
+    tri = np.zeros_like(real_pose)
+    tri_valid = np.zeros(17, dtype=bool)
+    tri[11] = real_pose[11]
+    tri[12] = real_pose[12]
+    tri_valid[11] = True
+    tri_valid[12] = True
+
+    fused, stats = fuse_multiview_poses(
+        p0_drifted,
+        [{"w3d": p1_drifted, "R_to_0": np.eye(3), "t_to_0": np.zeros(3)}],
+        tri_pts=tri,
+        tri_valid=tri_valid,
+    )
+    assert stats["tri_anchored"] is True
+    assert stats["fused_views"] == 2
+    # Both pelvis and arm snap right back onto the true triangulated world position!
+    np.testing.assert_allclose(fused[11], real_pose[11], atol=1e-6)
+    np.testing.assert_allclose(fused[12], real_pose[12], atol=1e-6)
+    np.testing.assert_allclose(fused[9], real_pose[9], atol=1e-6)
