@@ -285,16 +285,63 @@ export const CalibrationStudio = memo(function CalibrationStudio({
               </div>
               <div className="calib-metrics">
                 <div className="calib-metric">
-                  <span>Views</span>
-                  <strong>{slots.length}</strong>
+                  <span>Fused views</span>
+                  <strong
+                    style={{
+                      color:
+                        (pose?.fused_views ?? 0) >= 2
+                          ? "#4ade80"
+                          : pose?.fused_views === 1
+                            ? "#facc15"
+                            : undefined,
+                    }}
+                  >
+                    {pose?.fused_views ?? "—"} / {slots.length}
+                    {(pose?.fusion_rejected_views ?? 0) > 0
+                      ? ` (-${pose?.fusion_rejected_views})`
+                      : ""}
+                  </strong>
                 </div>
                 <div className="calib-metric">
-                  <span>Calibrated</span>
-                  <strong>{slots.filter((s) => s.calibrated).length} / {slots.length}</strong>
+                  <span>Fused joints</span>
+                  <strong>{pose?.fused_joints ?? "—"}</strong>
                 </div>
                 <div className="calib-metric">
-                  <span>Reproj limit</span>
-                  <strong>{solve?.reproj_max_px ?? 28} px</strong>
+                  <span>Outliers dropped</span>
+                  <strong style={{ color: (pose?.fusion_outliers ?? 0) > 0 ? "#fb923c" : undefined }}>
+                    {pose?.fusion_outliers ?? "—"}
+                  </strong>
+                </div>
+                <div className="calib-metric">
+                  <span>Root Δ (cam1↔0)</span>
+                  <strong
+                    style={{
+                      color:
+                        pose?.root_delta_m != null
+                          ? pose.root_delta_m <= 0.25
+                            ? "#4ade80"
+                            : pose.root_delta_m <= 0.55
+                              ? "#facc15"
+                              : "#fb923c"
+                          : undefined,
+                    }}
+                  >
+                    {pose?.root_delta_m != null ? `${pose.root_delta_m.toFixed(2)} m` : "—"}
+                  </strong>
+                </div>
+                <div className="calib-metric">
+                  <span>2D Triang. / blend</span>
+                  <strong>
+                    {pose?.triangulated ?? "—"}
+                    {pose?.tri_blended != null ? ` / ${pose.tri_blended}` : ""}
+                  </strong>
+                </div>
+                <div className="calib-metric">
+                  <span>Reproj / skew</span>
+                  <strong>
+                    {pose?.reproj_px != null ? `${pose.reproj_px} px` : "—"}
+                    {pose?.cam_skew_ms != null ? ` · ${Math.round(pose.cam_skew_ms)} ms` : ""}
+                  </strong>
                 </div>
               </div>
               <div className="hint" style={{ marginTop: 10 }}>

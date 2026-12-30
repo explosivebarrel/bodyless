@@ -124,6 +124,15 @@ export interface PoseStatus {
   mode?: string;
   trackers?: Tracker[];
   providers?: Record<string, string | null>;
+  fused_views?: number;
+  fusion_rejected_views?: number;
+  fused_joints?: number;
+  fusion_outliers?: number;
+  tri_blended?: number;
+  root_delta_m?: number | null;
+  triangulated?: number;
+  reproj_px?: number | null;
+  cam_skew_ms?: number | null;
 }
 
 export interface ModelGate {

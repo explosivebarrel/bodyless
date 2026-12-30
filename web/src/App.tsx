@@ -201,6 +201,20 @@ export default function App() {
             {pose?.body_score != null ? `score ${pose.body_score}` : "—"}
           </span>
           <span className="chip">{pose?.infer_ms ?? "—"} ms infer</span>
+          {pose?.fused_views != null && (
+            <span
+              className="chip"
+              style={{
+                borderColor: pose.fused_views >= 2 ? "var(--ok)" : "var(--warn)",
+                color: pose.fused_views >= 2 ? "#a5e6ff" : "var(--warn)",
+              }}
+              title={`3D Pose Fusion: ${pose.fused_views} views, ${pose.fused_joints ?? 0} fused joints, ${pose.fusion_outliers ?? 0} outliers, root Δ ${pose.root_delta_m ?? "—"} m, 2D triang ${pose.triangulated ?? 0}`}
+            >
+              fuse {pose.fused_views}v · {pose.fused_joints ?? 0}j
+              {(pose.fusion_outliers ?? 0) > 0 ? ` · -${pose.fusion_outliers}` : ""}
+              {pose.root_delta_m != null ? ` · Δ${pose.root_delta_m.toFixed(2)}m` : ""}
+            </span>
+          )}
           {status?.slimevr?.enabled && (
             <>
               <span

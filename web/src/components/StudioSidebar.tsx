@@ -125,6 +125,14 @@ export const StudioSidebar = memo(function StudioSidebar({
             <span className={`studio-pill ${pose?.detected ? "ok" : ""}`}>
               {pose?.detected ? `person · ${pose?.infer_ms ?? "—"} ms` : "no person"}
             </span>
+            {pose?.fused_views != null && (
+              <span
+                className={`studio-pill ${pose.fused_views >= 2 ? "ok" : "warn"}`}
+                title={`3D fusion: ${pose.fused_views} views, ${pose.fused_joints ?? 0} joints, ${pose.fusion_outliers ?? 0} outliers dropped, root Δ ${pose.root_delta_m ?? "—"} m`}
+              >
+                Fuse {pose.fused_views}v · {pose.fused_joints ?? 0}j
+              </span>
+            )}
             {status?.steamvr?.enabled && (
               <span className={`studio-pill ${status.steamvr.connected ? "ok" : "warn"}`}>
                 SteamVR {status.steamvr.connected ? "●" : "○"}

@@ -269,8 +269,10 @@ class PoseWorker:
                             )
                             obs = replace(obs, world_pts=fused_pts)
                             stats["fused_views"] = fuse_stats["fused_views"]
+                            stats["fusion_rejected_views"] = fuse_stats["rejected_views"]
                             stats["fused_joints"] = fuse_stats["fused_joints"]
                             stats["fusion_outliers"] = fuse_stats["rejected_outliers"]
+                            stats["tri_blended"] = fuse_stats["tri_blended"]
                             if fuse_stats["root_delta_m"] is not None:
                                 stats["root_delta_m"] = fuse_stats["root_delta_m"]
                         elif tri_stats["triangulated"] >= 8:
