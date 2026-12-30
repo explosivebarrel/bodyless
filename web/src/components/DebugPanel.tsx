@@ -1,5 +1,5 @@
 import { api } from "../api";
-import type { CameraSlotStatus, ReplayClip, ReplayStatus, TelemetryState, TimingBlock } from "../api";
+import type { CameraSlotStatus, PoseStatus, ReplayClip, ReplayStatus, TelemetryState, TimingBlock } from "../api";
 import { toast } from "../toast";
 import { Fragment, memo, useEffect, useState } from "react";
 import { Panel } from "./Panel";
@@ -199,11 +199,12 @@ export const DebugPanel = memo(function DebugPanel({
  * over the whole ring buffer (the UI jank source). Records are stable
  * between 5 Hz coalesced batches, timing only matters when values change. */
 export const TelemetryPanel = memo(function TelemetryPanel({
-  telemetry, timing, cameras, collapsible = true, defaultOpen = true,
+  telemetry, timing, cameras, pose, collapsible = true, defaultOpen = true,
 }: {
   telemetry: TelemetryState | null;
   timing?: Record<string, TimingBlock> | null;
   cameras?: CameraSlotStatus[] | null;
+  pose?: PoseStatus | null;
   collapsible?: boolean;
   defaultOpen?: boolean;
 }) {
@@ -228,6 +229,47 @@ export const TelemetryPanel = memo(function TelemetryPanel({
   return (
     <Panel title="Telemetry" collapsible={collapsible} defaultOpen={defaultOpen}>
       <TelemetryCharts records={records} cameras={cameras} />
+      {pose && (pose.fused_views != null || pose.triangulated != null) && (
+        <>
+          <div className="sep" />
+          <div className="section-title">3d pose fusion &amp; multicam</div>
+          <div className="calib-metrics" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(115px, 1fr))", marginBottom: 8 }}>
+            <div className="calib-metric">
+              <span>Fused views</span>
+              <strong style={{ color: (pose.fused_views ?? 0) >= 2 ? "#4ade80" : "#facc15" }}>
+                {pose.fused_views ?? "—"}{(pose.fusion_rejected_views ?? 0) > 0 ? ` (-${pose.fusion_rejected_views})` : ""}
+              </strong>
+            </div>
+            <div className="calib-metric">
+              <span>Fused joints</span>
+              <strong>{pose.fused_joints ?? "—"}</strong>
+            </div>
+            <div className="calib-metric">
+              <span>Outliers dropped</span>
+              <strong style={{ color: (pose.fusion_outliers ?? 0) > 0 ? "#fb923c" : undefined }}>
+                {pose.fusion_outliers ?? 0}
+              </strong>
+            </div>
+            <div className="calib-metric">
+              <span>Root Δ (cam1↔0)</span>
+              <strong style={{ color: pose.root_delta_m != null ? (pose.root_delta_m <= 0.25 ? "#4ade80" : pose.root_delta_m <= 0.55 ? "#facc15" : "#fb923c") : undefined }}>
+                {pose.root_delta_m != null ? `${pose.root_delta_m.toFixed(2)} m` : "—"}
+              </strong>
+            </div>
+            <div className="calib-metric">
+              <span>2D triang / blend</span>
+              <strong>{pose.triangulated ?? "—"} / {pose.tri_blended ?? 0}</strong>
+            </div>
+            <div className="calib-metric">
+              <span>Reproj / skew</span>
+              <strong>
+                {pose.reproj_px != null ? `${pose.reproj_px} px` : "—"}
+                {pose.cam_skew_ms != null ? ` · ${Math.round(pose.cam_skew_ms)} ms` : ""}
+              </strong>
+            </div>
+          </div>
+        </>
+      )}
       <div className="sep" />
       <div className="section-title">stage timings (p1 / p50 / p90 / p99 ms)</div>
       <div className="timings-table">
@@ -261,5 +303,14 @@ export const TelemetryPanel = memo(function TelemetryPanel({
   && JSON.stringify(a.timing) === JSON.stringify(b.timing)
   && (a.cameras ?? []).map((c) => `${c.slot}:${c.enabled}:${c.opened}:${c.fps}:${c.target_fps ?? ""}`).join("|")
      === (b.cameras ?? []).map((c) => `${c.slot}:${c.enabled}:${c.opened}:${c.fps}:${c.target_fps ?? ""}`).join("|")
+  && a.pose?.fused_views === b.pose?.fused_views
+  && a.pose?.fusion_rejected_views === b.pose?.fusion_rejected_views
+  && a.pose?.fused_joints === b.pose?.fused_joints
+  && a.pose?.fusion_outliers === b.pose?.fusion_outliers
+  && a.pose?.root_delta_m === b.pose?.root_delta_m
+  && a.pose?.triangulated === b.pose?.triangulated
+  && a.pose?.tri_blended === b.pose?.tri_blended
+  && a.pose?.reproj_px === b.pose?.reproj_px
+  && a.pose?.cam_skew_ms === b.pose?.cam_skew_ms
   && a.collapsible === b.collapsible
   && a.defaultOpen === b.defaultOpen);
