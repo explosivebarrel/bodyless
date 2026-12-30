@@ -41,9 +41,135 @@ export const CalibrationStudio = memo(function CalibrationStudio({
     frames_used: Record<string, number>;
   } | null>(null);
 
+  // Coverage-guided Lens Calibration Studio state
+  const [lensSlot, setLensSlot] = useState<number>(0);
+  const [lensCapturing, setLensCapturing] = useState(false);
+  const [lensState, setLensState] = useState<{
+    count: number;
+    target: number;
+    grid_3x3: number[];
+    coverage_pct: number;
+    covered_cells: number;
+    scales: { near: number; mid: number; far: number };
+    reason: string;
+    accepted: boolean;
+    locked_spec: string | null;
+  } | null>(null);
+  const [lensPreview, setLensPreview] = useState<{
+    slot: number;
+    width: number;
+    height: number;
+    fov_deg: number;
+    dist_coeffs: number[];
+    rms_px: number;
+    quality: "excellent" | "good" | "poor";
+    frames_used: number;
+    outliers_dropped: number;
+    coverage_pct: number;
+    locked_spec: string | null;
+  } | null>(null);
+  const [lensBusy, setLensBusy] = useState(false);
+
   const slots = (status?.cameras ?? []).filter((s) => s.enabled !== false);
   const solve = status?.solve;
   const pose = status?.pose;
+
+  // Poll coverage-guided lens step at ~3 Hz while capturing
+  useEffect(() => {
+    if (!lensCapturing || step !== "lens") return;
+    let alive = true;
+    const id = window.setInterval(async () => {
+      try {
+        const res = await api.lensStudioStep();
+        if (!alive || res.error) return;
+        setLensState({
+          count: res.count,
+          target: res.target,
+          grid_3x3: res.grid_3x3,
+          coverage_pct: res.coverage_pct,
+          covered_cells: res.covered_cells,
+          scales: res.scales,
+          reason: res.reason,
+          accepted: res.accepted,
+          locked_spec: res.locked_spec,
+        });
+        if (res.count >= res.target) {
+          setLensCapturing(false);
+          toast(`Collected ${res.count}/${res.target} diverse views — click Solve (Preview)`, "ok");
+        }
+      } catch {
+        /* ignore transient errors */
+      }
+    }, 350);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [lensCapturing, step]);
+
+  const startLensCapture = async () => {
+    try {
+      setLensPreview(null);
+      await api.lensStudioStart(lensSlot, 20);
+      setLensState({
+        count: 0,
+        target: 20,
+        grid_3x3: [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        coverage_pct: 0,
+        covered_cells: 0,
+        scales: { near: 0, mid: 0, far: 0 },
+        reason: "show ChArUco board across all 9 cells & tilts",
+        accepted: false,
+        locked_spec: null,
+      });
+      setLensCapturing(true);
+    } catch (e) {
+      toast(String(e), "error");
+    }
+  };
+
+  const solveLensPreview = async () => {
+    setLensCapturing(false);
+    setLensBusy(true);
+    try {
+      const res = await api.lensStudioSolve();
+      if (res.error) {
+        toast(res.error, "error");
+        return;
+      }
+      setLensPreview(res);
+      toast(`Solved: FOV ${res.fov_deg}° · RMS ${res.rms_px} px (${res.quality})`, "ok");
+    } catch (e) {
+      toast(String(e), "error");
+    } finally {
+      setLensBusy(false);
+    }
+  };
+
+  const applyLensPreview = async () => {
+    setLensBusy(true);
+    try {
+      const res = await api.lensStudioApply();
+      if (res.error) {
+        toast(res.error, "error");
+        return;
+      }
+      toast(`Saved ${res.profile}: FOV ${res.fov_deg}° (RMS ${res.rms_px} px)`, "ok");
+    } catch (e) {
+      toast(String(e), "error");
+    } finally {
+      setLensBusy(false);
+    }
+  };
+
+  const resetLensSession = async () => {
+    setLensCapturing(false);
+    setLensState(null);
+    setLensPreview(null);
+    try {
+      await api.lensStudioReset();
+    } catch {}
+  };
 
   // Poll live marker/ChArUco detection at ~3 Hz only on Lens & Multi-Cam ArUco tabs
   useEffect(() => {
@@ -182,47 +308,144 @@ export const CalibrationStudio = memo(function CalibrationStudio({
               className="row"
               style={{ flexWrap: "wrap", gap: 10, marginBottom: 10, alignItems: "center" }}
             >
-              <span className="hint">
-                {step === "lens"
-                  ? "Show ChArUco markers at different tilts across all corners of each camera."
-                  : `Shared markers across cameras: ${
+              {step === "lens" ? (
+                <>
+                  <select
+                    value={lensSlot}
+                    onChange={(e) => setLensSlot(Number(e.target.value))}
+                    disabled={lensCapturing}
+                  >
+                    {slots.map((s) => (
+                      <option key={s.slot} value={s.slot}>
+                        Cam #{s.slot} {s.size ? `(${s.size[0]}×${s.size[1]})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  {!lensCapturing ? (
+                    <button
+                      className="chip"
+                      style={{ borderColor: "var(--accent)" }}
+                      onClick={() => void startLensCapture()}
+                    >
+                      ▶ Start Coverage Capture
+                    </button>
+                  ) : (
+                    <button className="chip" onClick={() => setLensCapturing(false)}>
+                      ⏸ Pause
+                    </button>
+                  )}
+                  <button
+                    className="chip"
+                    disabled={lensBusy || (lensState?.count ?? 0) < 8}
+                    onClick={() => void solveLensPreview()}
+                  >
+                    {lensBusy ? "Solving…" : "Solve (Preview)"}
+                  </button>
+                  <button
+                    className="chip"
+                    disabled={lensBusy || !lensPreview}
+                    onClick={() => void applyLensPreview()}
+                    style={{
+                      borderColor: lensPreview ? "#4ade80" : undefined,
+                      color: lensPreview ? "#86efac" : undefined,
+                    }}
+                  >
+                    ✓ Apply to Config
+                  </button>
+                  <button className="chip" onClick={() => void resetLensSession()}>
+                    Reset
+                  </button>
+                  <span className="grow" />
+                  {lensState && (
+                    <span className="hint">
+                      <strong>{lensState.count}/{lensState.target}</strong> · grid {lensState.covered_cells}/9 ({lensState.coverage_pct}%)
+                      {lensState.locked_spec ? ` · ${lensState.locked_spec}` : ""}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="hint">
+                    {`Shared markers across cameras: ${
                       liveDet?.shared_ids?.length
                         ? liveDet.shared_ids.map((id) => `ID ${id}`).join(", ")
                         : "none yet"
                     }`}
-              </span>
-              {step === "aruco" && slots.length >= 2 && (
-                <>
-                  <span className="grow" />
-                  <label className="hint" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                    size (cm)
-                    <input
-                      value={markerSizeCm}
-                      onChange={(e) => setMarkerSizeCm(e.target.value)}
-                      style={{ width: 52 }}
-                    />
-                  </label>
-                  <label className="hint" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                    frames
-                    <input
-                      value={nFrames}
-                      onChange={(e) => setNFrames(e.target.value)}
-                      style={{ width: 46 }}
-                    />
-                  </label>
-                  <button
-                    className="chip"
-                    disabled={busy || !(liveDet?.shared_ids?.length)}
-                    onClick={() => void runMultiFrameAruco()}
-                    style={{
-                      borderColor: liveDet?.shared_ids?.length ? "var(--accent)" : undefined,
-                    }}
-                  >
-                    {busy ? "Sampling…" : `Capture ${nFrames} frames (median ArUco)`}
-                  </button>
+                  </span>
+                  {slots.length >= 2 && (
+                    <>
+                      <span className="grow" />
+                      <label className="hint" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        size (cm)
+                        <input
+                          value={markerSizeCm}
+                          onChange={(e) => setMarkerSizeCm(e.target.value)}
+                          style={{ width: 52 }}
+                        />
+                      </label>
+                      <label className="hint" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        frames
+                        <input
+                          value={nFrames}
+                          onChange={(e) => setNFrames(e.target.value)}
+                          style={{ width: 46 }}
+                        />
+                      </label>
+                      <button
+                        className="chip"
+                        disabled={busy || !(liveDet?.shared_ids?.length)}
+                        onClick={() => void runMultiFrameAruco()}
+                        style={{
+                          borderColor: liveDet?.shared_ids?.length ? "var(--accent)" : undefined,
+                        }}
+                      >
+                        {busy ? "Sampling…" : `Capture ${nFrames} frames (median ArUco)`}
+                      </button>
+                    </>
+                  )}
                 </>
               )}
             </div>
+
+            {step === "lens" && lensState && (
+              <div className="row" style={{ flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                <span className={`studio-pill ${lensState.accepted ? "ok" : "warn"}`}>
+                  {lensState.reason}
+                </span>
+                <span className={`studio-pill ${lensState.scales.near > 0 ? "ok" : ""}`}>
+                  near: {lensState.scales.near}
+                </span>
+                <span className={`studio-pill ${lensState.scales.mid > 0 ? "ok" : ""}`}>
+                  mid: {lensState.scales.mid}
+                </span>
+                <span className={`studio-pill ${lensState.scales.far > 0 ? "ok" : ""}`}>
+                  far: {lensState.scales.far}
+                </span>
+              </div>
+            )}
+
+            {step === "lens" && lensPreview && (
+              <div className="calib-metrics" style={{ marginBottom: 10, gridTemplateColumns: "repeat(auto-fit, minmax(110px, 1fr))" }}>
+                <div className="calib-metric">
+                  <span>FOV (preview)</span>
+                  <strong>{lensPreview.fov_deg}°</strong>
+                </div>
+                <div className="calib-metric">
+                  <span>RMS error</span>
+                  <strong style={{ color: lensPreview.quality === "excellent" ? "#4ade80" : lensPreview.quality === "good" ? "#38bdf8" : "#fb923c" }}>
+                    {lensPreview.rms_px} px · {lensPreview.quality}
+                  </strong>
+                </div>
+                <div className="calib-metric">
+                  <span>k1 / k2</span>
+                  <strong>{lensPreview.dist_coeffs[0].toFixed(3)} / {lensPreview.dist_coeffs[1].toFixed(3)}</strong>
+                </div>
+                <div className="calib-metric">
+                  <span>Views / dropped</span>
+                  <strong>{lensPreview.frames_used} / {lensPreview.outliers_dropped}</strong>
+                </div>
+              </div>
+            )}
 
             {lastResult && step === "aruco" && (
               <div className="calib-metrics" style={{ marginBottom: 10 }}>
@@ -269,6 +492,37 @@ export const CalibrationStudio = memo(function CalibrationStudio({
                           alt={`cam ${s.slot}`}
                           style={{ width: "100%", display: "block" }}
                         />
+                        {step === "lens" && lensState && s.slot === lensSlot && (
+                          <div
+                            style={{
+                              position: "absolute",
+                              inset: 0,
+                              display: "grid",
+                              gridTemplateColumns: "repeat(3, 1fr)",
+                              gridTemplateRows: "repeat(3, 1fr)",
+                              pointerEvents: "none",
+                            }}
+                          >
+                            {lensState.grid_3x3.map((cnt, ci) => (
+                              <div
+                                key={ci}
+                                style={{
+                                  border: cnt > 0 ? "1px solid rgba(74,222,128,0.55)" : "1px dashed rgba(255,255,255,0.28)",
+                                  background: cnt > 0 ? "rgba(74,222,128,0.16)" : "transparent",
+                                  display: "flex",
+                                  alignItems: "flex-start",
+                                  justifyContent: "flex-end",
+                                  padding: 4,
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                  color: cnt > 0 ? "#86efac" : "rgba(255,255,255,0.45)",
+                                }}
+                              >
+                                {cnt > 0 ? `✓${cnt}` : ""}
+                              </div>
+                            ))}
+                          </div>
+                        )}
                         {det && det.markers && det.markers.length > 0 && (
                           <svg
                             viewBox="0 0 1 1"

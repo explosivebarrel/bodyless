@@ -776,11 +776,9 @@ def detect_lens_sample(
             detector = cv2.aruco.CharucoDetector(board, charucoParams=cp, detectorParams=params)
             if variants is None:
                 variants = [gray]
-            for idx in range(3):
+            for idx in range(2):
                 if idx == 1 and len(variants) < 2:
                     variants.append(cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray))
-                elif idx == 2 and len(variants) < 3:
-                    variants.append(cv2.flip(gray, 1))
                 img = variants[idx]
                 cc, ci, mc, m_ids = detector.detectBoard(img)
                 offset_xy = (0.0, 0.0)
@@ -840,7 +838,6 @@ def detect_lens_sample(
     for img in (
         gray,
         cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray),
-        cv2.flip(gray, 1),
     ):
         corners, ids, _ = det.detectMarkers(img)
         if ids is not None and len(ids) > 0:
@@ -877,35 +874,49 @@ def calibrate_lens_from_samples(
 
     # Fix aspect ratio, principal point, k3, and tangential distortion to prevent
     # polynomial overfitting (e.g. k2=+59, k3=-373) on consumer webcams.
+    # Also seed with a realistic intrinsic guess so Zhang's solver does not collapse
+    # to FOV=150-170 deg on moderately tilted boards.
     flags = (
         cv2.CALIB_FIX_ASPECT_RATIO
         | cv2.CALIB_FIX_PRINCIPAL_POINT
         | cv2.CALIB_ZERO_TANGENT_DIST
         | cv2.CALIB_FIX_K3
+        | cv2.CALIB_USE_INTRINSIC_GUESS
     )
-    try:
-        rms, K, dist, _, _ = cv2.calibrateCamera(
-            v_obj,
-            v_img,
-            (int(frame_w), int(frame_h)),
-            None,
-            None,
-            flags=flags,
-        )
-    except cv2.error:
-        f_guess = float(max(frame_w, frame_h)) * 0.85
-        K_init = np.array(
-            [[f_guess, 0.0, frame_w / 2.0], [0.0, f_guess, frame_h / 2.0], [0.0, 0.0, 1.0]],
-            dtype=np.float64,
-        )
-        rms, K, dist, _, _ = cv2.calibrateCamera(
-            v_obj,
-            v_img,
-            (int(frame_w), int(frame_h)),
-            K_init,
-            None,
-            flags=flags | cv2.CALIB_USE_INTRINSIC_GUESS,
-        )
+    f_guess = float(max(frame_w, frame_h)) * 0.78  # ~65 deg horizontal FOV for 4:3/16:9
+    K_init = np.array(
+        [[f_guess, 0.0, frame_w / 2.0], [0.0, f_guess, frame_h / 2.0], [0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+    rms, K, dist, rvecs, tvecs = cv2.calibrateCamera(
+        v_obj,
+        v_img,
+        (int(frame_w), int(frame_h)),
+        K_init.copy(),
+        None,
+        flags=flags,
+    )
+    # Outlier pruning: drop views whose reprojection error is much worse than the median
+    if len(v_obj) >= 8:
+        per_view = []
+        for vo, vi, rv, tv in zip(v_obj, v_img, rvecs, tvecs):
+            proj, _ = cv2.projectPoints(vo, rv, tv, K, dist)
+            err = float(np.sqrt(np.mean(np.sum((vi.reshape(-1, 2) - proj.reshape(-1, 2)) ** 2, axis=1))))
+            per_view.append(err)
+        med = float(np.median(per_view))
+        thr = max(2.5, med * 3.0)
+        keep_idx = [i for i, e in enumerate(per_view) if e <= thr]
+        if len(keep_idx) >= max(min_frames, 6) and len(keep_idx) < len(v_obj):
+            v_obj = [v_obj[i] for i in keep_idx]
+            v_img = [v_img[i] for i in keep_idx]
+            rms, K, dist, _, _ = cv2.calibrateCamera(
+                v_obj,
+                v_img,
+                (int(frame_w), int(frame_h)),
+                K_init.copy(),
+                None,
+                flags=flags,
+            )
     fx = float(K[0, 0])
     fy = float(K[1, 1])
     cx = float(K[0, 2])
