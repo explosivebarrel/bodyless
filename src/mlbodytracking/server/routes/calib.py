@@ -491,6 +491,190 @@ async def calib_multicam_aruco(request: Request):
     }
 
 
+@router.get("/api/calib/detect_live")
+async def calib_detect_live(request: Request, mode: str = "aruco"):
+    """Live marker/ChArUco corner detection on all active cameras (0..1 normalized coords)."""
+    from mlbodytracking.solve.cam_calib import detect_markers_preview
+
+    camera = get_camera(request.app.state)
+    runtime = getattr(request.app.state, "runtime", None)
+    multi_hub = runtime.get("multi_hub") if runtime else None
+
+    frames_by_slot: dict[int, object] = {}
+    if camera is not None:
+        fr0, _ = camera.latest()
+        if fr0 is not None:
+            frames_by_slot[0] = fr0
+    if multi_hub is not None and hasattr(multi_hub, "all_slots"):
+        for s in sorted(multi_hub.all_slots()):
+            if s == 0:
+                continue
+            src = multi_hub.get_slot(s)
+            if src is not None:
+                fr_s, _ = src.latest()
+                if fr_s is not None:
+                    frames_by_slot[s] = fr_s
+    elif multi_hub is not None and multi_hub.secondary is not None:
+        fr1, _ = multi_hub.secondary.latest()
+        if fr1 is not None:
+            frames_by_slot[1] = fr1
+
+    def _run():
+        out_slots: dict[str, dict] = {}
+        ids_by_slot: dict[int, set[int]] = {}
+        for s, fr in frames_by_slot.items():
+            res = detect_markers_preview(fr, mode=mode)  # type: ignore[arg-type]
+            out_slots[str(s)] = res
+            ids_by_slot[s] = set(res.get("ids", []))
+        shared_ids: list[int] = []
+        if len(ids_by_slot) >= 2:
+            common = set.intersection(*ids_by_slot.values())
+            shared_ids = sorted(common)
+        elif 0 in ids_by_slot:
+            shared_ids = sorted(ids_by_slot[0])
+        return {"mode": mode, "slots": out_slots, "shared_ids": shared_ids}
+
+    return await asyncio.to_thread(_run)
+
+
+@router.post("/api/calib/multicam_aruco_multi")
+async def calib_multicam_aruco_multi(request: Request):
+    """Sample N frames from every camera, take median ArUco corners, and solve extrinsics."""
+    from mlbodytracking.solve.cam_calib import calibrate_multiview_aruco_median
+
+    runtime = getattr(request.app.state, "runtime", None)
+    cfg_app = get_config(request.app.state)
+    solver = get_solver(request.app.state)
+    camera = get_camera(request.app.state)
+    multi_hub = runtime.get("multi_hub") if runtime else None
+    if multi_hub is None or multi_hub.secondary is None:
+        return JSONResponse({"error": "secondary camera is not active"}, status_code=409)
+
+    try:
+        body = (await request.json()) or {}
+    except Exception:
+        body = {}
+    marker_size_cm = float(body.get("marker_size_cm", 16.0))
+    n_frames = max(3, min(40, int(body.get("n_frames", 15))))
+    marker_ids_raw = body.get("marker_ids")
+    marker_ids = tuple(int(m) for m in marker_ids_raw) if isinstance(marker_ids_raw, list) and marker_ids_raw else (0, 1, 2, 3)
+
+    slot_srcs: dict[int, object] = {}
+    if camera is not None:
+        slot_srcs[0] = camera
+    if hasattr(multi_hub, "all_slots"):
+        for s in sorted(multi_hub.all_slots()):
+            if s != 0:
+                src = multi_hub.get_slot(s)
+                if src is not None:
+                    slot_srcs[s] = src
+    elif multi_hub.secondary is not None:
+        slot_srcs[1] = multi_hub.secondary
+
+    samples_by_slot: dict[int, list] = {s: [] for s in slot_srcs}
+    last_ts: dict[int, float | None] = {s: None for s in slot_srcs}
+
+    def _collect():
+        deadline = time.monotonic() + max(1.0, n_frames * 0.08 + 0.8)
+        while time.monotonic() < deadline:
+            done_all = all(len(v) >= n_frames for v in samples_by_slot.values())
+            if done_all:
+                break
+            for s, src in slot_srcs.items():
+                if len(samples_by_slot[s]) >= n_frames:
+                    continue
+                fr, ts = src.latest()  # type: ignore[attr-defined]
+                if fr is not None and ts != last_ts[s]:
+                    last_ts[s] = ts
+                    samples_by_slot[s].append(fr.copy())
+            time.sleep(0.025)
+
+    await asyncio.to_thread(_collect)
+
+    if len(samples_by_slot.get(0, [])) < 1 or sum(1 for s, v in samples_by_slot.items() if s != 0 and v) == 0:
+        return JSONResponse({"error": "could not capture frames from at least two cameras"}, status_code=409)
+
+    fov0 = float(getattr(solver, "fov_deg", None) or (cfg_app.solve.fov_deg if cfg_app else 100.0))
+    fovs_by_slot: dict[int, float] = {0: fov0}
+    dists_by_slot: dict[int, list[float] | None] = {}
+    dist_profs = getattr(getattr(cfg_app, "solve", None), "dist_profiles", None) or {}
+    for s, lst in samples_by_slot.items():
+        if not lst:
+            continue
+        hs_s, ws_s = lst[0].shape[:2]
+        dists_by_slot[s] = dist_profs.get(f"slot{s}:{ws_s}x{hs_s}")
+        if s >= 1:
+            sc_cfg = (
+                cfg_app.secondary_camera
+                if (cfg_app is not None and s == 1)
+                else (cfg_app.extra_cameras[s - 2] if (cfg_app is not None and 0 <= s - 2 < len(cfg_app.extra_cameras)) else None)
+            )
+            fovs_by_slot[s] = float(sc_cfg.fov_deg if sc_cfg is not None else 80.0)
+
+    mv = await asyncio.to_thread(
+        calibrate_multiview_aruco_median,
+        samples_by_slot,
+        fovs_by_slot,
+        marker_size_cm / 100.0,
+        marker_ids,
+        dists_by_slot,
+    )
+    if "error" in mv:
+        return JSONResponse({"error": mv["error"]}, status_code=409)
+
+    calibrated_slots: dict[int, dict] = mv["calibrated"]
+    c0 = calibrated_slots[0]
+    ext_map: dict[int, tuple] = mv["extrinsics"]
+    errors: dict[int, str] = mv["errors"]
+    if not ext_map:
+        first_err = next(iter(errors.values()), "marker not visible on secondary cameras")
+        return JSONResponse({"error": f"secondary camera: {first_err}"}, status_code=409)
+
+    if cfg_app is not None:
+        cfg_app.solve.camera_pitch_deg = float(c0["pitch_deg"])
+        cfg_app.solve.camera_roll_deg = float(c0["roll_deg"])
+        cfg_app.solve.camera_height_m = float(c0["camera_height_m"])
+    if solver is not None:
+        solver.camera_pitch_deg = float(c0["pitch_deg"])
+        solver.camera_roll_deg = float(c0["roll_deg"])
+        solver.camera_height_m = float(c0["camera_height_m"])
+    for s, cs in calibrated_slots.items():
+        if s == 0:
+            continue
+        sc_cfg = (
+            cfg_app.secondary_camera
+            if (cfg_app is not None and s == 1)
+            else (cfg_app.extra_cameras[s - 2] if (cfg_app is not None and 0 <= s - 2 < len(cfg_app.extra_cameras)) else None)
+        )
+        if sc_cfg is not None:
+            sc_cfg.pitch_deg = float(cs["pitch_deg"])
+            sc_cfg.roll_deg = float(cs["roll_deg"])
+            sc_cfg.height_m = float(cs["camera_height_m"])
+            sc_cfg.cam0_rvec = list(c0["rvec"])
+            sc_cfg.cam0_tvec = list(c0["tvec"])
+            sc_cfg.rvec = list(cs["rvec"])
+            sc_cfg.tvec = list(cs["tvec"])
+
+    if runtime is not None:
+        runtime["triangulate_extrinsics_map"] = ext_map
+        if 1 in ext_map:
+            runtime["triangulate_extrinsics"] = ext_map[1]
+    if cfg_app is not None:
+        cfg_app.save()
+
+    return {
+        "method": "multicam_aruco_multi",
+        "marker_id": mv["ref_marker_id"],
+        "markers_used": mv["markers_used"],
+        "frames_used": mv["frames_used"],
+        "calibrated_slots": sorted(calibrated_slots.keys()),
+        "errors": errors,
+        "baseline_m": mv["baseline_m"],
+        "convergence_deg": mv["convergence_deg"],
+        "applied": True,
+    }
+
+
 @router.post("/api/calib/multicam-human-start")
 async def calib_multicam_human_start(request: Request):
     """Start collecting synchronized 2D human keypoint pairs to refine multi-cam extrinsics."""
