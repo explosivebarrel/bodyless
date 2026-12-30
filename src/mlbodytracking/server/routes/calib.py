@@ -925,3 +925,113 @@ async def calib_lens_stop(request: Request):
         return {"stopping": True}
     return {"stopping": False}
 
+
+def _get_slot_source(state, slot: int):
+    if slot == 0:
+        return get_camera(state)
+    runtime = getattr(state, "runtime", None)
+    multi_hub = runtime.get("multi_hub") if runtime else None
+    if multi_hub is None:
+        return None
+    if hasattr(multi_hub, "get_slot"):
+        return multi_hub.get_slot(slot)
+    if slot == 1:
+        return multi_hub.secondary
+    return None
+
+
+@router.post("/api/calib/lens_studio/start")
+async def calib_lens_studio_start(request: Request):
+    """Initialize a coverage-guided ChArUco lens calibration session."""
+    from mlbodytracking.solve.lens_session import LensCalibrationSession
+
+    try:
+        body = (await request.json()) or {}
+    except Exception:
+        body = {}
+    slot = max(0, int(body.get("slot", 0)))
+    target = max(8, min(40, int(body.get("target_frames", 20))))
+    runtime = getattr(request.app.state, "runtime", None)
+    if runtime is None:
+        return JSONResponse({"error": "no runtime"}, status_code=503)
+    sess = LensCalibrationSession(slot=slot, target_frames=target)
+    runtime["lens_studio_session"] = sess
+    return sess._status(accepted=False, reason="ready — show ChArUco board")
+
+
+@router.post("/api/calib/lens_studio/step")
+async def calib_lens_studio_step(request: Request):
+    """Evaluate the latest camera frame against sharpness & 3x3 diversity gates."""
+    runtime = getattr(request.app.state, "runtime", None)
+    sess = (runtime or {}).get("lens_studio_session")
+    if sess is None:
+        return JSONResponse({"error": "no active lens_studio session"}, status_code=409)
+    src = _get_slot_source(request.app.state, sess.slot)
+    if src is None:
+        return JSONResponse({"error": f"camera slot {sess.slot} not available"}, status_code=409)
+    frame, _ = src.latest()
+    if frame is None:
+        return sess._status(accepted=False, reason="waiting for camera frame")
+    return await asyncio.to_thread(sess.add_frame, frame)
+
+
+@router.post("/api/calib/lens_studio/solve")
+async def calib_lens_studio_solve(request: Request):
+    """Solve intrinsics as a preview with RMS diagnostics (does not save yet)."""
+    runtime = getattr(request.app.state, "runtime", None)
+    sess = (runtime or {}).get("lens_studio_session")
+    if sess is None:
+        return JSONResponse({"error": "no active lens_studio session"}, status_code=409)
+    res = await asyncio.to_thread(sess.solve, 8)
+    if "error" in res:
+        return JSONResponse(res, status_code=409)
+    return res
+
+
+@router.post("/api/calib/lens_studio/apply")
+async def calib_lens_studio_apply(request: Request):
+    """Explicitly save the previewed lens calibration result to config.json."""
+    runtime = getattr(request.app.state, "runtime", None)
+    sess = (runtime or {}).get("lens_studio_session")
+    if sess is None or sess.pending_result is None:
+        return JSONResponse({"error": "no solved calibration result to apply"}, status_code=409)
+    res = sess.pending_result
+    slot = int(res["slot"])
+    w, h = int(res["width"]), int(res["height"])
+    fov = float(res["fov_deg"])
+    dist = list(res["dist_coeffs"])
+    prof_key = f"slot{slot}:{w}x{h}"
+
+    cfg_app = get_config(request.app.state)
+    solver = get_solver(request.app.state)
+    if cfg_app is not None:
+        if cfg_app.solve.fov_profiles is None:
+            cfg_app.solve.fov_profiles = {}
+        if cfg_app.solve.dist_profiles is None:
+            cfg_app.solve.dist_profiles = {}
+        cfg_app.solve.fov_profiles[prof_key] = fov
+        cfg_app.solve.dist_profiles[prof_key] = dist
+        if slot == 0:
+            cfg_app.solve.fov_deg = fov
+            if solver is not None:
+                solver.fov_deg = fov
+            pw = getattr(request.app.state, "pose_worker", None)
+            est = getattr(pw, "estimator", None) if pw is not None else None
+            if est is not None and hasattr(est, "fov_deg"):
+                est.fov_deg = fov
+        elif slot == 1:
+            cfg_app.secondary_camera.fov_deg = fov
+        elif 0 <= slot - 2 < len(cfg_app.extra_cameras):
+            cfg_app.extra_cameras[slot - 2].fov_deg = fov
+        cfg_app.save()
+    refresh_extrinsics_fov(runtime, slot, fov)
+    return {"applied": True, "profile": prof_key, **res}
+
+
+@router.post("/api/calib/lens_studio/reset")
+async def calib_lens_studio_reset(request: Request):
+    runtime = getattr(request.app.state, "runtime", None)
+    if runtime is not None:
+        runtime.pop("lens_studio_session", None)
+    return {"reset": True}
+

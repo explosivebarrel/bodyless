@@ -809,4 +809,42 @@ export const api = {
       applied: boolean;
       error?: string;
     }>("/api/calib/multicam_aruco_multi", body),
+  lensStudioStart: (slot: number, target_frames = 20) =>
+    postJson<Record<string, unknown>>("/api/calib/lens_studio/start", { slot, target_frames }),
+  lensStudioStep: () =>
+    postJson<{
+      slot: number;
+      accepted: boolean;
+      reason: string;
+      count: number;
+      target: number;
+      grid_3x3: number[];
+      covered_cells: number;
+      coverage_pct: number;
+      scales: { near: number; mid: number; far: number };
+      sharpness: number | null;
+      locked_spec: string | null;
+      error?: string;
+    }>("/api/calib/lens_studio/step", {}),
+  lensStudioSolve: () =>
+    postJson<{
+      slot: number;
+      width: number;
+      height: number;
+      fov_deg: number;
+      dist_coeffs: number[];
+      rms_px: number;
+      quality: "excellent" | "good" | "poor";
+      frames_used: number;
+      outliers_dropped: number;
+      coverage_pct: number;
+      locked_spec: string | null;
+      error?: string;
+    }>("/api/calib/lens_studio/solve", {}),
+  lensStudioApply: () =>
+    postJson<{ applied: boolean; profile: string; fov_deg: number; rms_px: number; error?: string }>(
+      "/api/calib/lens_studio/apply",
+      {},
+    ),
+  lensStudioReset: () => postJson<{ reset: boolean }>("/api/calib/lens_studio/reset", {}),
 };
