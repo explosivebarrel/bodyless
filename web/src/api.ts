@@ -781,4 +781,32 @@ export const api = {
   setRigPreset: (preset: string) => postJson<RigConfigState>("/api/config/rig/preset", { preset }),
   setRigSlot: (slotData: { slot: string } & Partial<RigSlot>) =>
     postJson<RigConfigState>("/api/config/rig/slot", slotData),
+  calibDetectLive: (mode: "aruco" | "charuco" = "aruco") =>
+    get<{
+      mode: string;
+      shared_ids: number[];
+      slots: Record<
+        string,
+        {
+          ids: number[];
+          markers: { id: number; corners: [number, number][] }[];
+          corners: [number, number][];
+          count: number;
+          ready: boolean;
+        }
+      >;
+    }>(`/api/calib/detect_live?mode=${mode}`),
+  calibMulticamArucoMulti: (body: { marker_size_cm?: number; n_frames?: number; marker_ids?: number[] }) =>
+    postJson<{
+      method: string;
+      marker_id: number;
+      markers_used: number[];
+      frames_used: Record<string, number>;
+      calibrated_slots: number[];
+      errors: Record<string, string>;
+      baseline_m: number | null;
+      convergence_deg: number | null;
+      applied: boolean;
+      error?: string;
+    }>("/api/calib/multicam_aruco_multi", body),
 };

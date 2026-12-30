@@ -928,3 +928,205 @@ def calibrate_lens_from_samples(
         "rms_px": round(float(rms), 3),
         "frames_used": len(v_obj),
     }
+
+
+def detect_markers_preview(
+    frame_bgr: np.ndarray,
+    mode: str = "aruco",
+) -> dict[str, Any]:
+    """Detect ArUco markers or ChArUco/checkerboard corners with 0..1 normalized coords."""
+    if frame_bgr is None or frame_bgr.size == 0:
+        return {"ids": [], "markers": [], "corners": [], "count": 0, "ready": False}
+
+    h, w = frame_bgr.shape[:2]
+    if h <= 0 or w <= 0:
+        return {"ids": [], "markers": [], "corners": [], "count": 0, "ready": False}
+
+    gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY) if frame_bgr.ndim == 3 else frame_bgr
+    mode_l = (mode or "aruco").strip().lower()
+
+    if mode_l == "charuco":
+        if not hasattr(cv2, "aruco"):
+            return {"ids": [], "markers": [], "corners": [], "count": 0, "ready": False}
+        dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+        params = cv2.aruco.DetectorParameters()
+        detector = cv2.aruco.ArucoDetector(dictionary, params)
+        corners, ids, _ = detector.detectMarkers(gray)
+        pts_norm: list[list[float]] = []
+        found_ids: list[int] = []
+        markers_out: list[dict[str, Any]] = []
+        if ids is not None and len(ids) > 0:
+            for c, mid in zip(corners, ids.ravel()):
+                arr = np.asarray(c, dtype=np.float64).reshape(4, 2)
+                mid_i = int(mid)
+                found_ids.append(mid_i)
+                norm_c = [[round(float(x / w), 4), round(float(y / h), 4)] for x, y in arr]
+                markers_out.append({"id": mid_i, "corners": norm_c})
+                pts_norm.extend(norm_c)
+        return {
+            "ids": sorted(set(found_ids)),
+            "markers": markers_out,
+            "corners": pts_norm,
+            "count": len(found_ids),
+            "ready": len(found_ids) >= 4,
+            "width": w,
+            "height": h,
+        }
+
+    # Default: ArUco floor markers (DICT_4X4_50)
+    if not hasattr(cv2, "aruco"):
+        return {"ids": [], "markers": [], "corners": [], "count": 0, "ready": False}
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    params = cv2.aruco.DetectorParameters()
+    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    detector = cv2.aruco.ArucoDetector(dictionary, params)
+    corners, ids, _ = detector.detectMarkers(gray)
+
+    markers_out = []
+    found_ids = []
+    if ids is not None and len(ids) > 0:
+        for c, mid in zip(corners, ids.ravel()):
+            arr = np.asarray(c, dtype=np.float64).reshape(4, 2)
+            mid_i = int(mid)
+            found_ids.append(mid_i)
+            norm_c = [[round(float(x / w), 4), round(float(y / h), 4)] for x, y in arr]
+            markers_out.append({"id": mid_i, "corners": norm_c})
+
+    return {
+        "ids": sorted(set(found_ids)),
+        "markers": markers_out,
+        "corners": [],
+        "count": len(found_ids),
+        "ready": len(found_ids) >= 1,
+        "width": w,
+        "height": h,
+    }
+
+
+def _detect_aruco_corners_px(
+    frame_bgr: np.ndarray,
+    allowed_ids: set[int] | None = None,
+) -> dict[int, np.ndarray]:
+    if frame_bgr is None or frame_bgr.size == 0 or not hasattr(cv2, "aruco"):
+        return {}
+    gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY) if frame_bgr.ndim == 3 else frame_bgr
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    params = cv2.aruco.DetectorParameters()
+    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    detector = cv2.aruco.ArucoDetector(dictionary, params)
+    corners, ids, _ = detector.detectMarkers(gray)
+    out: dict[int, np.ndarray] = {}
+    if ids is None:
+        return out
+    for c, mid in zip(corners, ids.ravel()):
+        mid_i = int(mid)
+        if allowed_ids is not None and mid_i not in allowed_ids:
+            continue
+        arr = np.asarray(c, dtype=np.float64).reshape(4, 2)
+        if mid_i not in out or cv2.contourArea(arr.astype(np.float32)) > cv2.contourArea(out[mid_i].astype(np.float32)):
+            out[mid_i] = arr
+    return out
+
+
+def calibrate_multiview_aruco_median(
+    samples_by_slot: dict[int, list[np.ndarray]],
+    fovs_by_slot: dict[int, float],
+    marker_size_m: float = 0.16,
+    marker_ids: tuple[int, ...] = (0, 1, 2, 3),
+    dists_by_slot: dict[int, list[float] | None] | None = None,
+) -> dict[str, Any]:
+    """Multi-frame median-corner ArUco calibration across cameras (reduces corner jitter)."""
+    allowed = set(int(m) for m in marker_ids) if marker_ids else None
+    median_markers: dict[int, dict[int, np.ndarray]] = {}
+    frames_used: dict[int, int] = {}
+    frame_shapes: dict[int, tuple[int, int]] = {}
+
+    for s, frames in samples_by_slot.items():
+        if not frames:
+            continue
+        h, w = frames[0].shape[:2]
+        frame_shapes[s] = (h, w)
+        per_id: dict[int, list[np.ndarray]] = {}
+        for fr in frames:
+            det = _detect_aruco_corners_px(fr, allowed)
+            for mid, c in det.items():
+                per_id.setdefault(mid, []).append(c)
+        if per_id:
+            median_markers[s] = {
+                mid: np.median(np.stack(lst, axis=0), axis=0)
+                for mid, lst in per_id.items()
+            }
+            frames_used[s] = max(len(lst) for lst in per_id.values())
+
+    m0 = median_markers.get(0, {})
+    if not m0:
+        return {"error": "camera 0: no ArUco markers detected across sampled frames"}
+
+    ref_id = max(
+        m0.keys(),
+        key=lambda mid: (
+            sum(1 for s, ms in median_markers.items() if s != 0 and mid in ms),
+            float(cv2.contourArea(m0[mid].astype(np.float32))),
+        ),
+    )
+
+    h0, w0 = frame_shapes[0]
+    fov0 = float(fovs_by_slot.get(0, 100.0))
+    dist0_raw = (dists_by_slot or {}).get(0)
+    pnp0 = _solve_single_marker_pnp(m0[ref_id], w0, h0, fov0, marker_size_m, dist_coeffs=dist0_raw)
+    if pnp0 is None:
+        return {"error": "camera 0: solvePnP failed on median reference marker"}
+    rvec0, tvec0, c0_info = pnp0
+    c0_info["marker_id"] = ref_id
+    c0_info["markers_used"] = sorted(m0.keys())
+
+    from mlbodytracking.solve.triangulate import relative_extrinsics
+
+    calibrated: dict[int, dict[str, Any]] = {0: c0_info}
+    extrinsics: dict[int, tuple[np.ndarray, np.ndarray, float, float]] = {}
+    errors: dict[int, str] = {}
+    first_baseline = None
+    first_conv = None
+
+    for s in sorted(median_markers.keys()):
+        if s == 0:
+            continue
+        ms = median_markers[s]
+        shared = [mid for mid in m0 if mid in ms]
+        if not shared:
+            errors[s] = f"no shared ArUco markers with Cam 0 (seen: {sorted(ms.keys())})"
+            continue
+        # Pick the shared marker with largest apparent area on slot s
+        pick_id = max(shared, key=lambda mid: float(cv2.contourArea(ms[mid].astype(np.float32))))
+        hs, ws = frame_shapes[s]
+        fovs = float(fovs_by_slot.get(s, 80.0))
+        dist_s_raw = (dists_by_slot or {}).get(s)
+        pnp_s = _solve_single_marker_pnp(ms[pick_id], ws, hs, fovs, marker_size_m, dist_coeffs=dist_s_raw)
+        if pnp_s is None:
+            errors[s] = "solvePnP failed on median marker"
+            continue
+        rvec_s, tvec_s, cs_info = pnp_s
+        cs_info["marker_id"] = pick_id
+        cs_info["markers_used"] = shared
+        calibrated[s] = cs_info
+        # Relative transform against the same shared marker seen by Cam 0
+        pnp0_pick = pnp0 if pick_id == ref_id else _solve_single_marker_pnp(
+            m0[pick_id], w0, h0, fov0, marker_size_m, dist_coeffs=dist0_raw
+        )
+        r0_use, t0_use = (pnp0_pick[0], pnp0_pick[1]) if pnp0_pick is not None else (rvec0, tvec0)
+        R_s0, t_s0, base_m, conv_deg = relative_extrinsics(r0_use, t0_use, rvec_s, tvec_s)
+        extrinsics[s] = (R_s0, t_s0, fov0, fovs)
+        if first_baseline is None:
+            first_baseline = base_m
+            first_conv = conv_deg
+
+    return {
+        "ref_marker_id": ref_id,
+        "markers_used": sorted(m0.keys()),
+        "calibrated": calibrated,
+        "extrinsics": extrinsics,
+        "errors": errors,
+        "frames_used": frames_used,
+        "baseline_m": first_baseline,
+        "convergence_deg": first_conv,
+    }
