@@ -570,7 +570,7 @@ export const CalibrationStudio = memo(function CalibrationStudio({
                             ))}
                           </div>
                         )}
-                        {det && det.markers && det.markers.length > 0 && (
+                        {det && ((det.markers && det.markers.length > 0) || (det.corners && det.corners.length > 0)) && (
                           <svg
                             viewBox="0 0 1 1"
                             preserveAspectRatio="none"
@@ -582,7 +582,7 @@ export const CalibrationStudio = memo(function CalibrationStudio({
                               pointerEvents: "none",
                             }}
                           >
-                            {det.markers.map((m) => {
+                            {det.markers?.map((m) => {
                               const pts = m.corners.map((p) => `${p[0]},${p[1]}`).join(" ");
                               const cx = m.corners.reduce((a, p) => a + p[0], 0) / m.corners.length;
                               const cy = m.corners.reduce((a, p) => a + p[1], 0) / m.corners.length;
@@ -611,6 +611,17 @@ export const CalibrationStudio = memo(function CalibrationStudio({
                                 </g>
                               );
                             })}
+                            {step === "lens" && det.corners?.map((pt, idx) => (
+                              <circle
+                                key={`cc-${idx}`}
+                                cx={pt[0]}
+                                cy={pt[1]}
+                                r={0.011}
+                                fill="#38bdf8"
+                                stroke="#000"
+                                strokeWidth={0.004}
+                              />
+                            ))}
                           </svg>
                         )}
                       </div>
@@ -635,7 +646,7 @@ export const CalibrationStudio = memo(function CalibrationStudio({
                         })
                       ) : (
                         <span className={`studio-pill ${det?.ready ? "ok" : "warn"}`}>
-                          {det ? `${det.count} markers visible` : "scanning…"}
+                          {det ? `${det.count} ChArUco corners` : "scanning…"}
                         </span>
                       )}
                     </div>

@@ -49,11 +49,11 @@ def _board_signature(img_pts: np.ndarray, w: int, h: int) -> tuple[float, float,
     gy = min(2, max(0, int(cy * 3.0)))
     cell = gy * 3 + gx
 
-    # Realistic thresholds for inner corners of an A4 ChArUco board on a webcam:
-    # ~13.5x18 cm inner corners cover ~0.5%-10% of the frame at typical distances.
-    if area >= 0.06:
+    # Calibrated against inner corners of a 4x5 A4 ChArUco board:
+    # inner-corner bbox is ~1/5 of the printed sheet area (e.g. 1.6% inner = 8.1% sheet).
+    if area >= 0.020:
         scale_bucket = "near"
-    elif area >= 0.018:
+    elif area >= 0.008:
         scale_bucket = "mid"
     else:
         scale_bucket = "far"

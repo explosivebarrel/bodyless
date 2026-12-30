@@ -961,25 +961,33 @@ def detect_markers_preview(
             return {"ids": [], "markers": [], "corners": [], "count": 0, "ready": False}
         dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
         params = cv2.aruco.DetectorParameters()
-        detector = cv2.aruco.ArucoDetector(dictionary, params)
-        corners, ids, _ = detector.detectMarkers(gray)
+        params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+        params.minMarkerPerimeterRate = 0.01
+        cp = cv2.aruco.CharucoParameters()
+        cp.minMarkers = 1
+        cp.tryRefineMarkers = True
+        board = cv2.aruco.CharucoBoard((4, 5), 0.045, 0.034, dictionary)
+        detector = cv2.aruco.CharucoDetector(board, charucoParams=cp, detectorParams=params)
+        cc, ci, mc, m_ids = detector.detectBoard(gray)
         pts_norm: list[list[float]] = []
         found_ids: list[int] = []
         markers_out: list[dict[str, Any]] = []
-        if ids is not None and len(ids) > 0:
-            for c, mid in zip(corners, ids.ravel()):
+        if cc is not None and len(cc) > 0:
+            for pt in cc.reshape(-1, 2):
+                pts_norm.append([round(float(pt[0] / w), 4), round(float(pt[1] / h), 4)])
+        if m_ids is not None and mc is not None and len(m_ids) > 0:
+            for c, mid in zip(mc, m_ids.ravel()):
                 arr = np.asarray(c, dtype=np.float64).reshape(4, 2)
                 mid_i = int(mid)
                 found_ids.append(mid_i)
                 norm_c = [[round(float(x / w), 4), round(float(y / h), 4)] for x, y in arr]
                 markers_out.append({"id": mid_i, "corners": norm_c})
-                pts_norm.extend(norm_c)
         return {
             "ids": sorted(set(found_ids)),
             "markers": markers_out,
             "corners": pts_norm,
-            "count": len(found_ids),
-            "ready": len(found_ids) >= 4,
+            "count": len(pts_norm),
+            "ready": len(pts_norm) >= 8,
             "width": w,
             "height": h,
         }
