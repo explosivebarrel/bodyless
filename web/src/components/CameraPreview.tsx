@@ -33,6 +33,11 @@ export function MjpegImg({
 }) {
   const imgRef = useRef<HTMLImageElement>(null);
   const [hidden, setHidden] = useState(document.hidden);
+  const [broken, setBroken] = useState(false);
+
+  useEffect(() => {
+    setBroken(false);
+  }, [src]);
 
   useEffect(() => {
     const onVis = () => setHidden(document.hidden);
@@ -66,9 +71,15 @@ export function MjpegImg({
       className={className}
       alt={alt}
       src={src}
-      style={style}
-      onError={onError}
-      onLoad={onLoad}
+      style={broken ? { ...style, display: "none" } : style}
+      onError={() => {
+        setBroken(true);
+        onError?.();
+      }}
+      onLoad={() => {
+        setBroken(false);
+        onLoad?.();
+      }}
     />
   );
 }
@@ -89,6 +100,7 @@ export const CameraPreview = memo(function CameraPreview({
   storagePrefix?: string;
 }) {
   const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [paused, setPaused] = useState(document.hidden);
   const [nonce, setNonce] = useState(0);
   const [res, setRes] = useState(() => load(`${storagePrefix}_res`, "480p"));
@@ -97,6 +109,7 @@ export const CameraPreview = memo(function CameraPreview({
 
   useEffect(() => {
     setFailed(false);
+    setLoaded(false);
     setNonce((n) => n + 1);
   }, [url]);
 
@@ -129,8 +142,15 @@ export const CameraPreview = memo(function CameraPreview({
           className="cam"
           alt="camera"
           src={`${url}?res=${res}&fps=${fps}&ts=${nonce}`}
-          onError={() => setFailed(true)}
-          onLoad={() => setFailed(false)}
+          style={failed || !loaded ? { display: "none" } : undefined}
+          onError={() => {
+            setFailed(true);
+            setLoaded(false);
+          }}
+          onLoad={() => {
+            setFailed(false);
+            setLoaded(true);
+          }}
         />
       )}
       <div className="row">
