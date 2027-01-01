@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { api, type Status } from "../api";
 import { toast } from "../toast";
 import { useI18n } from "../i18n";
@@ -11,7 +11,8 @@ export type StudioRoute =
   | "engine"
   | "rig"
   | "vr"
-  | "debug";
+  | "debug"
+  | "about";
 
 export const STUDIO_ROUTES: {
   id: StudioRoute;
@@ -26,6 +27,27 @@ export const STUDIO_ROUTES: {
   { id: "rig", labelKey: "nav.rig", icon: "accessibility_new", hintKey: "nav.rig.hint" },
   { id: "vr", labelKey: "nav.vr", icon: "vrpano", hintKey: "nav.vr.hint" },
   { id: "debug", labelKey: "nav.debug", icon: "bug_report", hintKey: "nav.debug.hint" },
+  { id: "about", labelKey: "nav.about", icon: "info", hintKey: "nav.about.hint" },
+];
+
+const PRIVACY_OPTIONS: {
+  id: string;
+  icon: string;
+  labelKey:
+    | "privacy.mode.hide"
+    | "privacy.mode.skeleton"
+    | "privacy.mode.contours"
+    | "privacy.mode.posterize"
+    | "privacy.mode.body_mosaic"
+    | "privacy.mode.off";
+  danger?: boolean;
+}[] = [
+  { id: "hide", icon: "visibility_off", labelKey: "privacy.mode.hide" },
+  { id: "skeleton", icon: "accessibility_new", labelKey: "privacy.mode.skeleton" },
+  { id: "contours", icon: "gesture", labelKey: "privacy.mode.contours" },
+  { id: "posterize", icon: "palette", labelKey: "privacy.mode.posterize" },
+  { id: "body_mosaic", icon: "shield", labelKey: "privacy.mode.body_mosaic" },
+  { id: "off", icon: "warning", labelKey: "privacy.mode.off", danger: true },
 ];
 
 export const StudioSidebar = memo(function StudioSidebar({
@@ -46,10 +68,34 @@ export const StudioSidebar = memo(function StudioSidebar({
   status: Status | null;
 }) {
   const { lang, setLang, t } = useI18n();
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const privacyRef = useRef<HTMLDivElement | null>(null);
+
   const pose = status?.pose;
   const privacyMode = (status?.overlay?.privacy_mode ?? "off").toLowerCase();
   const privacyOff = privacyMode === "off";
   const frozen = !!(pose as { frozen?: boolean } | undefined)?.frozen;
+
+  useEffect(() => {
+    if (!privacyOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (privacyRef.current && !privacyRef.current.contains(e.target as Node)) {
+        setPrivacyOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [privacyOpen]);
+
+  const setPrivacy = (mode: string) => {
+    if (mode === "off" && privacyMode !== "off") {
+      if (!window.confirm(t("privacy.confirmOff"))) return;
+    }
+    setPrivacyOpen(false);
+    api.setOverlay({ privacy_mode: mode as "off" | "hide" | "skeleton" | "contours" | "posterize" | "body_mosaic" })
+      .then(() => toast(t("privacy.updated"), "ok"))
+      .catch((e) => toast(String(e), "error"));
+  };
 
   return (
     <aside className={`studio-left ${collapsed ? "collapsed" : ""}`}>
@@ -70,15 +116,9 @@ export const StudioSidebar = memo(function StudioSidebar({
               className={up ? "dot ok" : "dot bad"}
               title={up ? t("quick.serverOnline") : t("quick.serverOffline")}
             />
+            <span className="grow" />
           </>
         )}
-        {collapsed && (
-          <span
-            className={up ? "dot ok" : "dot bad"}
-            title={up ? `BodyLess ${t("appVersion")} — ${t("quick.serverOnline")}` : `BodyLess ${t("appVersion")} — ${t("quick.serverOffline")}`}
-          />
-        )}
-        <span className="grow" />
         <button
           className="studio-icon-btn"
           onClick={onToggleCollapse}
@@ -86,6 +126,12 @@ export const StudioSidebar = memo(function StudioSidebar({
         >
           <Icon name={collapsed ? "chevron_right" : "chevron_left"} size={18} />
         </button>
+        {collapsed && (
+          <span
+            className={up ? "dot ok" : "dot bad"}
+            title={up ? `BodyLess ${t("appVersion")} — ${t("quick.serverOnline")}` : `BodyLess ${t("appVersion")} — ${t("quick.serverOffline")}`}
+          />
+        )}
       </div>
 
       <nav className="studio-nav" aria-label="Primary navigation">
@@ -153,18 +199,40 @@ export const StudioSidebar = memo(function StudioSidebar({
           {!collapsed && <span>{t("quick.align")}</span>}
         </button>
 
-        <button
-          className={`studio-quick-btn ${privacyOff ? "danger" : "safe"}`}
-          onClick={() => onNavigate("cameras")}
-          title={`${t("quick.privacy")}: ${privacyMode}`}
-        >
-          <Icon name={privacyOff ? "warning" : "shield"} size={16} />
-          {!collapsed && (
-            <span>
-              {t("quick.privacy")}: {privacyOff ? t("quick.privacy.off") : privacyMode}
-            </span>
+        <div className="studio-privacy-wrap" ref={privacyRef}>
+          <button
+            className={`studio-quick-btn ${privacyOff ? "danger" : "safe"}`}
+            onClick={() => setPrivacyOpen((v) => !v)}
+            title={`${t("quick.privacy")}: ${privacyMode}`}
+            aria-expanded={privacyOpen}
+          >
+            <Icon name={privacyOff ? "warning" : "shield"} size={16} />
+            {!collapsed && (
+              <>
+                <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {t("quick.privacy")}: {privacyOff ? t("quick.privacy.off") : privacyMode}
+                </span>
+                <Icon name={privacyOpen ? "expand_less" : "expand_more"} size={15} />
+              </>
+            )}
+          </button>
+
+          {privacyOpen && (
+            <div className={`studio-privacy-menu ${collapsed ? "floating" : ""}`}>
+              {PRIVACY_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`studio-privacy-opt ${privacyMode === opt.id ? "active" : ""} ${opt.danger ? "danger" : ""}`}
+                  onClick={() => setPrivacy(opt.id)}
+                >
+                  <Icon name={opt.icon} size={15} />
+                  <span>{t(opt.labelKey)}</span>
+                </button>
+              ))}
+            </div>
           )}
-        </button>
+        </div>
 
         {!collapsed && (
           <div className="studio-status-pills">

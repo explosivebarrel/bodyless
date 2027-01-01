@@ -1,4 +1,5 @@
 import { api, Status } from "../api";
+import { useI18n } from "../i18n";
 import { toast } from "../toast";
 import { Icon } from "./Icon";
 
@@ -17,6 +18,7 @@ export function OutputsControls({
   onOutputs,
   onGear,
 }: OutputsControlsProps) {
+  const { t } = useI18n();
   return (
     <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
       <label
@@ -75,59 +77,59 @@ export function OutputsControls({
       </label>
       <button
         className="chip"
-        title="Установить/зарегистрировать наш C++ OpenVR-драйвер (driver_bodyless.dll) в SteamVR"
+        title={t("out.installDriver.hint")}
         onClick={() => {
           api.openvrDriverInstall()
-            .then(() => toast("BodyLess OpenVR driver installed! Перезапустите SteamVR.", "ok"))
+            .then(() => toast(t("out.installDriver.toast"), "ok"))
             .catch((e) => toast(String(e), "error"));
         }}
       >
-        <Icon name="settings" size={14} /> Install SteamVR Driver
+        <Icon name="settings" size={14} /> {t("out.installDriver")}
       </button>
       <button
         className="chip"
-        title="Выровнять позицию и поворот трекеров по текущему положению шлема (HMD) в SteamVR"
+        title={t("out.alignHmd.hint")}
         onClick={() => {
           api.openvrAlign(1)
-            .then(() => toast("Трекеры выровнены по шлему в SteamVR!", "ok"))
+            .then(() => toast(t("out.alignHmd.toast"), "ok"))
             .catch((e) => toast(String(e), "error"));
         }}
       >
-        <Icon name="my_location" size={14} /> Align to HMD
+        <Icon name="my_location" size={14} /> {t("out.alignHmd")}
       </button>
       <button
         className={`chip${status?.pose_frozen ? " active" : ""}`}
-        title="Заморозить текущую позу трекеров (удобно чтобы отойти или поправить настройки)"
+        title={t("out.freezePose.hint")}
         onClick={() => {
           const next = !(status?.pose_frozen ?? false);
           api.freezePose(next)
-            .then((r) => toast(r.pose_frozen ? "Поза заморожена" : "Поза разморожена", "ok"))
+            .then((r) => toast(r.pose_frozen ? t("out.frozen.toast") : t("out.unfrozen.toast"), "ok"))
             .catch((e) => toast(String(e), "error"));
         }}
       >
         <Icon name={status?.pose_frozen ? "play_arrow" : "ac_unit"} size={14} />{" "}
-        {status?.pose_frozen ? "Unfreeze Pose" : "Freeze Pose"}
+        {status?.pose_frozen ? t("out.unfreezePose") : t("out.freezePose")}
       </button>
       <button
         className={`chip${status?.virtual_cam?.enabled ? " active" : ""}`}
-        title="Транслировать обработанное превью (с Privacy и скелетом) в виртуальную вебкамеру (OBS Virtual Camera) для Discord/OBS"
+        title={t("out.virtualCam.hint")}
         onClick={() => {
           const next = !(status?.virtual_cam?.enabled ?? false);
           api.configVirtualCam(next)
             .then((r) => {
               if (r.error) toast(`Virtual Cam: ${r.error}`, "error");
-              else toast(r.enabled ? "Virtual Webcam включена (выберите OBS Virtual Camera в Discord)" : "Virtual Webcam выключена", "ok");
+              else toast(r.enabled ? t("out.virtualCamOn") : t("out.virtualCamOff"), "ok");
             })
             .catch((e) => toast(String(e), "error"));
         }}
       >
         <Icon name="videocam" size={14} />{" "}
         {status?.virtual_cam?.enabled
-          ? (status.virtual_cam.active ? `Virtual Cam (${status.virtual_cam.device ?? "ON"})` : "Virtual Cam (Starting…)")
-          : "Virtual Cam"}
+          ? (status.virtual_cam.active ? `${t("out.virtualCam")} (${status.virtual_cam.device ?? "ON"})` : t("out.virtualCamStarting"))
+          : t("out.virtualCam")}
       </button>
-      <button className="chip" title="overlay style" onClick={onGear}>
-        <Icon name="tune" size={14} /> overlay
+      <button className="chip" title={t("out.overlay")} onClick={onGear}>
+        <Icon name="tune" size={14} /> {t("out.overlay")}
       </button>
     </div>
   );

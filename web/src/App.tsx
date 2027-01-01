@@ -11,7 +11,7 @@ import { FilteringPanel } from "./components/FilteringPanel";
 import { ModelPanel } from "./components/ModelPanel";
 import { VrMenuPanel } from "./components/VrMenuPanel";
 import { OverlayModal } from "./components/OverlayModal";
-import { ChangelogModal } from "./components/ChangelogModal";
+import { AboutPage } from "./components/AboutPage";
 import { StudioSidebar, type StudioRoute } from "./components/StudioSidebar";
 import { RightLiveDock } from "./components/RightLiveDock";
 import { Toasts } from "./components/Toasts";
@@ -27,7 +27,7 @@ import type {
 
 const TEL_BUFFER_MAX = 7400;
 const VALID_ROUTES: readonly StudioRoute[] = [
-  "live", "cameras", "calibration", "engine", "rig", "vr", "debug",
+  "live", "cameras", "calibration", "engine", "rig", "vr", "debug", "about",
 ];
 
 function parseHashRoute(): StudioRoute {
@@ -98,7 +98,7 @@ export default function App() {
 
   const [telRecords, setTelRecords] = useState<TelemetryRecord[]>([]);
   const [showOverlayCfg, setShowOverlayCfg] = useState(false);
-  const [showChangelog, setShowChangelog] = useState(false);
+  const [aboutTab, setAboutTab] = useState<"about" | "changelog">("about");
 
   const lastSeq = useRef(0);
   const pendingTel = useRef<TelemetryRecord[]>([]);
@@ -176,7 +176,7 @@ export default function App() {
   const openOverlay = useCallback(() => setShowOverlayCfg(true), []);
 
   // Auto-hide the right dock on pages that already show full-size cameras/isometric view
-  const showRightDock = route !== "live" && route !== "cameras" && route !== "calibration";
+  const showRightDock = route !== "live" && route !== "cameras" && route !== "calibration" && route !== "about";
 
   return (
     <div className="studio-shell">
@@ -185,7 +185,10 @@ export default function App() {
         onNavigate={navigate}
         collapsed={leftCollapsed}
         onToggleCollapse={toggleLeft}
-        onOpenChangelog={() => setShowChangelog(true)}
+        onOpenChangelog={() => {
+          setAboutTab("changelog");
+          navigate("about");
+        }}
         up={up}
         status={status}
       />
@@ -401,6 +404,9 @@ export default function App() {
               />
             </>
           )}
+          {route === "about" && (
+            <AboutPage initialTab={aboutTab} />
+          )}
         </div>
       </main>
 
@@ -421,9 +427,6 @@ export default function App() {
           onClose={() => setShowOverlayCfg(false)}
           onApplied={() => {}}
         />
-      )}
-      {showChangelog && (
-        <ChangelogModal onClose={() => setShowChangelog(false)} />
       )}
     </div>
   );
