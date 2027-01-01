@@ -28,7 +28,7 @@ import type {
 const TEL_BUFFER_MAX = 7400;
 const LEFT_MIN = 176;
 const LEFT_MAX = 380;
-const LEFT_DEFAULT = 210;
+const LEFT_DEFAULT = 224;
 const RIGHT_MIN = 220;
 const RIGHT_MAX = 560;
 const RIGHT_DEFAULT = 310;

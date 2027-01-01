@@ -19,6 +19,7 @@ export const STUDIO_ROUTES: {
   labelKey: `nav.${StudioRoute}`;
   icon: string;
   hintKey: `nav.${StudioRoute}.hint`;
+  footer?: boolean;
 }[] = [
   { id: "live", labelKey: "nav.live", icon: "bolt", hintKey: "nav.live.hint" },
   { id: "cameras", labelKey: "nav.cameras", icon: "videocam", hintKey: "nav.cameras.hint" },
@@ -27,7 +28,7 @@ export const STUDIO_ROUTES: {
   { id: "rig", labelKey: "nav.rig", icon: "accessibility_new", hintKey: "nav.rig.hint" },
   { id: "vr", labelKey: "nav.vr", icon: "vrpano", hintKey: "nav.vr.hint" },
   { id: "debug", labelKey: "nav.debug", icon: "bug_report", hintKey: "nav.debug.hint" },
-  { id: "about", labelKey: "nav.about", icon: "info", hintKey: "nav.about.hint" },
+  { id: "about", labelKey: "nav.about", icon: "info", hintKey: "nav.about.hint", footer: true },
 ];
 
 const PRIVACY_OPTIONS: {
@@ -140,19 +141,43 @@ export const StudioSidebar = memo(function StudioSidebar({
       </div>
 
       <nav className="studio-nav" aria-label="Primary navigation">
-        {STUDIO_ROUTES.map((item) => (
-          <button
-            key={item.id}
-            className={`studio-nav-item ${route === item.id ? "active" : ""}`}
-            onClick={() => onNavigate(item.id)}
-            title={t(item.hintKey)}
-          >
-            <span className="studio-nav-icon">
-              <Icon name={item.icon} size={18} />
-            </span>
-            {!collapsed && <span className="studio-nav-label">{t(item.labelKey)}</span>}
-          </button>
-        ))}
+        {STUDIO_ROUTES.filter((i) => !i.footer).map((item) => {
+          const active = route === item.id;
+          return (
+            <button
+              key={item.id}
+              className={`studio-nav-item ${active ? "active" : ""}`}
+              onClick={() => onNavigate(item.id)}
+              title={t(item.hintKey)}
+              aria-current={active ? "page" : undefined}
+            >
+              <span className="studio-nav-icon">
+                <Icon name={item.icon} size={20} filled={active} />
+              </span>
+              {!collapsed && <span className="studio-nav-label">{t(item.labelKey)}</span>}
+            </button>
+          );
+        })}
+
+        <div className="studio-nav-divider" />
+
+        {STUDIO_ROUTES.filter((i) => i.footer).map((item) => {
+          const active = route === item.id;
+          return (
+            <button
+              key={item.id}
+              className={`studio-nav-item ${active ? "active" : ""}`}
+              onClick={() => onNavigate(item.id)}
+              title={t(item.hintKey)}
+              aria-current={active ? "page" : undefined}
+            >
+              <span className="studio-nav-icon">
+                <Icon name={item.icon} size={20} filled={active} />
+              </span>
+              {!collapsed && <span className="studio-nav-label">{t(item.labelKey)}</span>}
+            </button>
+          );
+        })}
       </nav>
 
       <div className="studio-quick">
