@@ -142,10 +142,26 @@ class MultiHMRDetector:
             return
         os.environ.setdefault("PYOPENGL_PLATFORM", "")  # no EGL on Windows
         sys.path.insert(0, self.repo)
-        os.chdir_default = None
         cwd = os.getcwd()
         try:
             os.chdir(self.repo)  # SMPLX_DIR/MEAN_PARAMS are repo-relative
+            # multi-hmr's utils/__init__.py eagerly imports utils/render.py -> pyrender,
+            # which isn't needed for headless inference; stub it when pyrender is absent.
+            try:
+                import pyrender  # noqa: F401
+            except ImportError:
+                import types
+                if "utils.render" not in sys.modules:
+                    stub = types.ModuleType("utils.render")
+                    for _attr in (
+                        "render_meshes",
+                        "print_distance_on_image",
+                        "render_side_views",
+                        "create_scene",
+                        "OPENCV_TO_OPENGL_CAMERA_CONVENTION",
+                    ):
+                        setattr(stub, _attr, None)
+                    sys.modules["utils.render"] = stub
             from utils import normalize_rgb, get_focalLength_from_fieldOfView
             from model import Model
             import torch as _torch
