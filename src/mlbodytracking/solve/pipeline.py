@@ -125,6 +125,20 @@ class Pipeline:
             self._runtime["pose_frozen"] = self.pose_frozen
         return self.pose_frozen
 
+    def iter_senders(self) -> list[tuple[str, object]]:
+        """Return enabled output senders as (name, sender) pairs."""
+        out: list[tuple[str, object]] = []
+        for name, obj in (
+            ("osc", self.sender),
+            ("vmt", self.vmt),
+            ("openvr_native", self.openvr_native),
+            ("slimevr", self.slimevr),
+            ("steamvr", self.steamvr),
+        ):
+            if obj is not None:
+                out.append((name, obj))
+        return out
+
     def _emit_direct(self, trackers: list, cfg, gate: str = "sent"):
         osc_ms = slimevr_ms = vmt_ms = openvr_native_ms = None
         if self.sender:

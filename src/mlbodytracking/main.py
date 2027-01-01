@@ -63,50 +63,10 @@ def main(stop_event: threading.Event | None = None, server_holder: dict | None =
     if config.pose.enabled:
         if os.path.exists(config.pose.model_path):
             try:
-                from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
+                from mlbodytracking.pose.factory import build_estimator
                 from mlbodytracking.pose.worker import PoseWorker
-                if config.pose.detector == "multihmr":
-                    from mlbodytracking.pose.multihmr import MultiHMRDetector
-                    estimator = MultiHMRDetector(
-                        engine=config.pose.detector_engine,
-                        variant=config.pose.mhmr_variant,
-                        fov_deg=config.solve.fov_deg,
-                        device=config.pose.device,
-                        overlay=vars(config.overlay))
-                elif config.pose.detector == "instanthmr":
-                    from mlbodytracking.pose.instanthmr import \
-                        InstantHMRDetector
-                    estimator = InstantHMRDetector(
-                        model=config.pose.ihmr_model,
-                        engine=config.pose.detector_engine,
-                        device=config.pose.device
-                        if config.pose.device.startswith("cuda")
-                        else "cuda:0",
-                        fov_deg=config.solve.fov_deg,
-                        fit=config.pose.ihmr_fit,
-                        det_model_path=config.pose.det_model_path,
-                        det_frequency=max(150, int(config.pose.det_interval_s * 30)),
-                        det_precision=config.pose.det_precision,
-                        det_cadence_mode=config.pose.det_cadence_mode,
-                        det_interval_s=config.pose.det_interval_s,
-                        det_score_thr=config.pose.det_score_thr,
-                        overlay=vars(config.overlay))
-                else:
-                    pose_path, _precision = resolve_precision(
-                        config.pose.model_path, config.pose.model_precision)
-                    estimator = RTMW3D(
-                        model_path=pose_path,
-                        det_model_path=config.pose.det_model_path,
-                        det_frequency=config.pose.det_frequency,
-                        device=config.pose.device,
-                        kpt_thr=config.pose.kpt_thr,
-                        motion_gate_enabled=config.pose.motion_gate_enabled,
-                        motion_gate_frac=config.pose.motion_gate_frac,
-                        motion_gate_force=config.pose.motion_gate_force,
-                        precision=_precision,
-                        engine=config.pose.engine,
-                        trt_model_path=config.pose.model_path,
-                        baked_decoder=config.pose.baked_decoder)
+
+                estimator = build_estimator(config)
 
                 # solve + filter + OSC/SteamVR ride on the pose thread
                 frame_hook = None

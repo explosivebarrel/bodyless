@@ -976,7 +976,14 @@ body.studio-resizing .studio-right {
   cursor: pointer;
   font-size: 13px;
   padding: 0;
+  line-height: 1;
   transition: background 140ms ease, color 140ms ease;
+}
+.studio-icon-btn .ms-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
 }
 .studio-left.collapsed .studio-brand-row .studio-icon-btn {
   width: 100%;
@@ -1379,15 +1386,20 @@ body.studio-resizing .studio-right {
 }
 
 .version-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0 7px;
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.4px;
-  color: var(--muted);
-  background: var(--surface-high);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 1px 5px;
-  line-height: 1.4;
+  line-height: 1;
+  color: var(--md-sys-color-on-surface-variant);
+  background: var(--md-sys-color-surface-container-high);
+  border: none;
+  border-radius: var(--md-sys-shape-full);
+  white-space: nowrap;
 }
 
 .lang-switch {
