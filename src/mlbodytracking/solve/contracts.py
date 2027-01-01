@@ -49,22 +49,23 @@ class Observation:
         return float(np.mean(self.scores[idx]))
 
 
-class SolverStrategy:
+@runtime_checkable
+class SolverStrategy(Protocol):
     """Protocol every solver strategy implements."""
 
     name: str
     last_metric: np.ndarray | None   # (N,3) metric points for calib/SteamVR
 
     def solve_obs(self, obs: Observation) -> list:
-        raise NotImplementedError
+        ...
 
     def reset(self) -> None:
-        raise NotImplementedError
+        ...
 
     def apply_config(self, cfg) -> None:
         """Apply a SolveConfig live; must invalidate learned history when
         geometry/depth params changed."""
-        raise NotImplementedError
+        ...
 
 
 @runtime_checkable
@@ -72,13 +73,26 @@ class PoseEstimator(Protocol):
     """Protocol implemented by detectors (RTMW3D, MultiHMRDetector, InstantHMRDetector)."""
 
     def process(self, frame: np.ndarray,
-                draw: bool = True) -> tuple[np.ndarray | None, dict, Observation | None]:
+                draw: bool = True,
+                slot: int = 0) -> tuple[np.ndarray | None, dict, Observation | None]:
+        ...
+
+
+@runtime_checkable
+class BatchPoseEstimator(PoseEstimator, Protocol):
+    """Optional extension for estimators supporting batched multi-camera inference."""
+
+    def process_batch(
+        self,
+        frames: dict[int, np.ndarray],
+        draw: bool = True,
+    ) -> dict[int, tuple[np.ndarray | None, dict, Observation | None]]:
         ...
 
 
 @runtime_checkable
 class TrackerSender(Protocol):
-    """Protocol for output senders (OSCTrackerSender, SteamVRDriver, SlimeVRFeeder)."""
+    """Protocol for output senders (OSCTrackerSender, SteamVRDriver, SlimeVRFeeder, VMT, OpenVRNative)."""
 
     def send(self, trackers: list) -> None:
         ...

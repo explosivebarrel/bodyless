@@ -262,6 +262,10 @@ class SlimeVRFeeder:
 
     # -- runtime -------------------------------------------------------------
 
+    def send(self, trackers: list, t: float | None = None) -> None:
+        """TrackerSender protocol adapter forwarding to update(trackers, t)."""
+        self.update(trackers, time.time() if t is None else t)
+
     def update(self, trackers, t: float) -> None:
         """Send rotation+position for every mapped tracker. Reconnects if
         the handshake never happened or the server went silent too long.

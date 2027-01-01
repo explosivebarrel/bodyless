@@ -87,6 +87,7 @@ def _rot_from_triad(x: np.ndarray, w: np.ndarray) -> np.ndarray:
 
 
 class SkeletonSolver:
+    name = "keypoint_dz"
     # yaw calibration rotates only the limb OFFSETS around the hip; the hip
     # position itself stays in the camera frame (the rig pivots in place)
     yaw_rotates_position = False

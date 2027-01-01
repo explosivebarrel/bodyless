@@ -45,10 +45,18 @@ const VALID_ROUTES: readonly StudioRoute[] = [
   "live", "cameras", "calibration", "engine", "rig", "vr", "debug", "about",
 ];
 
-function parseHashRoute(): StudioRoute {
-  const raw = window.location.hash.replace(/^#\/?/, "").trim().toLowerCase();
-  if ((VALID_ROUTES as readonly string[]).includes(raw)) {
-    return raw as StudioRoute;
+function parseSpaRoute(): StudioRoute {
+  // Support migrating legacy hash URLs like /#/cameras seamlessly
+  const hashRaw = window.location.hash.replace(/^#\/?/, "").trim().toLowerCase();
+  if ((VALID_ROUTES as readonly string[]).includes(hashRaw)) {
+    try {
+      window.history.replaceState(null, "", `/${hashRaw}`);
+    } catch {}
+    return hashRaw as StudioRoute;
+  }
+  const pathRaw = window.location.pathname.replace(/^\/+|\/+$/g, "").trim().toLowerCase();
+  if ((VALID_ROUTES as readonly string[]).includes(pathRaw)) {
+    return pathRaw as StudioRoute;
   }
   try {
     const saved = localStorage.getItem("studio_route");
@@ -59,19 +67,20 @@ function parseHashRoute(): StudioRoute {
   return "live";
 }
 
-function useHashRoute(): [StudioRoute, (r: StudioRoute) => void] {
-  const [route, setRoute] = useState<StudioRoute>(parseHashRoute);
+function useSpaRoute(): [StudioRoute, (r: StudioRoute) => void] {
+  const [route, setRoute] = useState<StudioRoute>(parseSpaRoute);
 
   useEffect(() => {
-    const onHash = () => setRoute(parseHashRoute());
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    const onPop = () => setRoute(parseSpaRoute());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
   }, []);
 
   const navigate = useCallback((r: StudioRoute) => {
     setRoute(r);
-    if (window.location.hash !== `#/${r}`) {
-      window.location.hash = `#/${r}`;
+    const target = `/${r}`;
+    if (window.location.pathname !== target || window.location.hash) {
+      window.history.pushState(null, "", target);
     }
     try { localStorage.setItem("studio_route", r); } catch {}
   }, []);
@@ -88,7 +97,7 @@ const MemoAnthro = memo(AnthroPanel);
 export default function App() {
   const { t } = useI18n();
   const { data: status, up } = useStatusSocket<Status>();
-  const [route, navigate] = useHashRoute();
+  const [route, navigate] = useSpaRoute();
   const [leftCollapsed, setLeftCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem("studio_left_collapsed") === "1"; } catch { return false; }
   });
