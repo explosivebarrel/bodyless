@@ -79,16 +79,23 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
     app.state.runtime = runtime
     app.state.started = time.time()
 
-    # Frontend SPA mounting
+    # Frontend SPA mounting (clean History API paths, no #/ hash)
+    _SPA_ROUTES = ("live", "cameras", "calibration", "engine", "rig", "vr", "debug", "about")
     if WEB_DIST.is_dir():
         app.mount("/assets", StaticFiles(directory=WEB_DIST / "assets"), name="assets")
 
-        @app.get("/", include_in_schema=False)
-        async def index():
+        def _serve_spa() -> HTMLResponse:
             # no-cache: index.html references a hashed bundle
             return HTMLResponse(
                 (WEB_DIST / "index.html").read_text(encoding="utf-8"),
                 headers={"Cache-Control": "no-cache"})
+
+        @app.get("/", include_in_schema=False)
+        async def index():
+            return _serve_spa()
+
+        for _route in _SPA_ROUTES:
+            app.add_api_route(f"/{_route}", _serve_spa, methods=["GET"], include_in_schema=False)
     else:
         @app.get("/", include_in_schema=False)
         async def index():
