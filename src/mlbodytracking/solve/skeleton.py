@@ -32,7 +32,7 @@ from scipy.spatial.transform import Rotation as R
 
 from mlbodytracking.solve.anthro import priors as _anthro_priors
 from mlbodytracking.solve.depth_vote import DepthVote
-from mlbodytracking.solve.geometry import focal_px, pixel_to_ray_dir
+from mlbodytracking.solve.geometry import camera_rotation_matrix, focal_px, pixel_to_ray_dir
 from mlbodytracking.solve.ground import FootGroundConstraint
 
 log = logging.getLogger(__name__)
@@ -184,6 +184,10 @@ class SkeletonSolver:
         self._torso_hist: deque[np.ndarray] = deque(maxlen=5)  # anti-Jackson
         self.last_metric: np.ndarray | None = None   # (133,3) world points
         self.last_hip_mid: np.ndarray | None = None
+        self._prev_world: np.ndarray | None = None
+        self._prev_world_t: float = 0.0
+        self.limb_max_step_m: float = 0.28
+        self.bone_len_tol: float = 0.45
 
     def reset(self) -> None:
         """Reset calibration and all smoothing/filter history."""
@@ -236,6 +240,8 @@ class SkeletonSolver:
         self.anchor_x_m = float(getattr(c, "anchor_x_m", 0.0))
         self.floor_clamp = bool(getattr(c, "floor_clamp", False))
         self.floor_min_y_m = float(getattr(c, "floor_min_y_m", 0.02))
+        self.limb_max_step_m = float(getattr(c, "limb_max_step_m", 0.28))
+        self.bone_len_tol = float(getattr(c, "bone_len_tol", 0.45))
         # scale_m is calibration state, NOT applied here: reload must not
         # wipe an in-session scale/yaw calibration
         # keep the vote's anthropometry in sync with the applied config
@@ -420,16 +426,8 @@ class SkeletonSolver:
             if np.any(valid_wp):
                 w = wp[:n_wp][valid_wp].copy()
                 w[:, 1] *= -1.0
-                p_rad = math.radians(self.camera_pitch_deg or 0.0)
-                r_rad = math.radians(self.camera_roll_deg or 0.0)
-                if r_rad != 0.0 or p_rad != 0.0:
-                    cr, sr = math.cos(r_rad), math.sin(r_rad)
-                    cp, sp = math.cos(p_rad), math.sin(p_rad)
-                    R_cam = np.array([
-                        [cr, -sr, 0.0],
-                        [cp * sr, cp * cr, -sp],
-                        [sp * sr, sp * cr, cp],
-                    ], dtype=float)
+                if (self.camera_roll_deg or 0.0) != 0.0 or (self.camera_pitch_deg or 0.0) != 0.0:
+                    R_cam = camera_rotation_matrix(self.camera_pitch_deg or 0.0, self.camera_roll_deg or 0.0)
                     w = w @ R_cam.T
                 w[:, 1] += (self.camera_height_m or 0.0) + self.hip_y_offset
                 # Shift monocular fallback points to align with triangulated 3D space
@@ -437,6 +435,19 @@ class SkeletonSolver:
                 delta_wp = np.median(w - pts[:n_wp][valid_wp], axis=0)
                 pts += delta_wp
                 pts[:n_wp][valid_wp] = w
+                from mlbodytracking.solve.mesh_solver import stabilize_world_limbs
+                now_t = time.monotonic()
+                dt = (now_t - self._prev_world_t) if self._prev_world is not None else None
+                pts = stabilize_world_limbs(
+                    pts,
+                    self._prev_world,
+                    dt,
+                    user_height_m=float(self.user_height_m or 1.75),
+                    bone_len_tol=float(getattr(self, "bone_len_tol", 0.45)),
+                    limb_max_step_m=float(getattr(self, "limb_max_step_m", 0.28)),
+                )
+                self._prev_world = pts.copy()
+                self._prev_world_t = now_t
                 if L_HIP < n_wp and R_HIP < n_wp and valid_wp[L_HIP] and valid_wp[R_HIP]:
                     hip_world = (pts[L_HIP] + pts[R_HIP]) / 2.0
         shoulder_mid = (pts[L_SHOULDER] + pts[R_SHOULDER]) / 2.0

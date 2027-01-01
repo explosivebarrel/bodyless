@@ -117,10 +117,13 @@ class InstantHMRDetector:
                  det_cadence_mode: str = "periodic",
                  det_interval_s: float = 2.0,
                  det_score_thr: float = 0.35,
+                 pose_filter: str = "off",
                  overlay: dict | None = None):
         self.repo = repo_path
         self.model = model
         self.fit = fit
+        self.pose_filter_kind = (pose_filter or "off").strip().lower()
+        self._slot_pose_filters: dict[int, Any] = {}
         self.device = device  # cuda:N | cpu
         self.engine = engine  # cuda | tensorrt
         self.fov_deg = fov_deg
@@ -146,8 +149,15 @@ class InstantHMRDetector:
     def update_detector_config(self, det_precision: str | None = None,
                                det_cadence_mode: str | None = None,
                                det_interval_s: float | None = None,
-                               det_score_thr: float | None = None) -> None:
+                               det_score_thr: float | None = None,
+                               pose_filter: str | None = None) -> None:
         """Dynamically update detector parameters without reloading InstantHMR."""
+        if pose_filter is not None:
+            kind = pose_filter.strip().lower()
+            if kind != self.pose_filter_kind:
+                self.pose_filter_kind = kind
+                self._slot_pose_filters.clear()
+                log.info("InstantHMR pre-mesh pose_filter set to %s", kind)
         if det_cadence_mode is not None:
             self.det_cadence_mode = det_cadence_mode
         if det_interval_s is not None:
@@ -210,6 +220,10 @@ class InstantHMRDetector:
                 from instanthmr.models import resolve_body
                 model_path = resolve_model(self.model, fit=self.fit)
                 body_path = resolve_body(model_path)
+                log.info(
+                    "InstantHMR loading %s (fit=%d, engine=%s, device=%s)...",
+                    self.model, self.fit, self.engine, self.device,
+                )
                 init_dev = "cpu" if is_dml else self.device
                 hmr = InstantHMR(model_path, body_path, device=init_dev,
                                  max_batch=1 if is_dml else 4)
@@ -223,7 +237,16 @@ class InstantHMRDetector:
                         raise RuntimeError("TensorRT requested, but TensorrtExecutionProvider is not available")
                     dev_id = self._cuda_dev_id()
                     cache_dir = str(Path("models/trt_cache") / f"instanthmr-{self.model}-fit{self.fit}-gpu{dev_id}")
+                    has_cache = Path(cache_dir).exists() and any(Path(cache_dir).glob("*.engine"))
                     Path(cache_dir).mkdir(parents=True, exist_ok=True)
+                    if not has_cache:
+                        log.warning(
+                            "InstantHMR: compiling NEW TensorRT engine for %s (fit=%d) on gpu:%d — "
+                            "this can take 2-5 min and ~4 GB RAM on first run (cache: %s)",
+                            self.model, self.fit, dev_id, cache_dir,
+                        )
+                    else:
+                        log.info("InstantHMR: loading cached TensorRT engine from %s", cache_dir)
                     img_sz = int(getattr(hmr, "input_size", 288))
                     n_c = int(getattr(hmr, "n_crops", 0))
                     if n_c == 0:
@@ -421,10 +444,30 @@ class InstantHMRDetector:
                 pass
         return 0
 
+    def _get_slot_pose_filter(self, slot: int):
+        """Return a per-slot InstantHMR PoseFilter, or None when disabled."""
+        kind = getattr(self, "pose_filter_kind", "off")
+        if not kind or kind == "off":
+            return None
+        pf = self._slot_pose_filters.get(slot)
+        if pf is not None:
+            return pf
+        try:
+            sys.path.insert(0, self.repo)
+            from instanthmr.smoothing import PoseFilter
+            pf = PoseFilter(kind=kind)
+            self._slot_pose_filters[slot] = pf
+            return pf
+        except Exception as exc:
+            log.warning("InstantHMR PoseFilter(%r) unavailable: %s", kind, exc)
+            return None
+
     def _can_cuda_iobind(self) -> bool:
         if self._hmr is None or not isinstance(getattr(self._hmr, "n_crops", None), int):
             return False
         if self.provider not in ("CUDAExecutionProvider", "TensorrtExecutionProvider"):
+            return False
+        if getattr(self, "pose_filter_kind", "off") != "off":
             return False
         if getattr(self._hmr, "pose_filter", None) is not None:
             return False
@@ -512,8 +555,11 @@ class InstantHMRDetector:
                         if self._hmr.n_crops
                         else self._hmr._estimate(rgb, boxes_arg, focal)
                     )
-                    if getattr(self._hmr, "pose_filter", None) is not None:
-                        outs["mhr_params"] = self._hmr.pose_filter(boxes_arg, outs["mhr_params"], None)
+                    pf = self._get_slot_pose_filter(slot)
+                    if pf is not None:
+                        outs["mhr_params"] = pf(boxes_arg, outs["mhr_params"], time.monotonic())
+                    elif getattr(self._hmr, "pose_filter", None) is not None:
+                        outs["mhr_params"] = self._hmr.pose_filter(boxes_arg, outs["mhr_params"], time.monotonic())
                     joints_3d = self._hmr.body.run(
                         ["joints_3d"],
                         {"mhr_params": outs["mhr_params"], "shape_params": outs["shape_params"]},
@@ -620,7 +666,8 @@ class InstantHMRDetector:
             det_ms_total += det_ms
             detected = box is not None and score >= self.det_score_thr
             slot_meta[s] = {"frame": frame_bgr, "h": h, "w": w, "det_ms": det_ms,
-                            "detected": detected, "score": float(score) if detected else 0.0}
+                            "detected": detected, "score": float(score) if detected else 0.0,
+                            "box": np.asarray(box, dtype=np.float32) if detected else None}
             if detected:
                 rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                 crop, cliff, sq = self._hmr._crop(rgb, np.asarray(box, dtype=np.float32), 1.0, self._focal_px(w, h))
@@ -648,6 +695,14 @@ class InstantHMRDetector:
                     mhr_p, shp_p, cam_b, j2_b = self._hmr.network.run(
                         names, {"image": c_sub, "cliff_cond": cl_sub}
                     )
+                    if getattr(self, "pose_filter_kind", "off") != "off":
+                        now_pf = time.monotonic()
+                        mhr_p = mhr_p.copy()
+                        for bi, sl in enumerate(batch_slots[start:start + mb]):
+                            pf = self._get_slot_pose_filter(sl)
+                            if pf is not None and slot_meta[sl]["box"] is not None:
+                                b_arr = [slot_meta[sl]["box"]]
+                                mhr_p[bi:bi + 1] = pf(b_arr, mhr_p[bi:bi + 1], now_pf)
                     j3_b = self._hmr.body.run(["joints_3d"], {"mhr_params": mhr_p, "shape_params": shp_p})[0]
                 j3d_chunks.append(j3_b)
                 cam_chunks.append(cam_b)

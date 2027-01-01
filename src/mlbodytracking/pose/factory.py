@@ -16,10 +16,10 @@ log = logging.getLogger(__name__)
 
 def known_detectors() -> list[str]:
     """Return all supported pose detector identifiers."""
-    return ["rtmw3d", "instanthmr", "multihmr"]
+    return ["rtmw3d", "instanthmr", "multihmr", "nlf"]
 
 
-def build_estimator(config: Any) -> PoseEstimator:
+def build_estimator(config: Any, baked_decoder: bool | None = None) -> PoseEstimator:
     """Build the configured pose estimator (RTMW3D, InstantHMR, or MultiHMR)."""
     detector = str(getattr(config.pose, "detector", "rtmw3d") or "rtmw3d").strip().lower()
 
@@ -39,7 +39,7 @@ def build_estimator(config: Any) -> PoseEstimator:
 
         device = config.pose.device if config.pose.device.startswith("cuda") else "cuda:0"
         return InstantHMRDetector(
-            model=config.pose.ihmr_model,
+            model=getattr(config.pose, "ihmr_model", "medium"),
             engine=config.pose.detector_engine,
             device=device,
             fov_deg=config.solve.fov_deg,
@@ -50,18 +50,32 @@ def build_estimator(config: Any) -> PoseEstimator:
             det_cadence_mode=config.pose.det_cadence_mode,
             det_interval_s=config.pose.det_interval_s,
             det_score_thr=config.pose.det_score_thr,
+            pose_filter=getattr(config.pose, "ihmr_pose_filter", "off"),
+            overlay=vars(config.overlay),
+        )
+
+    if detector == "nlf":
+        from mlbodytracking.pose.nlf import NLFDetector
+
+        return NLFDetector(
+            engine=config.pose.detector_engine,
+            device=config.pose.device,
+            fov_deg=config.solve.fov_deg,
             overlay=vars(config.overlay),
         )
 
     if detector == "rtmw3d":
+        import os
+
         from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
 
         pose_path, precision = resolve_precision(
             config.pose.model_path, config.pose.model_precision
         )
+        trt_path = config.pose.model_path if os.path.exists(config.pose.model_path) else pose_path
         return RTMW3D(
             model_path=pose_path,
-            det_model_path=config.pose.det_model_path,
+            det_model_path=config.pose.det_model_path or None,
             det_frequency=config.pose.det_frequency,
             device=config.pose.device,
             kpt_thr=config.pose.kpt_thr,
@@ -70,8 +84,8 @@ def build_estimator(config: Any) -> PoseEstimator:
             motion_gate_force=config.pose.motion_gate_force,
             precision=precision,
             engine=config.pose.engine,
-            trt_model_path=config.pose.model_path,
-            baked_decoder=config.pose.baked_decoder,
+            trt_model_path=trt_path,
+            baked_decoder=config.pose.baked_decoder if baked_decoder is None else baked_decoder,
         )
 
     raise ValueError(

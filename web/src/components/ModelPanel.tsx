@@ -14,6 +14,7 @@ const DETECTOR_LABELS: Record<string, string> = {
   rtmw3d: "rtmw3d (keypoints)",
   multihmr: "Multi-HMR (SMPL-X mesh)",
   instanthmr: "InstantHMR (MHR mesh, fast)",
+  nlf: "NLF (TorchScript, experimental)",
 };
 const MHMR_VARIANT_LABELS: Record<string, string> = {
   "896_L": "896 L (116 ms TRT)",
@@ -496,6 +497,21 @@ export const ModelPanel = memo(function ModelPanel({
                 <option value="2">2 (2-crop)</option>
               </select>
             </div>
+            <div className="md3-field">
+              <span className="md3-label">pose filter</span>
+              <select
+                disabled={busy}
+                value={solve?.ihmr_pose_filter ?? "off"}
+                onChange={(e) => applyDetector(`ihmr pose filter ${e.target.value}`,
+                                              { detector: "instanthmr",
+                                                ihmr_pose_filter: e.target.value })}
+                title="Внутренний фильтр углов MHR ДО построения скелета/меша (отдельно от пайплайн-фильтра OneEuro)"
+              >
+                <option value="off">off (none)</option>
+                <option value="one-euro">one-euro (MHR)</option>
+                <option value="alpha-beta">alpha-beta (MHR)</option>
+              </select>
+            </div>
           </>
         )}
       </div>
@@ -679,7 +695,7 @@ export const ModelPanel = memo(function ModelPanel({
             }
           >
             {caps.solver_strategies.map((id) => {
-              const isMeshDet = detector === "multihmr" || detector === "instanthmr";
+              const isMeshDet = detector === "multihmr" || detector === "instanthmr" || detector === "nlf";
               const compat = isMeshDet ? id === "mesh" : id !== "mesh";
               return (
                 <option key={id} value={id} disabled={!compat}>

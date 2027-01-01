@@ -135,7 +135,7 @@ def test_build_estimator_falls_back_cuda0_for_cpu_device(monkeypatch):
 def test_build_estimator_rejects_unknown():
     with pytest.raises(ValueError, match="unknown pose detector"):
         build_estimator(_fake_config("bogus"))
-    assert set(known_detectors()) == {"rtmw3d", "instanthmr", "multihmr"}
+    assert set(known_detectors()) == {"rtmw3d", "instanthmr", "multihmr", "nlf"}
 
 
 def test_concrete_classes_match_protocol_contracts():
