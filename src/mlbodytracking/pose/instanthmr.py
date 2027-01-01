@@ -220,6 +220,10 @@ class InstantHMRDetector:
                 from instanthmr.models import resolve_body
                 model_path = resolve_model(self.model, fit=self.fit)
                 body_path = resolve_body(model_path)
+                log.info(
+                    "InstantHMR loading %s (fit=%d, engine=%s, device=%s)...",
+                    self.model, self.fit, self.engine, self.device,
+                )
                 init_dev = "cpu" if is_dml else self.device
                 hmr = InstantHMR(model_path, body_path, device=init_dev,
                                  max_batch=1 if is_dml else 4)
@@ -233,7 +237,16 @@ class InstantHMRDetector:
                         raise RuntimeError("TensorRT requested, but TensorrtExecutionProvider is not available")
                     dev_id = self._cuda_dev_id()
                     cache_dir = str(Path("models/trt_cache") / f"instanthmr-{self.model}-fit{self.fit}-gpu{dev_id}")
+                    has_cache = Path(cache_dir).exists() and any(Path(cache_dir).glob("*.engine"))
                     Path(cache_dir).mkdir(parents=True, exist_ok=True)
+                    if not has_cache:
+                        log.warning(
+                            "InstantHMR: compiling NEW TensorRT engine for %s (fit=%d) on gpu:%d — "
+                            "this can take 2-5 min and ~4 GB RAM on first run (cache: %s)",
+                            self.model, self.fit, dev_id, cache_dir,
+                        )
+                    else:
+                        log.info("InstantHMR: loading cached TensorRT engine from %s", cache_dir)
                     img_sz = int(getattr(hmr, "input_size", 288))
                     n_c = int(getattr(hmr, "n_crops", 0))
                     if n_c == 0:
