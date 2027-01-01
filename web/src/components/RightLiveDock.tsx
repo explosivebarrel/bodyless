@@ -11,12 +11,14 @@ export const RightLiveDock = memo(function RightLiveDock({
   status,
   onOpenCameras,
   onGear,
+  width,
 }: {
   open: boolean;
   onToggle: () => void;
   status: Status | null;
   onOpenCameras: () => void;
   onGear: () => void;
+  width?: number;
 }) {
   const { t } = useI18n();
   const [dockTab, setDockTab] = useState<"cams" | "iso">("cams");
@@ -39,7 +41,7 @@ export const RightLiveDock = memo(function RightLiveDock({
   }
 
   return (
-    <aside className="studio-right">
+    <aside className="studio-right" style={width ? { width } : undefined}>
       <div className="studio-dock-header">
         <div className="studio-dock-tabs">
           <button

@@ -26,6 +26,20 @@ import type {
 } from "./api";
 
 const TEL_BUFFER_MAX = 7400;
+const LEFT_MIN = 176;
+const LEFT_MAX = 380;
+const LEFT_DEFAULT = 210;
+const RIGHT_MIN = 220;
+const RIGHT_MAX = 560;
+const RIGHT_DEFAULT = 310;
+
+function readClampedWidth(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const raw = Number(localStorage.getItem(key));
+    if (Number.isFinite(raw) && raw >= min && raw <= max) return Math.round(raw);
+  } catch {}
+  return fallback;
+}
 const VALID_ROUTES: readonly StudioRoute[] = [
   "live", "cameras", "calibration", "engine", "rig", "vr", "debug", "about",
 ];
@@ -80,6 +94,52 @@ export default function App() {
   const [rightOpen, setRightOpen] = useState<boolean>(() => {
     try { return localStorage.getItem("studio_right_open") !== "0"; } catch { return true; }
   });
+  const [leftWidth, setLeftWidth] = useState<number>(() =>
+    readClampedWidth("studio_left_width", LEFT_DEFAULT, LEFT_MIN, LEFT_MAX),
+  );
+  const [rightWidth, setRightWidth] = useState<number>(() =>
+    readClampedWidth("studio_right_width", RIGHT_DEFAULT, RIGHT_MIN, RIGHT_MAX),
+  );
+  const [draggingSide, setDraggingSide] = useState<"left" | "right" | null>(null);
+
+  const startResize = useCallback((side: "left" | "right", startX: number) => {
+    const originWidth = side === "left" ? leftWidth : rightWidth;
+    setDraggingSide(side);
+    document.body.classList.add("studio-resizing");
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      if (side === "left") {
+        const next = Math.max(LEFT_MIN, Math.min(LEFT_MAX, Math.round(originWidth + dx)));
+        setLeftWidth(next);
+        try { localStorage.setItem("studio_left_width", String(next)); } catch {}
+      } else {
+        const next = Math.max(RIGHT_MIN, Math.min(RIGHT_MAX, Math.round(originWidth - dx)));
+        setRightWidth(next);
+        try { localStorage.setItem("studio_right_width", String(next)); } catch {}
+      }
+    };
+
+    const onUp = () => {
+      setDraggingSide(null);
+      document.body.classList.remove("studio-resizing");
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }, [leftWidth, rightWidth]);
+
+  const resetWidth = useCallback((side: "left" | "right") => {
+    if (side === "left") {
+      setLeftWidth(LEFT_DEFAULT);
+      try { localStorage.setItem("studio_left_width", String(LEFT_DEFAULT)); } catch {}
+    } else {
+      setRightWidth(RIGHT_DEFAULT);
+      try { localStorage.setItem("studio_right_width", String(RIGHT_DEFAULT)); } catch {}
+    }
+  }, []);
 
   const toggleLeft = useCallback(() => {
     setLeftCollapsed((prev) => {
@@ -189,9 +249,24 @@ export default function App() {
           setAboutTab("changelog");
           navigate("about");
         }}
+        width={leftWidth}
         up={up}
         status={status}
       />
+
+      {!leftCollapsed && (
+        <div
+          className={`studio-resizer ${draggingSide === "left" ? "active" : ""}`}
+          role="separator"
+          aria-orientation="vertical"
+          title="Drag to resize · Double-click to reset"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            startResize("left", e.clientX);
+          }}
+          onDoubleClick={() => resetWidth("left")}
+        />
+      )}
 
       <main className="studio-main">
         <header className="studio-topbar">
@@ -411,13 +486,29 @@ export default function App() {
       </main>
 
       {showRightDock && (
-        <RightLiveDock
-          open={rightOpen}
-          onToggle={toggleRight}
-          status={status}
-          onOpenCameras={() => navigate("cameras")}
-          onGear={openOverlay}
-        />
+        <>
+          {rightOpen && (
+            <div
+              className={`studio-resizer ${draggingSide === "right" ? "active" : ""}`}
+              role="separator"
+              aria-orientation="vertical"
+              title="Drag to resize · Double-click to reset"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                startResize("right", e.clientX);
+              }}
+              onDoubleClick={() => resetWidth("right")}
+            />
+          )}
+          <RightLiveDock
+            open={rightOpen}
+            onToggle={toggleRight}
+            status={status}
+            onOpenCameras={() => navigate("cameras")}
+            onGear={openOverlay}
+            width={rightWidth}
+          />
+        </>
       )}
 
       <Toasts />

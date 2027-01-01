@@ -56,6 +56,7 @@ export const StudioSidebar = memo(function StudioSidebar({
   collapsed,
   onToggleCollapse,
   onOpenChangelog,
+  width,
   up,
   status,
 }: {
@@ -64,6 +65,7 @@ export const StudioSidebar = memo(function StudioSidebar({
   collapsed: boolean;
   onToggleCollapse: () => void;
   onOpenChangelog: () => void;
+  width?: number;
   up: boolean;
   status: Status | null;
 }) {
@@ -98,7 +100,10 @@ export const StudioSidebar = memo(function StudioSidebar({
   };
 
   return (
-    <aside className={`studio-left ${collapsed ? "collapsed" : ""}`}>
+    <aside
+      className={`studio-left ${collapsed ? "collapsed" : ""}`}
+      style={!collapsed && width ? { width } : undefined}
+    >
       <div className="studio-brand-row">
         {!collapsed && (
           <>
