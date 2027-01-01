@@ -242,17 +242,51 @@ class PoseWorker:
                                         ki.copy(),
                                         raw_i.scores.copy() if raw_i.scores is not None else None,
                                     ))
-                        from mlbodytracking.solve.triangulate import triangulate_multiview
+                        from mlbodytracking.solve.triangulate import (
+                            fuse_multiview_poses,
+                            scale_reproj_px,
+                            triangulate_multiview,
+                        )
+                        t_fuse = time.perf_counter()
                         cfg_app = self.runtime.get("config") if self.runtime is not None else None
-                        reproj_thr = float(getattr(getattr(cfg_app, "solve", None), "reproj_max_px", 28.0))
+                        base_reproj = float(getattr(getattr(cfg_app, "solve", None), "reproj_max_px", 28.0))
+                        reproj_thr = scale_reproj_px(base_reproj, w0, h0)
                         w_pts, valid, tri_stats = triangulate_multiview(views, max_reproj_px=reproj_thr)
-                        if tri_stats["triangulated"] >= 8:
+                        extra_3d_views = [
+                            {
+                                "w3d": raw_i.world_pts,
+                                "R_to_0": ext_map[s][0],
+                                "t_to_0": ext_map[s][1],
+                            }
+                            for s, raw_i in sorted(raw_synced.items())
+                            if s in ext_map and raw_i.world_pts is not None
+                        ]
+                        if obs.world_pts is not None and extra_3d_views:
+                            fused_pts, fuse_stats = fuse_multiview_poses(
+                                obs.world_pts,
+                                extra_3d_views,
+                                tri_pts=w_pts if tri_stats["triangulated"] >= 4 else None,
+                                tri_valid=valid if tri_stats["triangulated"] >= 4 else None,
+                                tri_reproj_px=tri_stats.get("joint_reproj_px"),
+                                prev_anchor_shift=getattr(self, "_tri_shift_ema", None),
+                            )
+                            self._tri_shift_ema = fuse_stats.get("anchor_shift")
+                            obs = replace(obs, world_pts=fused_pts)
+                            stats["fused_views"] = fuse_stats["fused_views"]
+                            stats["fusion_rejected_views"] = fuse_stats["rejected_views"]
+                            stats["fused_joints"] = fuse_stats["fused_joints"]
+                            stats["fusion_outliers"] = fuse_stats["rejected_outliers"]
+                            stats["tri_blended"] = fuse_stats["tri_blended"]
+                            if fuse_stats["root_delta_m"] is not None:
+                                stats["root_delta_m"] = fuse_stats["root_delta_m"]
+                        elif tri_stats["triangulated"] >= 8:
                             if obs.world_pts is not None and len(obs.world_pts) == len(w_pts) and valid.any():
                                 delta = np.median(w_pts[valid] - obs.world_pts[valid], axis=0)
                                 merged = obs.world_pts.copy() + delta
                                 merged[valid] = w_pts[valid]
                                 w_pts = merged
                             obs = replace(obs, world_pts=w_pts)
+                        stats["fusion_ms"] = round((time.perf_counter() - t_fuse) * 1000.0, 2)
                         stats["triangulated"] = tri_stats["triangulated"]
                         stats["reproj_px"] = tri_stats["mean_reproj_px"]
                         if skews:
@@ -282,21 +316,48 @@ class PoseWorker:
                 continue
             with self._lock:
                 self._annotated = annotated
+                self._annotated_privacy_mode = privacy_mode
                 for s, ann_i in ann_slots.items():
                     self._annotated_slots[s] = ann_i
                 active_slots = set(all_frames.keys())
                 for stale in [k for k in self._annotated_slots if k not in active_slots]:
                     del self._annotated_slots[stale]
                 self._stats = stats
+            # Lightweight 30s health snapshot (~100 KB per 6-hour session, auto-rotated)
+            now_mono = time.monotonic()
+            if stats.get("detected") and (now_mono - getattr(self, "_last_health_log", 0.0)) >= 30.0:
+                self._last_health_log = now_mono
+                log.info(
+                    "health: pose=%.1fms det=%.1fms fusion=%.1fms | fuse=%sv(-%s) j=%s out=%s clamp=%s root_d=%s | 2d=%s/%s reproj=%spx skew=%sms",
+                    float(stats.get("pose_ms") or 0.0),
+                    float(stats.get("det_ms") or 0.0),
+                    float(stats.get("fusion_ms") or 0.0),
+                    stats.get("fused_views", "-"),
+                    stats.get("fusion_rejected_views", 0),
+                    stats.get("fused_joints", "-"),
+                    stats.get("fusion_outliers", 0),
+                    stats.get("bone_clamped", 0),
+                    stats.get("root_delta_m", "-"),
+                    stats.get("triangulated", "-"),
+                    stats.get("tri_blended", 0),
+                    stats.get("reproj_px", "-"),
+                    stats.get("cam_skew_ms", "-"),
+                )
 
-    def annotated(self):
+    def annotated(self, privacy_mode: str | None = None):
         with self._lock:
+            if privacy_mode is not None and privacy_mode != "off":
+                if getattr(self, "_annotated_privacy_mode", "off") != privacy_mode:
+                    return None
             return self._annotated.copy() if self._annotated is not None else None
 
-    def annotated_slot(self, slot: int):
+    def annotated_slot(self, slot: int, privacy_mode: str | None = None):
         if slot == 0:
-            return self.annotated()
+            return self.annotated(privacy_mode=privacy_mode)
         with self._lock:
+            if privacy_mode is not None and privacy_mode != "off":
+                if getattr(self, "_annotated_privacy_mode", "off") != privacy_mode:
+                    return None
             frm = self._annotated_slots.get(slot)
             return frm.copy() if frm is not None else None
 

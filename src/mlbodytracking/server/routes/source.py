@@ -31,10 +31,15 @@ async def source_devices():
 
 
 @router.get("/api/camera/modes")
-async def camera_modes(index: int = 0, name: str | None = None):
+async def camera_modes(request: Request, index: int = 0, name: str | None = None, dshow: bool | None = None):
     """List hardware-supported (width, height, fps) modes for a camera."""
     from mlbodytracking.capture.enum_cams import list_camera_modes
-    modes = await asyncio.to_thread(list_camera_modes, index, name)
+    if dshow is None:
+        cfg = get_config(request.app.state)
+        dshow = bool(getattr(getattr(cfg, "camera", None), "dshow", True))
+        if cfg is not None and getattr(getattr(cfg, "secondary_camera", None), "index", None) == index:
+            dshow = bool(getattr(cfg.secondary_camera, "dshow", dshow))
+    modes = await asyncio.to_thread(list_camera_modes, index, name, bool(dshow))
     return {"modes": modes}
 
 

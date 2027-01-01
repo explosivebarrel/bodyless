@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mlbodytracking"
-version = "0.3.0"
+version = "0.4.0"
 description = "GPU-accelerated markerless full-body tracking for VRChat from a single webcam"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "TBD" }
+license = { text = "PolyForm-Noncommercial-1.0.0" }
 dependencies = [
     "opencv-python>=4.8",
     "numpy",
@@ -23,6 +23,8 @@ dependencies = [
 dev = ["pytest>=8"]
 vr = ["openvr>=2.0", "Pillow>=10.0"]
 vcam = ["pyvirtualcam>=0.14"]
+desktop = ["pywebview>=5.0", "pystray>=0.19", "Pillow>=10.0"]
+build = ["pyinstaller>=6.0"]
 # Pose inference: install onnxruntime-gpu AND rtmlib manually — pip would pull
 # the CPU onnxruntime as rtmlib's dependency and shadow the GPU build:
 #   pip install onnxruntime-gpu
@@ -31,6 +33,7 @@ pose = ["onnxruntime-gpu>=1.23", "rtmlib"]
 
 [project.scripts]
 mlbodytracking = "mlbodytracking.main:main"
+bodyless-desktop = "mlbodytracking.desktop:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

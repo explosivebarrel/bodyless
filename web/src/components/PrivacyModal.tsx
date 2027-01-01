@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, type OverlayStyle } from "../api";
+import { useI18n } from "../i18n";
 import { toast } from "../toast";
 import { Modal } from "./Modal";
 
@@ -10,6 +11,7 @@ export function PrivacyModal({
   overlay: OverlayStyle;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const [blurBody, setBlurBody] = useState(overlay.privacy_blur_body ?? true);
   const [blurHead, setBlurHead] = useState(overlay.privacy_blur_head ?? true);
   const [mosaicPx, setMosaicPx] = useState(overlay.privacy_mosaic_px ?? 16);
@@ -21,16 +23,16 @@ export function PrivacyModal({
     setBusy(true);
     api
       .setOverlay(patch)
-      .then(() => toast("Настройки приватности обновлены", "ok"))
+      .then(() => toast(t("privacy.updated"), "ok"))
       .catch((e) => toast(String(e), "error"))
       .finally(() => setBusy(false));
   };
 
   return (
-    <Modal title="Настройки приватности (Privacy)" onClose={onClose}>
+    <Modal title={t("privacy.modalTitle")} onClose={onClose}>
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <div className="muted" style={{ fontSize: 12 }}>
-          Для <b>Body Mosaic</b> можно оставить блюр только на голове/лице, отключив блюр тела (если человек потеряется в кадре, failsafe всё равно скроет весь кадр).
+          {t("privacy.modalHint")}
         </div>
 
         <label className="check">
@@ -44,7 +46,7 @@ export function PrivacyModal({
               push({ privacy_blur_head: v });
             }}
           />
-          Блюрить голову и лицо (Body Mosaic)
+          {t("privacy.blurHead")}
         </label>
 
         <label className="check">
@@ -58,11 +60,11 @@ export function PrivacyModal({
               push({ privacy_blur_body: v });
             }}
           />
-          Блюрить тело и конечности (Body Mosaic)
+          {t("privacy.blurBody")}
         </label>
 
         <label className="row" style={{ justifyContent: "space-between", gap: 10 }}>
-          <span className="hint">Размер пикселей мозаики ({mosaicPx} px)</span>
+          <span className="hint">{t("privacy.mosaicPx")} ({mosaicPx} px)</span>
           <input
             type="range"
             min={6}
@@ -76,7 +78,7 @@ export function PrivacyModal({
         </label>
 
         <label className="row" style={{ justifyContent: "space-between", gap: 10 }}>
-          <span className="hint">Уровни Posterize ({posterizeLv})</span>
+          <span className="hint">{t("privacy.posterizeLv")} ({posterizeLv})</span>
           <input
             type="range"
             min={2}
@@ -90,7 +92,7 @@ export function PrivacyModal({
         </label>
 
         <label className="row" style={{ justifyContent: "space-between", gap: 10 }}>
-          <span className="hint">Чувствительность Contours ({contoursEdge})</span>
+          <span className="hint">{t("privacy.contoursEdge")} ({contoursEdge})</span>
           <input
             type="range"
             min={15}

@@ -15,17 +15,17 @@ const FILTER_FIELDS: [string, string, number, number, number, string][] = [
 
 const FILTER_PRESETS = [
   {
-    name: "⚡ Low Latency",
+    name: "Low Latency",
     desc: "Fast responsive motions, minimal lag (action/gaming)",
     patch: { min_cutoff: 1.2, beta: 0.8, rot_alpha: 0.85 },
   },
   {
-    name: "⚖️ Balanced",
+    name: "Balanced",
     desc: "Optimal balance between smooth standing & fast response",
     patch: { min_cutoff: 0.8, beta: 0.3, rot_alpha: 0.65 },
   },
   {
-    name: "🎬 Smooth",
+    name: "Smooth",
     desc: "Ultra steady & cinematic for slow dance / video recording",
     patch: { min_cutoff: 0.4, beta: 0.05, rot_alpha: 0.30 },
   },
@@ -200,7 +200,7 @@ export const FilteringPanel = memo(function FilteringPanel({
         </label>
         {effInterpEnabled && effInterpRateHz > 0 ? (
           <span className="emitter-badge active">
-            ⚡ Emitter: {emitterActualHz > 0 ? `${emitterActualHz} Hz` : `Target ${effInterpRateHz} Hz`} (Smooth)
+            Emitter: {emitterActualHz > 0 ? `${emitterActualHz} Hz` : `Target ${effInterpRateHz} Hz`} (Smooth)
           </span>
         ) : (
           <span className="emitter-badge off">Native Camera Cadence (~25-30 FPS)</span>

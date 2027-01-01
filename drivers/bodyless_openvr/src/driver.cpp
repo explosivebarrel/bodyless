@@ -305,22 +305,38 @@ public:
             const auto& m = hmd.mDeviceToAbsoluteTracking.m;
             const double hx = static_cast<double>(m[0][3]);
             const double hz = static_cast<double>(m[2][3]);
-            const double hyaw = std::atan2(static_cast<double>(m[0][2]), static_cast<double>(m[2][2]));
+            // Guard against gimbal lock when looking straight down/up:
+            // the HMD Z-axis projection shrinks toward 0, making atan2(m[0][2], m[2][2])
+            // jump wildly and falsely trigger the Guardian-jump re-alignment.
+            const double z_horiz = std::hypot(static_cast<double>(m[0][2]), static_cast<double>(m[2][2]));
+            const double x_horiz = std::hypot(static_cast<double>(m[0][0]), static_cast<double>(m[2][0]));
+            const bool yaw_valid = z_horiz > 0.25; // |pitch| < ~75.5 deg
+            const double hyaw = yaw_valid
+                ? std::atan2(static_cast<double>(m[0][2]), static_cast<double>(m[2][2]))
+                : (x_horiz > 0.25
+                    ? std::atan2(-static_cast<double>(m[2][0]), static_cast<double>(m[0][0]))
+                    : last_hmd_yaw_);
 
             if (had_hmd_ever_ && !last_hmd_ok_) {
                 // HMD recovered from tracking/Guardian loss — re-align if it shifted.
                 const double dist = std::hypot(hx - last_hmd_x_, hz - last_hmd_z_);
-                double dy = hyaw - last_hmd_yaw_;
-                while (dy > 3.141592653589793) dy -= 6.283185307179586;
-                while (dy < -3.141592653589793) dy += 6.283185307179586;
+                double dy = 0.0;
+                if (yaw_valid && last_hmd_yaw_valid_) {
+                    dy = hyaw - last_hmd_yaw_;
+                    while (dy > 3.141592653589793) dy -= 6.283185307179586;
+                    while (dy < -3.141592653589793) dy += 6.283185307179586;
+                }
                 if (dist > 0.30 || std::abs(dy) > 0.45) {
                     need_align = true;
                 }
             } else if (last_hmd_ok_) {
                 const double dist = std::hypot(hx - last_hmd_x_, hz - last_hmd_z_);
-                double dy = hyaw - last_hmd_yaw_;
-                while (dy > 3.141592653589793) dy -= 6.283185307179586;
-                while (dy < -3.141592653589793) dy += 6.283185307179586;
+                double dy = 0.0;
+                if (yaw_valid && last_hmd_yaw_valid_) {
+                    dy = hyaw - last_hmd_yaw_;
+                    while (dy > 3.141592653589793) dy -= 6.283185307179586;
+                    while (dy < -3.141592653589793) dy += 6.283185307179586;
+                }
                 if (dist > 0.40 || std::abs(dy) > 0.60) {
                     // Instantaneous Guardian/universe jump while valid.
                     need_align = true;
@@ -328,7 +344,10 @@ public:
             }
             last_hmd_x_ = hx;
             last_hmd_z_ = hz;
-            last_hmd_yaw_ = hyaw;
+            if (yaw_valid) {
+                last_hmd_yaw_ = hyaw;
+            }
+            last_hmd_yaw_valid_ = yaw_valid;
             last_hmd_ok_ = true;
             had_hmd_ever_ = true;
 
@@ -439,6 +458,7 @@ private:
     WorldAlign align_{};
     bool had_hmd_ever_ = false;
     bool last_hmd_ok_ = false;
+    bool last_hmd_yaw_valid_ = false;
     double last_hmd_x_ = 0.0;
     double last_hmd_z_ = 0.0;
     double last_hmd_yaw_ = 0.0;

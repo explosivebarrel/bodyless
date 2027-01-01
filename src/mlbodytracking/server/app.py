@@ -1,11 +1,12 @@
 """FastAPI application factory and server assembly."""
 
 from contextlib import asynccontextmanager
+import logging
 import threading
 import time
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -40,7 +41,34 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         yield
         shutdown_event.set()
 
-    app = FastAPI(title="BodyLess", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="BodyLess", version="0.4.0", lifespan=lifespan)
+    audit_log = logging.getLogger("mlbodytracking.http")
+    _SKIP_AUDIT_PATHS = {"/api/calib/lens_studio/step"}
+
+    @app.middleware("http")
+    async def _audit_mutations(request: Request, call_next):
+        method = request.method
+        path = request.url.path
+        if method in ("POST", "PUT", "PATCH", "DELETE") and path not in _SKIP_AUDIT_PATHS:
+            t0 = time.perf_counter()
+            raw_body = b""
+            try:
+                raw_body = await request.body()
+            except Exception:
+                pass
+            body_preview = raw_body.decode("utf-8", errors="replace").replace("\n", " ")[:400]
+            query = f"?{request.url.query}" if request.url.query else ""
+            try:
+                response = await call_next(request)
+            except Exception:
+                audit_log.exception("%s %s%s body=%s -> UNHANDLED EXCEPTION", method, path, query, body_preview)
+                raise
+            ms = (time.perf_counter() - t0) * 1000.0
+            status = response.status_code
+            lvl = logging.ERROR if status >= 500 else (logging.WARNING if status >= 400 else logging.INFO)
+            audit_log.log(lvl, "%s %s%s body=%s -> %d (%.1f ms)", method, path, query, body_preview or "{}", status, ms)
+            return response
+        return await call_next(request)
 
     # Store state dependencies on app.state
     app.state.shutdown_event = shutdown_event

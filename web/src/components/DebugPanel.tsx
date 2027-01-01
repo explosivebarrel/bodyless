@@ -1,8 +1,9 @@
 import { api } from "../api";
-import type { CameraSlotStatus, ReplayClip, ReplayStatus, TelemetryState, TimingBlock } from "../api";
+import type { CameraSlotStatus, PoseStatus, ReplayClip, ReplayStatus, TelemetryState, TimingBlock } from "../api";
 import { toast } from "../toast";
 import { Fragment, memo, useEffect, useState } from "react";
 import { Panel } from "./Panel";
+import { Icon } from "./Icon";
 import { TelemetryCharts } from "./TelemetryCharts";
 
 /** memo: props are stable between 5 Hz telemetry batches (the App builds
@@ -129,7 +130,7 @@ export const DebugPanel = memo(function DebugPanel({
                       .finally(() => setBusy(false));
                   }}
                 >
-                  ▶ Replay
+                  <Icon name="play_arrow" size={14} /> Replay
                 </button>
                 <button
                   className="chip"
@@ -144,7 +145,7 @@ export const DebugPanel = memo(function DebugPanel({
                   }}
                   title="Удалить выбранный клип"
                 >
-                  🗑
+                  <Icon name="delete" size={14} />
                 </button>
               </>
             ) : (
@@ -153,7 +154,7 @@ export const DebugPanel = memo(function DebugPanel({
                   className="chip"
                   onClick={() => api.replayPause().catch((e) => toast(String(e), "error"))}
                 >
-                  {replay.paused ? "▶ Resume" : "⏸ Pause"}
+                  {replay.paused ? <><Icon name="play_arrow" size={14} /> Resume</> : <><Icon name="pause" size={14} /> Pause</>}
                 </button>
                 <button
                   className="chip on"
@@ -199,11 +200,12 @@ export const DebugPanel = memo(function DebugPanel({
  * over the whole ring buffer (the UI jank source). Records are stable
  * between 5 Hz coalesced batches, timing only matters when values change. */
 export const TelemetryPanel = memo(function TelemetryPanel({
-  telemetry, timing, cameras, collapsible = true, defaultOpen = true,
+  telemetry, timing, cameras, pose, collapsible = true, defaultOpen = true,
 }: {
   telemetry: TelemetryState | null;
   timing?: Record<string, TimingBlock> | null;
   cameras?: CameraSlotStatus[] | null;
+  pose?: PoseStatus | null;
   collapsible?: boolean;
   defaultOpen?: boolean;
 }) {
@@ -213,6 +215,7 @@ export const TelemetryPanel = memo(function TelemetryPanel({
     ["det (2D person box)", timing?.det_ms],
     ["pose (regressor NN)", timing?.pose_ms],
     ["infer (model total)", timing?.infer_ms],
+    ["fusion (triang + 3D fuse)", timing?.fusion_ms],
     ["solve (skeleton & rig)", timing?.solve_ms],
     ["filter (OneEuro)", timing?.filt_ms],
     ["pred (motion predict)", timing?.pred_ms],
@@ -227,7 +230,7 @@ export const TelemetryPanel = memo(function TelemetryPanel({
   ];
   return (
     <Panel title="Telemetry" collapsible={collapsible} defaultOpen={defaultOpen}>
-      <TelemetryCharts records={records} cameras={cameras} />
+      <TelemetryCharts records={records} cameras={cameras} pose={pose} />
       <div className="sep" />
       <div className="section-title">stage timings (p1 / p50 / p90 / p99 ms)</div>
       <div className="timings-table">
@@ -261,5 +264,14 @@ export const TelemetryPanel = memo(function TelemetryPanel({
   && JSON.stringify(a.timing) === JSON.stringify(b.timing)
   && (a.cameras ?? []).map((c) => `${c.slot}:${c.enabled}:${c.opened}:${c.fps}:${c.target_fps ?? ""}`).join("|")
      === (b.cameras ?? []).map((c) => `${c.slot}:${c.enabled}:${c.opened}:${c.fps}:${c.target_fps ?? ""}`).join("|")
+  && a.pose?.fused_views === b.pose?.fused_views
+  && a.pose?.fusion_rejected_views === b.pose?.fusion_rejected_views
+  && a.pose?.fused_joints === b.pose?.fused_joints
+  && a.pose?.fusion_outliers === b.pose?.fusion_outliers
+  && a.pose?.root_delta_m === b.pose?.root_delta_m
+  && a.pose?.triangulated === b.pose?.triangulated
+  && a.pose?.tri_blended === b.pose?.tri_blended
+  && a.pose?.reproj_px === b.pose?.reproj_px
+  && a.pose?.cam_skew_ms === b.pose?.cam_skew_ms
   && a.collapsible === b.collapsible
   && a.defaultOpen === b.defaultOpen);

@@ -14,7 +14,14 @@ from typing import Any
 import cv2
 import numpy as np
 
+from mlbodytracking.solve.cam_calib import is_sane_distortion
 from mlbodytracking.solve.geometry import focal_px
+
+
+def scale_reproj_px(base_px: float, w: int, h: int, ref_height: float = 480.0) -> float:
+    """Scale a pixel reprojection threshold gently with frame height (sqrt scaling)."""
+    scale = max(0.75, min(2.0, math.sqrt(float(h) / max(1.0, ref_height))))
+    return float(base_px) * scale
 
 
 def relative_extrinsics(
@@ -83,7 +90,7 @@ def _intersect_rays_midpoint(
 def _undistort_k2(
     k2: np.ndarray, w: int, h: int, fov_deg: float, dist: list[float] | np.ndarray | None
 ) -> np.ndarray:
-    if dist is None or len(dist) < 4:
+    if not is_sane_distortion(dist):
         return k2
     d = np.asarray(dist, dtype=np.float64).reshape(-1)
     if not np.any(d):
@@ -137,6 +144,7 @@ def triangulate_keypoints(
     R01 = R10.T
 
     reproj_errs: list[float] = []
+    joint_reproj = np.full(len(k2_0), np.nan, dtype=np.float64)
     for i in range(n):
         sc0 = float(scores_0[i]) if scores_0 is not None else 1.0
         sc1 = float(scores_1[i]) if scores_1 is not None else 1.0
@@ -176,12 +184,14 @@ def triangulate_keypoints(
 
         world_pts[i] = pt
         valid[i] = True
+        joint_reproj[i] = err
         reproj_errs.append(err)
 
     stats = {
         "triangulated": int(valid.sum()),
         "mean_reproj_px": round(float(np.mean(reproj_errs)), 2) if reproj_errs else None,
         "baseline_m": round(float(np.linalg.norm(o1)), 3),
+        "joint_reproj_px": joint_reproj,
     }
     return world_pts, valid, stats
 
@@ -251,6 +261,7 @@ def triangulate_multiview(
         })
 
     reproj_errs: list[float] = []
+    joint_reproj = np.full(n_out, np.nan, dtype=np.float64)
     for i in range(n):
         obs_idx: list[int] = []
         origins: list[np.ndarray] = []
@@ -319,12 +330,14 @@ def triangulate_multiview(
 
         world_pts[i] = pt
         valid[i] = True
+        joint_reproj[i] = mean_err
         reproj_errs.append(mean_err)
 
     return world_pts, valid, {
         "triangulated": int(valid.sum()),
         "mean_reproj_px": round(float(np.mean(reproj_errs)), 2) if reproj_errs else None,
         "views": len(views),
+        "joint_reproj_px": joint_reproj,
     }
 
 
@@ -445,4 +458,242 @@ def refine_extrinsics_bundle(
         "before_px": round(before_px, 2),
         "after_px": round(after_px, 2),
         "pairs_used": len(uv0_list),
+    }
+
+
+_LIMB_BONES: tuple[tuple[int, int], ...] = (
+    (5, 7), (7, 9),    # left arm
+    (6, 8), (8, 10),   # right arm
+    (11, 13), (13, 15),  # left leg
+    (12, 14), (14, 16),  # right leg
+)
+
+
+def _reproj_weight(err_px: float | None, max_weight: float, full_px: float = 4.0, zero_px: float = 20.0) -> float:
+    """Smooth Huber-like blend weight: full at <=4px, linear fade to 0 at >=20px."""
+    if err_px is None or not math.isfinite(err_px):
+        return max_weight * 0.5
+    if err_px <= full_px:
+        return max_weight
+    if err_px >= zero_px:
+        return 0.0
+    t = (err_px - full_px) / max(1e-6, zero_px - full_px)
+    return max_weight * (1.0 - t)
+
+
+def fuse_multiview_poses(
+    primary_w3d: np.ndarray,
+    extra_views: list[dict[str, Any]],
+    tri_pts: np.ndarray | None = None,
+    tri_valid: np.ndarray | None = None,
+    tri_reproj_px: np.ndarray | None = None,
+    prev_anchor_shift: np.ndarray | None = None,
+    anchor_ema: float = 0.25,
+    anchor_max_step_m: float = 0.12,
+    max_root_delta_m: float = 0.85,
+    max_joint_spread_m: float = 0.45,
+    tri_blend: float = 0.55,
+    tri_max_delta_m: float = 0.40,
+    bone_len_tol: float = 0.35,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Best-practice hybrid 2D-Triangulation + 3D-Pose-Fusion in Camera 0 space.
+
+    1. Estimates global root shift from 2D ray triangulation (hips 11 & 12 or
+       median of torso/limb joints), filtered with EMA + slew-rate clamp so the
+       body never jumps frame-to-frame when squatting or under frame skew.
+    2. Root-aligns every camera's metric 3D skeleton to that smooth anchor and
+       fuses local joint positions with outlier rejection.
+    3. Adaptively blends confirmed 2D-triangulated joints weighted by per-joint
+       reprojection error (full at <=4 px, fading to 0 at >=20 px).
+    4. Enforces anatomical bone-length bounds against Cam 0 so bad rays can
+       never stretch or shrink limbs.
+    """
+    p0 = np.asarray(primary_w3d, dtype=np.float64)
+    n_j = len(p0)
+
+    def _valid_pt(pt: np.ndarray) -> bool:
+        return bool(np.all(np.isfinite(pt)) and np.linalg.norm(pt) > 1e-4)
+
+    def _hip_center(pts: np.ndarray) -> np.ndarray | None:
+        if len(pts) > 12 and _valid_pt(pts[11]) and _valid_pt(pts[12]):
+            return 0.5 * (pts[11] + pts[12])
+        return None
+
+    # 1. Raw triangulated global anchor shift
+    raw_shift: np.ndarray | None = None
+    tp_arr: np.ndarray | None = None
+    tv_arr: np.ndarray | None = None
+    te_arr: np.ndarray | None = None
+    hip0_raw = _hip_center(p0)
+
+    if tri_pts is not None and tri_valid is not None:
+        tp_arr = np.asarray(tri_pts, dtype=np.float64)
+        tv_arr = np.asarray(tri_valid, dtype=bool)
+        if tri_reproj_px is not None:
+            te_arr = np.asarray(tri_reproj_px, dtype=np.float64)
+        n_t = min(n_j, len(tp_arr), len(tv_arr))
+        if (
+            n_t > 12
+            and tv_arr[11]
+            and tv_arr[12]
+            and _valid_pt(tp_arr[11])
+            and _valid_pt(tp_arr[12])
+            and hip0_raw is not None
+        ):
+            e11 = float(te_arr[11]) if (te_arr is not None and len(te_arr) > 11 and np.isfinite(te_arr[11])) else 0.0
+            e12 = float(te_arr[12]) if (te_arr is not None and len(te_arr) > 12 and np.isfinite(te_arr[12])) else 0.0
+            if max(e11, e12) <= 22.0:
+                hip_tri = 0.5 * (tp_arr[11] + tp_arr[12])
+                shift = hip_tri - hip0_raw
+                if np.all(np.isfinite(shift)) and float(np.linalg.norm(shift)) < 2.5:
+                    raw_shift = shift
+        if raw_shift is None:
+            deltas = []
+            for j in range(5, min(17, n_t)):
+                if tv_arr[j] and _valid_pt(tp_arr[j]) and _valid_pt(p0[j]):
+                    ej = float(te_arr[j]) if (te_arr is not None and len(te_arr) > j and np.isfinite(te_arr[j])) else 0.0
+                    if ej <= 22.0:
+                        deltas.append(tp_arr[j] - p0[j])
+            if len(deltas) >= 4:
+                shift = np.median(np.stack(deltas, axis=0), axis=0)
+                if np.all(np.isfinite(shift)) and float(np.linalg.norm(shift)) < 2.5:
+                    raw_shift = shift
+
+    # Temporal EMA + slew-rate clamp on anchor shift
+    tri_anchor_shift: np.ndarray | None = None
+    if raw_shift is not None:
+        if prev_anchor_shift is not None and np.all(np.isfinite(prev_anchor_shift)):
+            prev_s = np.asarray(prev_anchor_shift, dtype=np.float64)
+            step = (raw_shift - prev_s) * float(np.clip(anchor_ema, 0.05, 1.0))
+            step_n = float(np.linalg.norm(step))
+            if step_n > anchor_max_step_m:
+                step *= anchor_max_step_m / step_n
+            tri_anchor_shift = prev_s + step
+        else:
+            tri_anchor_shift = raw_shift.copy()
+    elif prev_anchor_shift is not None and np.all(np.isfinite(prev_anchor_shift)):
+        tri_anchor_shift = np.asarray(prev_anchor_shift, dtype=np.float64) * 0.95
+
+    p0_aligned = p0.copy()
+    p0_nz = np.linalg.norm(p0_aligned, axis=1) > 1e-4
+    if tri_anchor_shift is not None and p0_nz.any():
+        p0_aligned[p0_nz] += tri_anchor_shift
+
+    fused = p0_aligned.copy()
+    hip0 = _hip_center(p0_aligned)
+    accepted: list[tuple[np.ndarray, float]] = [(p0_aligned, 1.0)]
+    root_deltas: list[float] = []
+    rejected_views = 0
+
+    for v in extra_views:
+        w_i = v.get("w3d")
+        if w_i is None:
+            continue
+        w_arr = np.asarray(w_i, dtype=np.float64)
+        if w_arr.shape != p0.shape:
+            continue
+        R = np.asarray(v["R_to_0"], dtype=np.float64).reshape(3, 3)
+        t = np.asarray(v["t_to_0"], dtype=np.float64).reshape(3)
+        wt = max(0.05, float(v.get("weight", 1.0)))
+
+        nonzero = np.linalg.norm(w_arr, axis=1) > 1e-4
+        w_in_0 = np.zeros_like(w_arr)
+        if nonzero.any():
+            w_in_0[nonzero] = (w_arr[nonzero] @ R.T) + t
+
+        hip_i = _hip_center(w_in_0)
+        if hip0 is not None and hip_i is not None:
+            raw_delta = float(np.linalg.norm(hip_i - (hip0_raw if hip0_raw is not None else hip0)))
+            if not np.isfinite(raw_delta):
+                rejected_views += 1
+                continue
+            root_deltas.append(raw_delta)
+            if tri_anchor_shift is not None or raw_delta > max_root_delta_m:
+                w_in_0[nonzero] += (hip0 - hip_i)
+                if raw_delta > max_root_delta_m:
+                    rejected_views += 1
+
+        accepted.append((w_in_0, wt))
+
+    fused_joints = 0
+    rejected_outliers = 0
+    tri_blended = 0
+
+    if len(accepted) >= 2:
+        for j in range(n_j):
+            cands: list[tuple[np.ndarray, float]] = []
+            for pts, wt in accepted:
+                pt = pts[j]
+                if _valid_pt(pt):
+                    cands.append((pt, wt))
+            if len(cands) < 2:
+                continue
+
+            coords = np.stack([c[0] for c in cands], axis=0)
+            if len(cands) == 2:
+                spread = float(np.linalg.norm(coords[0] - coords[1]))
+                if spread > max_joint_spread_m:
+                    rejected_outliers += 1
+                    continue
+                ws = np.array([cands[0][1], cands[1][1]], dtype=np.float64)
+                fused[j] = (coords * ws[:, None]).sum(axis=0) / ws.sum()
+                fused_joints += 1
+            else:
+                med = np.median(coords, axis=0)
+                dists = np.linalg.norm(coords - med, axis=1)
+                keep = dists <= max_joint_spread_m
+                if not keep.any():
+                    rejected_outliers += 1
+                    continue
+                rejected_outliers += int((~keep).sum())
+                ws = np.array([c[1] for c in cands], dtype=np.float64)[keep]
+                fused[j] = (coords[keep] * ws[:, None]).sum(axis=0) / ws.sum()
+                fused_joints += 1
+
+    # 3. Adaptive reprojection-weighted blend of 2D-triangulated joints
+    pre_tri_fused = fused.copy()
+    if tp_arr is not None and tv_arr is not None and tri_blend > 0.0:
+        n_t = min(n_j, len(tp_arr), len(tv_arr))
+        for j in range(n_t):
+            if not tv_arr[j] or not _valid_pt(tp_arr[j]):
+                continue
+            err_j = float(te_arr[j]) if (te_arr is not None and len(te_arr) > j and np.isfinite(te_arr[j])) else None
+            alpha = _reproj_weight(err_j, tri_blend)
+            if alpha <= 0.0:
+                continue
+            if _valid_pt(fused[j]):
+                if float(np.linalg.norm(tp_arr[j] - fused[j])) <= tri_max_delta_m:
+                    fused[j] = (1.0 - alpha) * fused[j] + alpha * tp_arr[j]
+                    tri_blended += 1
+            else:
+                fused[j] = tp_arr[j]
+                tri_blended += 1
+
+    # 4. Anatomical bone-length guard against Cam 0 reference lengths
+    bone_clamped = 0
+    if bone_len_tol > 0.0 and n_j > 16:
+        for a, b in _LIMB_BONES:
+            if not (_valid_pt(p0_aligned[a]) and _valid_pt(p0_aligned[b])):
+                continue
+            if not (_valid_pt(fused[a]) and _valid_pt(fused[b])):
+                continue
+            ref_len = float(np.linalg.norm(p0_aligned[b] - p0_aligned[a]))
+            cur_len = float(np.linalg.norm(fused[b] - fused[a]))
+            if ref_len < 0.08:
+                continue
+            ratio = cur_len / ref_len
+            if ratio < (1.0 - bone_len_tol) or ratio > (1.0 + bone_len_tol):
+                fused[b] = pre_tri_fused[b]
+                bone_clamped += 1
+
+    return fused, {
+        "fused_views": len(accepted),
+        "rejected_views": rejected_views,
+        "fused_joints": fused_joints,
+        "rejected_outliers": rejected_outliers,
+        "tri_blended": tri_blended,
+        "bone_clamped": bone_clamped,
+        "tri_anchored": tri_anchor_shift is not None,
+        "anchor_shift": tri_anchor_shift,
+        "root_delta_m": round(float(np.mean(root_deltas)), 3) if root_deltas else None,
     }

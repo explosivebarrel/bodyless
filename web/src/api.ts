@@ -124,6 +124,15 @@ export interface PoseStatus {
   mode?: string;
   trackers?: Tracker[];
   providers?: Record<string, string | null>;
+  fused_views?: number;
+  fusion_rejected_views?: number;
+  fused_joints?: number;
+  fusion_outliers?: number;
+  tri_blended?: number;
+  root_delta_m?: number | null;
+  triangulated?: number;
+  reproj_px?: number | null;
+  cam_skew_ms?: number | null;
 }
 
 export interface ModelGate {
@@ -303,6 +312,7 @@ export interface CameraSlotStatus {
   exposure?: number;
   gain?: number;
   fourcc?: string;
+  dshow?: boolean;
   mirror_input: boolean;
   fov_deg: number;
   pitch_deg: number;
@@ -736,8 +746,12 @@ export const api = {
   reloadConfig: () => post<Record<string, unknown>>("/api/config/reload"),
   anthroMeasure: () => post<{ measuring: boolean; frames_needed: number }>("/api/anthro/measure"),
   sourceDevices: () => get<{ devices: CaptureDevice[] }>("/api/source/devices"),
-  cameraModes: (index: number, name?: string) =>
-    get<{ modes: CameraMode[] }>(`/api/camera/modes?index=${index}${name ? `&name=${encodeURIComponent(name)}` : ""}`),
+  cameraModes: (index: number, name?: string, dshow?: boolean) =>
+    get<{ modes: CameraMode[] }>(
+      `/api/camera/modes?index=${index}${name ? `&name=${encodeURIComponent(name)}` : ""}${
+        dshow != null ? `&dshow=${dshow ? "true" : "false"}` : ""
+      }`
+    ),
   sourceSwitch: (patch: Partial<SourceConfigState> & { camera_index?: number }) =>
     postJson<{ current: string; info: SourceInfo }>("/api/source/switch", patch),
   configCameras: (body: Record<string, unknown>) =>
@@ -776,4 +790,70 @@ export const api = {
   setRigPreset: (preset: string) => postJson<RigConfigState>("/api/config/rig/preset", { preset }),
   setRigSlot: (slotData: { slot: string } & Partial<RigSlot>) =>
     postJson<RigConfigState>("/api/config/rig/slot", slotData),
+  calibDetectLive: (mode: "aruco" | "charuco" = "aruco") =>
+    get<{
+      mode: string;
+      shared_ids: number[];
+      slots: Record<
+        string,
+        {
+          ids: number[];
+          markers: { id: number; corners: [number, number][] }[];
+          corners: [number, number][];
+          count: number;
+          ready: boolean;
+        }
+      >;
+    }>(`/api/calib/detect_live?mode=${mode}`),
+  calibMulticamArucoMulti: (body: { marker_size_cm?: number; n_frames?: number; marker_ids?: number[] }) =>
+    postJson<{
+      method: string;
+      marker_id: number;
+      markers_used: number[];
+      frames_used: Record<string, number>;
+      calibrated_slots: number[];
+      errors: Record<string, string>;
+      baseline_m: number | null;
+      convergence_deg: number | null;
+      applied: boolean;
+      error?: string;
+    }>("/api/calib/multicam_aruco_multi", body),
+  lensStudioStart: (slot: number, target_frames = 20) =>
+    postJson<Record<string, unknown>>("/api/calib/lens_studio/start", { slot, target_frames }),
+  lensStudioStep: () =>
+    postJson<{
+      slot: number;
+      accepted: boolean;
+      reason: string;
+      count: number;
+      target: number;
+      grid_3x3: number[];
+      covered_cells: number;
+      coverage_pct: number;
+      scales: { near: number; mid: number; far: number };
+      sharpness: number | null;
+      locked_spec: string | null;
+      error?: string;
+    }>("/api/calib/lens_studio/step", {}),
+  lensStudioSolve: () =>
+    postJson<{
+      slot: number;
+      width: number;
+      height: number;
+      fov_deg: number;
+      dist_coeffs: number[];
+      rms_px: number;
+      quality: "excellent" | "good" | "poor";
+      frames_used: number;
+      outliers_dropped: number;
+      coverage_pct: number;
+      locked_spec: string | null;
+      error?: string;
+    }>("/api/calib/lens_studio/solve", {}),
+  lensStudioApply: () =>
+    postJson<{ applied: boolean; profile: string; fov_deg: number; rms_px: number; error?: string }>(
+      "/api/calib/lens_studio/apply",
+      {},
+    ),
+  lensStudioReset: () => postJson<{ reset: boolean }>("/api/calib/lens_studio/reset", {}),
 };

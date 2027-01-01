@@ -4,6 +4,7 @@ import {
 } from "../api";
 import { toast } from "../toast";
 import { Modal } from "./Modal";
+import { Icon } from "./Icon";
 
 const SIZE_CAPS = [960, 1280, 1600, 1920, 2560];
 const ORIENTATIONS: { value: number; label: string }[] = [
@@ -182,7 +183,7 @@ export function PhoneSettingsModal({
         {wifiDevs.map((d) => (
           <button key={d.serial} onClick={() => disconnectWifi(d.serial)}
                   disabled={busy} title="drop this wireless adb connection">
-            ✕ {d.serial}
+            <Icon name="close" size={12} /> {d.serial}
           </button>
         ))}
       </div>
@@ -273,7 +274,7 @@ export function PhoneSettingsModal({
         Apply restarts the phone stream with these settings (persisted).
         Camera/zoom changes shift the real focal length — re-run FOV
         calibration afterwards. Tilt (pitch & roll) can be synced via the
-        "📐 Read tilt" button on the main Camera panel.
+        "Read tilt" button on the main Camera panel.
       </div>
     </Modal>
   );

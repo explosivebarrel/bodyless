@@ -20,10 +20,9 @@ log = logging.getLogger("mlbodytracking")
 
 
 
-def main() -> None:
-    logging.basicConfig(level=logging.INFO,
-                        format="%(asctime)s %(name)s: %(message)s",
-                        datefmt="%H:%M:%S")
+def main(stop_event: threading.Event | None = None, server_holder: dict | None = None) -> None:
+    from mlbodytracking.logging_setup import setup_logging
+    setup_logging()
     config = AppConfig.load()
     log.info("source: %s (camera index=%s %sx%s dshow=%s)",
              config.source.type, config.camera.index, config.camera.width,
@@ -291,9 +290,23 @@ def main() -> None:
         config.server.port = port
     log.info("web UI: http://%s:%s/  (%s)", config.server.host,
              config.server.port, action)
+    if server_holder is not None:
+        server_holder["port"] = config.server.port
+        server_holder["runtime"] = runtime
     try:
-        uvicorn.run(app, host=config.server.host, port=config.server.port,
-                    log_level="warning", timeout_graceful_shutdown=2)
+        uv_cfg = uvicorn.Config(
+            app, host=config.server.host, port=config.server.port,
+            log_level="warning", log_config=None, timeout_graceful_shutdown=2,
+        )
+        server = uvicorn.Server(uv_cfg)
+        if server_holder is not None:
+            server_holder["uvicorn"] = server
+        if stop_event is not None:
+            def _watch_stop() -> None:
+                stop_event.wait()
+                server.should_exit = True
+            threading.Thread(target=_watch_stop, name="server-stop-watch", daemon=True).start()
+        server.run()
     except KeyboardInterrupt:
         pass
     finally:

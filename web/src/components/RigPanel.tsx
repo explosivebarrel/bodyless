@@ -114,12 +114,13 @@ export const RigPanel = memo(function RigPanel({
           return (
             <button
               key={p.id}
+              className={`chip ${isActive ? "active" : ""}`}
               disabled={busy}
               onClick={() => handlePreset(p.id)}
               style={{
-                background: isActive ? "var(--color-primary, #4488ff)" : undefined,
-                color: isActive ? "#fff" : undefined,
-                fontWeight: isActive ? 600 : "normal",
+                background: isActive ? "var(--md-sys-color-secondary-container)" : undefined,
+                color: isActive ? "var(--md-sys-color-on-secondary-container)" : undefined,
+                fontWeight: isActive ? 600 : 500,
               }}
             >
               {p.label}
@@ -127,7 +128,16 @@ export const RigPanel = memo(function RigPanel({
           );
         })}
         {activePreset === "custom" && (
-          <span style={{ fontSize: 12, padding: "4px 8px", background: "#ffaa0033", color: "#ffaa00", borderRadius: 4 }}>
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 600,
+              padding: "4px 10px",
+              background: "rgba(250, 204, 21, 0.14)",
+              color: "var(--warn)",
+              borderRadius: "var(--md-sys-shape-full)",
+            }}
+          >
             Custom Tuned
           </span>
         )}
@@ -146,14 +156,21 @@ export const RigPanel = memo(function RigPanel({
           return (
             <button
               key={k}
+              className="chip"
               onClick={() => setSelectedSlot(k)}
               style={{
                 fontSize: 12,
-                padding: "3px 8px",
-                background: isSel ? "#445577" : "#222",
-                border: isSel ? "1px solid #6699ff" : "1px solid #333",
-                color: isSel ? "#fff" : isOff ? "#666" : "#aaa",
-                opacity: isOff && !isSel ? 0.65 : 1,
+                padding: "4px 10px",
+                background: isSel
+                  ? "var(--md-sys-color-secondary-container)"
+                  : "var(--md-sys-color-surface-container-high)",
+                color: isSel
+                  ? "var(--md-sys-color-on-secondary-container)"
+                  : isOff
+                    ? "var(--md-sys-color-on-surface-variant)"
+                    : "var(--md-sys-color-on-surface)",
+                fontWeight: isSel ? 600 : 500,
+                opacity: isOff && !isSel ? 0.55 : 1,
               }}
             >
               {k}{isOff ? " (off)" : ""}
@@ -172,8 +189,24 @@ export const RigPanel = memo(function RigPanel({
         </label>
       </div>
 
-      <div style={{ background: "#202020", padding: "10px 12px", borderRadius: 6, marginBottom: 8 }}>
-        <div style={{ fontWeight: 600, color: "#99ccff", marginBottom: 8, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+      <div
+        style={{
+          background: "var(--md-sys-color-surface-container-high)",
+          padding: "12px 14px",
+          borderRadius: "var(--md-sys-shape-md)",
+          marginBottom: 8,
+        }}
+      >
+        <div
+          style={{
+            fontWeight: 600,
+            color: "var(--md-sys-color-primary)",
+            marginBottom: 8,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+          }}
+        >
           <span>{TRACKER_LABELS[selectedSlot] ?? selectedSlot}</span>
           {selectedSlot.includes("elbow") && (
             <label className="check" style={{ fontWeight: "normal", fontSize: 12 }}>
@@ -193,7 +226,13 @@ export const RigPanel = memo(function RigPanel({
           <select
             value={currentSlot.bone}
             onChange={(e) => updateSlotField({ bone: e.target.value })}
-            style={{ background: "#181818", color: "#eee", border: "1px solid #444", borderRadius: 4, padding: "2px 6px" }}
+            style={{
+              background: "var(--md-sys-color-surface-container-low)",
+              color: "var(--md-sys-color-on-surface)",
+              border: "1px solid var(--md-sys-color-outline-variant)",
+              borderRadius: "var(--md-sys-shape-sm)",
+              padding: "4px 8px",
+            }}
           >
             {AVAILABLE_BONES.map((b) => (
               <option key={b} value={b}>{b}</option>
@@ -215,17 +254,17 @@ export const RigPanel = memo(function RigPanel({
           </span>
         </div>
         {selectedSlot === "chest" && (
-          <div className="hint" style={{ fontSize: 11, color: "#888", marginBottom: 6 }}>
+          <div className="hint" style={{ fontSize: 11, marginBottom: 6 }}>
             Recommended: 40-45%. Lower values prevent avatar spine over-extension in VRChat.
           </div>
         )}
         {selectedSlot.includes("foot") && (
-          <div className="hint" style={{ fontSize: 11, color: "#888", marginBottom: 6 }}>
+          <div className="hint" style={{ fontSize: 11, marginBottom: 6 }}>
             45% sits on the instep/laces (sole contact level). 0% sits at the high ankle joint.
           </div>
         )}
         {selectedSlot.includes("elbow") && (
-          <div className="hint" style={{ fontSize: 11, color: "#888", marginBottom: 6 }}>
+          <div className="hint" style={{ fontSize: 11, marginBottom: 6 }}>
             100% on upper_arm sits at the elbow joint; azimuth 180° offsets the pole target slightly backward.
           </div>
         )}

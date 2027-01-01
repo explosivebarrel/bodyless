@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
+import { Icon } from "./Icon";
 import {
   api, type Capabilities, type ModelState, type ModelInfo, type SolveStatus,
   type TimingBlock, type HardwareStatus, type GpuDevice,
@@ -238,7 +239,7 @@ export const ModelPanel = memo(function ModelPanel({
                   </div>
                   <div className="gpu-card-actions">
                     {currentGpu.id === activeDevice ? (
-                      <span className="gpu-active-pill">✓ Active Tracking Device</span>
+                      <span className="gpu-active-pill"><Icon name="check_circle" size={13} /> Active Tracking Device</span>
                     ) : (
                       <button
                         type="button"
@@ -301,13 +302,13 @@ export const ModelPanel = memo(function ModelPanel({
                     <div className="gpu-metric-label">Live Telemetry (NVML)</div>
                     <div className="gpu-telemetry-row">
                       <span title="GPU Temperature" style={{ color: getTempColor(currentGpu.temp_c) }}>
-                        🌡 {currentGpu.temp_c != null ? `${currentGpu.temp_c}°C` : "—"}
+                        <Icon name="device_thermostat" size={14} /> {currentGpu.temp_c != null ? `${currentGpu.temp_c}°C` : "—"}
                       </span>
                       <span title="GPU Core Utilization">
-                        ⚡ {currentGpu.gpu_util_pct != null ? `${currentGpu.gpu_util_pct}%` : "—"}
+                        <Icon name="bolt" size={14} /> {currentGpu.gpu_util_pct != null ? `${currentGpu.gpu_util_pct}%` : "—"}
                       </span>
                       <span title="Power Draw">
-                        🔋 {currentGpu.power_w != null ? `${currentGpu.power_w} W` : "—"}
+                        <Icon name="power" size={14} /> {currentGpu.power_w != null ? `${currentGpu.power_w} W` : "—"}
                       </span>
                     </div>
                     <div className="gpu-metric-sub">
@@ -320,7 +321,7 @@ export const ModelPanel = memo(function ModelPanel({
 
                 <div className={`gpu-advice-card ${currentGpu.is_pascal_or_older ? "pascal" : "modern"}`}>
                   <div className="gpu-advice-header">
-                    {currentGpu.is_pascal_or_older ? "⚠ Рекомендация для GTX 1060 (Pascal)" : "⚡ Спецификация и рекомендации"}
+                    {currentGpu.is_pascal_or_older ? <><Icon name="warning" size={14} /> Рекомендация для GTX 1060 (Pascal)</> : <><Icon name="bolt" size={14} /> Спецификация и рекомендации</>}
                   </div>
                   <div className="gpu-advice-text">
                     {currentGpu.is_pascal_or_older ? (
@@ -355,7 +356,7 @@ export const ModelPanel = memo(function ModelPanel({
           }
           title="Минимальная задержка (~10–15 мс): RTMW3D + TensorRT + keypoint_dz"
         >
-          ⚡ Fast (RTMW3D TRT)
+          <Icon name="bolt" size={14} /> Fast (RTMW3D TRT)
         </button>
         <button
           className={`chip ${detector === "instanthmr" && (solve?.detector_engine ?? "cuda") === "tensorrt" && (solve?.ihmr_model ?? "medium") === "tiny" ? "on" : ""}`}
@@ -371,7 +372,7 @@ export const ModelPanel = memo(function ModelPanel({
           }
           title="Баланс скорости и 3D-сетки: InstantHMR Tiny + TensorRT (fit=0) + mesh"
         >
-          ⚖️ Balanced (IHMR Tiny)
+          <Icon name="balance" size={14} /> Balanced (IHMR Tiny)
         </button>
         <button
           className={`chip ${detector === "instanthmr" && (solve?.detector_engine ?? "cuda") === "tensorrt" && (solve?.ihmr_model ?? "medium") === "medium" ? "on" : ""}`}
@@ -387,7 +388,7 @@ export const ModelPanel = memo(function ModelPanel({
           }
           title="Максимальная стабильность позы: InstantHMR Medium + TensorRT (fit=0) + mesh"
         >
-          🎯 Quality (IHMR Med)
+          <Icon name="center_focus_strong" size={14} /> Quality (IHMR Med)
         </button>
       </div>
       <div className="section-title">Detector (frame → 3D)</div>
@@ -713,7 +714,7 @@ export const ModelPanel = memo(function ModelPanel({
               : "pose disabled"}
             {mismatch && (
               <span className="bad" style={{ marginLeft: 8 }}>
-                ⚠ requested {reqEng}, active: {activeEp}
+                <Icon name="warning" size={13} /> requested {reqEng}, active: {activeEp}
               </span>
             )}
           </div>
