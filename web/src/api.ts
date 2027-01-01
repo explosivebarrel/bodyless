@@ -200,6 +200,7 @@ export interface SolveStatus {
   mhmr_variant?: string;
   ihmr_model?: string;
   ihmr_fit?: number;
+  ihmr_pose_filter?: "off" | "one-euro" | "alpha-beta";
   reproj_max_px?: number;
   limb_max_step_m?: number;
   multicam_sync_mode?: "sync" | "latest";
@@ -697,6 +698,7 @@ export const api = {
       det_score_thr?: number;
       det_frequency?: number;
       ihmr_fit?: number;
+      ihmr_pose_filter?: "off" | "one-euro" | "alpha-beta";
     }
   ) =>
     postJson<{

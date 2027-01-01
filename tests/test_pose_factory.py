@@ -15,7 +15,7 @@ from mlbodytracking.solve.contracts import (
 
 def test_known_detectors_includes_all_supported():
     detectors = known_detectors()
-    assert detectors == ["rtmw3d", "instanthmr", "multihmr"]
+    assert detectors == ["rtmw3d", "instanthmr", "multihmr", "nlf"]
 
 
 def test_build_estimator_rejects_unknown_detector():

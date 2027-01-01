@@ -199,7 +199,7 @@ async def config_device(request: Request):
 @router.post("/api/config/detector")
 async def config_detector(request: Request):
     """Switch the frame detector live (rtmw3d | multihmr | instanthmr)."""
-    from mlbodytracking.capabilities import DETECTOR_ENGINES, IHMR_VARIANTS, MESH_DETECTORS
+    from mlbodytracking.capabilities import DETECTOR_ENGINES, IHMR_POSE_FILTERS, IHMR_VARIANTS, MESH_DETECTORS
     from mlbodytracking.pose.multihmr import MHMR_VARIANTS
     from mlbodytracking.solve.strategies import build_solver
 
@@ -214,6 +214,7 @@ async def config_detector(request: Request):
     prev_engine = cfg.pose.detector_engine
     prev_ihmr_model = getattr(cfg.pose, "ihmr_model", "medium")
     prev_ihmr_fit = int(getattr(cfg.pose, "ihmr_fit", 1))
+    prev_ihmr_pf = str(getattr(cfg.pose, "ihmr_pose_filter", "off"))
     detector = (body or {}).get("detector", cfg.pose.detector)
     engine = (body or {}).get("engine", cfg.pose.detector_engine)
     raw_variant = (body or {}).get("variant")
@@ -221,6 +222,7 @@ async def config_detector(request: Request):
         prev_ihmr_model if detector == "instanthmr" else cfg.pose.mhmr_variant
     )
     ihmr_fit = int((body or {}).get("ihmr_fit", prev_ihmr_fit))
+    ihmr_pose_filter = str((body or {}).get("ihmr_pose_filter", prev_ihmr_pf) or "off").strip().lower()
     det_precision = (body or {}).get("det_precision", cfg.pose.det_precision)
     det_cadence_mode = (body or {}).get("det_cadence_mode", cfg.pose.det_cadence_mode)
     det_interval_s = float((body or {}).get("det_interval_s", cfg.pose.det_interval_s))
@@ -228,9 +230,9 @@ async def config_detector(request: Request):
     if "det_frequency" in (body or {}):
         cfg.pose.det_frequency = max(1, min(300, int((body or {})["det_frequency"])))
 
-    if detector not in ("rtmw3d", "multihmr", "instanthmr"):
+    if detector not in ("rtmw3d", "multihmr", "instanthmr", "nlf"):
         return JSONResponse(
-            {"error": "detector must be rtmw3d|multihmr|instanthmr"},
+            {"error": "detector must be rtmw3d|multihmr|instanthmr|nlf"},
             status_code=400)
 
     if det_precision not in ("fp16", "fp32"):
@@ -249,9 +251,14 @@ async def config_detector(request: Request):
                 status_code=400)
         if ihmr_fit not in (0, 1, 2):
             return JSONResponse({"error": "ihmr_fit must be 0, 1, or 2"}, status_code=400)
+        if ihmr_pose_filter not in IHMR_POSE_FILTERS:
+            return JSONResponse(
+                {"error": f"ihmr_pose_filter must be one of {list(IHMR_POSE_FILTERS)}"},
+                status_code=400)
         cfg.pose.ihmr_model = variant
         cfg.pose.ihmr_fit = ihmr_fit
-    else:
+        cfg.pose.ihmr_pose_filter = ihmr_pose_filter
+    elif detector == "multihmr":
         if variant not in MHMR_VARIANTS:
             return JSONResponse(
                 {"error": f"variant must be one of {sorted(MHMR_VARIANTS)}"},
@@ -284,11 +291,13 @@ async def config_detector(request: Request):
             det_precision=det_precision,
             det_cadence_mode=det_cadence_mode,
             det_interval_s=det_interval_s,
-            det_score_thr=det_score_thr)
+            det_score_thr=det_score_thr,
+            pose_filter=ihmr_pose_filter)
         cfg.save()
         return {
             "saved": True, "detector": detector, "engine": engine,
             "variant": variant, "applied": True,
+            "ihmr_pose_filter": ihmr_pose_filter,
             "det_precision": det_precision, "det_cadence_mode": det_cadence_mode,
             "det_interval_s": det_interval_s, "det_score_thr": det_score_thr,
             "solver_strategy": cfg.solve.strategy

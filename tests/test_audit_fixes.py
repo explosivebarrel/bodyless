@@ -61,3 +61,34 @@ def test_rtmpose3d_simcc_z_divisor_uses_simcc_bins():
     assert math.isclose(decode_z(0), -z_range, abs_tol=1e-9)
     assert math.isclose(decode_z(288), 0.0, abs_tol=1e-9)
     assert math.isclose(decode_z(576), +z_range, abs_tol=1e-9)
+
+
+def test_capabilities_include_ihmr_pose_filter_and_nlf():
+    from mlbodytracking.capabilities import capabilities
+    caps = capabilities()
+    assert caps["detectors"]["instanthmr"]["pose_filter_options"] == ["off", "one-euro", "alpha-beta"]
+    assert "nlf" in caps["detectors"]
+    assert caps["detectors"]["nlf"]["strategy"] == "mesh"
+
+
+def test_nlf_detector_lazy_missing_model():
+    import pytest
+    from mlbodytracking.pose.nlf import NLFDetector
+
+    det = NLFDetector(model_path="models/nlf/__does_not_exist__.torchscript")
+    assert det.is_available() is False
+    with pytest.raises(FileNotFoundError):
+        det._ensure_loaded()
+
+
+def test_instanthmr_pose_filter_hot_update():
+    from mlbodytracking.pose.instanthmr import InstantHMRDetector
+
+    det = InstantHMRDetector(pose_filter="off")
+    assert det.pose_filter_kind == "off"
+    assert det._get_slot_pose_filter(0) is None
+    det.update_detector_config(pose_filter="one-euro")
+    assert det.pose_filter_kind == "one-euro"
+    det.update_detector_config(pose_filter="off")
+    assert det.pose_filter_kind == "off"
+    assert det._slot_pose_filters == {}

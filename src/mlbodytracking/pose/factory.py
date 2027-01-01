@@ -16,7 +16,7 @@ log = logging.getLogger(__name__)
 
 def known_detectors() -> list[str]:
     """Return all supported pose detector identifiers."""
-    return ["rtmw3d", "instanthmr", "multihmr"]
+    return ["rtmw3d", "instanthmr", "multihmr", "nlf"]
 
 
 def build_estimator(config: Any, baked_decoder: bool | None = None) -> PoseEstimator:
@@ -50,6 +50,17 @@ def build_estimator(config: Any, baked_decoder: bool | None = None) -> PoseEstim
             det_cadence_mode=config.pose.det_cadence_mode,
             det_interval_s=config.pose.det_interval_s,
             det_score_thr=config.pose.det_score_thr,
+            pose_filter=getattr(config.pose, "ihmr_pose_filter", "off"),
+            overlay=vars(config.overlay),
+        )
+
+    if detector == "nlf":
+        from mlbodytracking.pose.nlf import NLFDetector
+
+        return NLFDetector(
+            engine=config.pose.detector_engine,
+            device=config.pose.device,
+            fov_deg=config.solve.fov_deg,
             overlay=vars(config.overlay),
         )
 
