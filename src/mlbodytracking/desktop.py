@@ -68,6 +68,8 @@ def main() -> int:
     import os
     # PyInstaller --windowed sets sys.stdout/stderr to None, which breaks
     # libraries that call .isatty() or .write() (uvicorn, tqdm, etc.).
+    if sys.stdin is None:
+        sys.stdin = open(os.devnull, "r", encoding="utf-8")
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
     if sys.stderr is None:
@@ -133,7 +135,7 @@ def main() -> int:
         except Exception:
             log.exception("desktop: failed to enable privacy hide from tray")
 
-    def _start_tray() -> None:
+    def _start_pystray() -> None:
         try:
             import pystray
         except ImportError:
@@ -152,8 +154,64 @@ def main() -> int:
         tray_ref["icon"] = icon
         icon.run()
 
-    tray_thread = threading.Thread(target=_start_tray, name="bodyless-tray", daemon=True)
-    tray_thread.start()
+    def _start_winforms_tray() -> None:
+        """Create a native System.Windows.Forms.NotifyIcon on the pywebview UI thread.
+
+        Avoids running pystray._win32 ctypes WNDPROC on a competing thread,
+        which triggers clr.dll 0xc0000005 / 0x80131506 in frozen PyInstaller builds.
+        """
+        try:
+            import clr  # type: ignore
+            import io
+            clr.AddReference("System.Windows.Forms")
+            clr.AddReference("System.Drawing")
+            from System.Drawing import Icon as DrawingIcon  # type: ignore
+            from System.IO import MemoryStream  # type: ignore
+            from System.Windows.Forms import ContextMenuStrip, NotifyIcon  # type: ignore
+
+            img = _make_tray_icon_image(64)
+            buf = io.BytesIO()
+            img.save(buf, format="ICO")
+            ico_bytes = buf.getvalue()
+            ms = MemoryStream(ico_bytes)
+            drawing_icon = DrawingIcon(ms)
+
+            menu = ContextMenuStrip()
+            item_open = menu.Items.Add("Open BodyLess")
+            item_open.Click += lambda _s, _e: _show_window()
+            item_priv = menu.Items.Add("Privacy: Hide Video")
+            item_priv.Click += lambda _s, _e: _toggle_privacy_hide()
+            item_browser = menu.Items.Add("Open in Browser")
+            item_browser.Click += lambda _s, _e: webbrowser.open(base_url)
+            menu.Items.Add("-")
+            item_quit = menu.Items.Add("Quit")
+            item_quit.Click += lambda _s, _e: _quit_app()
+
+            ni = NotifyIcon()
+            ni.Icon = drawing_icon
+            ni.Text = "BodyLess"
+            ni.ContextMenuStrip = menu
+            ni.Visible = True
+            ni.DoubleClick += lambda _s, _e: _show_window()
+
+            class _TrayHandle:
+                def stop(self) -> None:
+                    try:
+                        ni.Visible = False
+                        ni.Dispose()
+                    except Exception:
+                        pass
+
+            # Keep strong references alive so CLR GC cannot collect callbacks
+            tray_ref["winforms_refs"] = (ni, menu, drawing_icon, ms, item_open, item_priv, item_browser, item_quit)
+            tray_ref["icon"] = _TrayHandle()
+            log.info("desktop: native WinForms tray icon ready")
+        except Exception:
+            log.exception("desktop: failed to initialize WinForms tray icon")
+
+    if not os.environ.get("BODYLESS_NO_TRAY") and sys.platform != "win32":
+        tray_thread = threading.Thread(target=_start_pystray, name="bodyless-tray", daemon=True)
+        tray_thread.start()
 
     try:
         import webview  # type: ignore
@@ -180,7 +238,26 @@ def main() -> int:
             return True
 
         win.events.closing += _on_closing
-        webview.start(debug=False)
+        storage_dir = os.path.join(os.environ.get("LOCALAPPDATA") or os.getcwd(), "BodyLess", "webview")
+        os.makedirs(storage_dir, exist_ok=True)
+        log.info("desktop: starting pywebview (gui=%s, storage=%s) at %s",
+                 "edgechromium" if sys.platform == "win32" else "auto", storage_dir, base_url)
+        def _after_start() -> None:
+            if not os.environ.get("BODYLESS_NO_TRAY") and sys.platform == "win32":
+                try:
+                    from webview.platforms.winforms import BrowserView  # type: ignore
+                    form = BrowserView.instances.get(win.uid)
+                    if form is not None:
+                        from System import Action  # type: ignore
+                        form.Invoke(Action(_start_winforms_tray))
+                except Exception:
+                    log.exception("desktop: failed to dispatch WinForms tray icon")
+
+        if sys.platform == "win32":
+            webview.start(func=_after_start, gui="edgechromium", debug=False, storage_path=storage_dir)
+        else:
+            webview.start(debug=False, storage_path=storage_dir)
+        log.info("desktop: pywebview exited cleanly")
     except ImportError:
         log.warning("desktop: pywebview not installed — opening default browser at %s", base_url)
         webbrowser.open(base_url)

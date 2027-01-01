@@ -8,12 +8,19 @@ explicit user consent before downloading.
 """
 
 from pathlib import Path
+from PyInstaller.utils.hooks import collect_all
 
 ROOT = Path(SPECPATH).resolve().parents[1]
 
+webview_datas, webview_binaries, webview_hidden = collect_all("webview")
+pn_datas, pn_binaries, pn_hidden = collect_all("pythonnet")
+cl_datas, cl_binaries, cl_hidden = collect_all("clr_loader")
+
 datas = [
     (str(ROOT / "web" / "dist"), "web/dist"),
-]
+] + webview_datas + pn_datas + cl_datas
+
+binaries = webview_binaries + pn_binaries + cl_binaries
 
 # Include OpenVR native driver if already built
 driver_dll = ROOT / "drivers" / "bodyless_openvr" / "driver_bodyless.dll"
@@ -27,7 +34,10 @@ hiddenimports = [
     "uvicorn.protocols.websockets.auto",
     "uvicorn.lifespan.on",
     "pystray._win32",
-]
+    "clr",
+    "pythonnet",
+    "clr_loader",
+] + webview_hidden + pn_hidden + cl_hidden
 
 excludes = [
     "onnxruntime",
@@ -41,7 +51,7 @@ excludes = [
 a = Analysis(
     [str(ROOT / "src" / "mlbodytracking" / "desktop.py")],
     pathex=[str(ROOT / "src")],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
