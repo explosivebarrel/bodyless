@@ -16,7 +16,7 @@ Write-Host "==> Checking packaging extras (pywebview, pystray, pyinstaller)..."
 & $Python -c "import webview, pystray, PyInstaller" 2>$null
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Install packaging dependencies first:"
-    Write-Host "  $Python -m pip install pywebview pystray pyinstaller Pillow"
+    Write-Host "  $Python -m pip install -e `".[desktop,build]`""
     exit 1
 }
 
