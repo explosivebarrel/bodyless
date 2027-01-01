@@ -64,3 +64,38 @@ class AppContext(MutableMapping[str, Any]):
             pipe = self._data.get("pipeline")
             if pipe is not None:
                 pipe.filters = new_filters
+
+    # ---- Typed accessors for core runtime dependencies ----
+
+    @property
+    def config(self) -> Any:
+        return self.get("config")
+
+    @property
+    def solver(self) -> Any:
+        return self.get("solver")
+
+    @property
+    def filters(self) -> Any:
+        return self.get("filters")
+
+    @property
+    def pipeline(self) -> Any:
+        return self.get("pipeline")
+
+    @property
+    def multi_hub(self) -> Any:
+        return self.get("multi_hub")
+
+    @property
+    def vr_overlay(self) -> Any:
+        return self.get("vr_overlay")
+
+    @property
+    def virtual_cam(self) -> Any:
+        return self.get("virtual_cam")
+
+    @property
+    def triangulate_extrinsics_map(self) -> dict[int, tuple]:
+        val = self.get("triangulate_extrinsics_map")
+        return val if isinstance(val, dict) else {}
