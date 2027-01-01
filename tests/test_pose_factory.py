@@ -66,3 +66,36 @@ def test_app_context_typed_accessors():
     # Invalid value falls back safely to empty dict
     ctx["triangulate_extrinsics_map"] = None
     assert ctx.triangulate_extrinsics_map == {}
+
+
+def test_render_privacy_previews_handles_hide_and_extra_slots():
+    import numpy as np
+    from mlbodytracking.pose.preview import render_privacy_previews
+
+    calls: list[tuple[int, str]] = []
+
+    class _FakePrivacy:
+        def apply(self, frm, mode, **kw):
+            calls.append((kw["slot"], mode))
+            return np.zeros_like(frm)
+
+    f0 = np.full((16, 16, 3), 255, dtype=np.uint8)
+    f1 = np.full((16, 16, 3), 200, dtype=np.uint8)
+    cfg = SimpleNamespace(
+        solve=SimpleNamespace(fov_deg=70.0),
+        overlay=SimpleNamespace(privacy_blur_body=True, privacy_blur_head=True),
+    )
+    ann0, extras = render_privacy_previews(
+        privacy=_FakePrivacy(),
+        privacy_mode="hide",
+        cfg_app=cfg,
+        estimator=None,
+        frame0=f0,
+        raw0=None,
+        extra_slots=[1],
+        all_frames={0: (f0, 0.0), 1: (f1, 0.0)},
+        raw_all={},
+    )
+    assert calls == [(0, "hide"), (1, "hide")]
+    assert int(ann0.sum()) == 0
+    assert int(extras[1].sum()) == 0

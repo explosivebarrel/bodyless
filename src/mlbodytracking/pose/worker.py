@@ -137,55 +137,20 @@ class PoseWorker:
                                         stats[k] = round(float(stats.get(k) or 0.0) + float(st_i[k]), 1)
 
                 if draw and privacy_mode != "off":
-                    import math as _math
-                    from mlbodytracking.pose.joints25 import draw_body_skeleton
-                    from mlbodytracking.pose.instanthmr import draw_slot_skeleton
+                    from mlbodytracking.pose.preview import render_privacy_previews
 
-                    def _focal_for(frm: np.ndarray, sl: int) -> float:
-                        fh_i, fw_i = frm.shape[:2]
-                        if hasattr(self.estimator, "_focal_px"):
-                            return float(self.estimator._focal_px(fw_i, fh_i))
-                        fov = float(getattr(getattr(cfg_app, "solve", None), "fov_deg", 80.0))
-                        return (fw_i * 0.5) / max(_math.tan(_math.radians(fov * 0.5)), 1e-4)
-
-                    ov_cfg = getattr(cfg_app, "overlay", None)
-                    priv_kw = {
-                        "blur_body": bool(getattr(ov_cfg, "privacy_blur_body", True)),
-                        "blur_head": bool(getattr(ov_cfg, "privacy_blur_head", True)),
-                        "mosaic_px": int(getattr(ov_cfg, "privacy_mosaic_px", 16) or 16),
-                        "posterize_levels": int(getattr(ov_cfg, "privacy_posterize_levels", 4) or 4),
-                        "contours_edge": int(getattr(ov_cfg, "privacy_contours_edge", 45) or 45),
-                    }
-                    k0_raw = raw.k2d if (raw is not None and raw.k2d is not None) else (raw.keypoints if raw is not None else None)
-                    sc0_raw = raw.scores if raw is not None else None
-                    w0_raw = raw.world_pts if raw is not None else None
-                    f0_px = _focal_for(frame, 0)
-                    annotated = self._privacy.apply(
-                        frame, privacy_mode, k2d=k0_raw, scores=sc0_raw,
-                        world_pts=w0_raw, focal_px=f0_px, slot=0, **priv_kw,
+                    annotated, rendered_extra = render_privacy_previews(
+                        privacy=self._privacy,
+                        privacy_mode=privacy_mode,
+                        cfg_app=cfg_app,
+                        estimator=self.estimator,
+                        frame0=frame,
+                        raw0=raw,
+                        extra_slots=extra_slots,
+                        all_frames=all_frames,
+                        raw_all=raw_all,
                     )
-                    if privacy_mode != "hide":
-                        if k0_raw is not None and sc0_raw is not None:
-                            draw_body_skeleton(annotated, k0_raw, sc0_raw, thr=0.3)
-                        elif w0_raw is not None:
-                            draw_slot_skeleton(annotated, w0_raw, f0_px)
-                    for s in extra_slots:
-                        s_frm = all_frames[s][0]
-                        s_raw = raw_all.get(s)
-                        ki_raw = s_raw.k2d if (s_raw is not None and s_raw.k2d is not None) else (s_raw.keypoints if s_raw is not None else None)
-                        sci_raw = s_raw.scores if s_raw is not None else None
-                        wi_raw = s_raw.world_pts if s_raw is not None else None
-                        fi_px = _focal_for(s_frm, s)
-                        ann_s = self._privacy.apply(
-                            s_frm, privacy_mode, k2d=ki_raw, scores=sci_raw,
-                            world_pts=wi_raw, focal_px=fi_px, slot=s, **priv_kw,
-                        )
-                        if privacy_mode != "hide":
-                            if ki_raw is not None and sci_raw is not None:
-                                draw_body_skeleton(ann_s, ki_raw, sci_raw, thr=0.3)
-                            elif wi_raw is not None:
-                                draw_slot_skeleton(ann_s, wi_raw, fi_px)
-                        ann_slots[s] = ann_s
+                    ann_slots.update(rendered_extra)
 
                 stats["queue_ms"] = round(max(queue_ms, 0.0), 1)
                 obs = replace(raw, frame_ts=ts) if raw is not None else raw
