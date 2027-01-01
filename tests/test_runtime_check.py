@@ -21,3 +21,22 @@ def test_inspect_runtime_structure_and_missing_model(tmp_path):
     assert not any(m["label"] == "present.onnx" for m in report["missing_models"])
     assert report["approx_download_mb"] >= 120
     assert report["ready"] is False
+
+
+def test_runtime_install_requires_confirmation():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from mlbodytracking.server.routes.stream import router
+
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+
+    r_reject = client.post("/api/runtime/install", json={"confirmed": False})
+    assert r_reject.status_code == 200
+    assert "error" in r_reject.json()
+
+    r_status = client.get("/api/runtime/install/status")
+    assert r_status.status_code == 200
+    assert "progress_pct" in r_status.json()
+    assert "running" in r_status.json()

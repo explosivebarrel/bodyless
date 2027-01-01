@@ -222,6 +222,10 @@ const en = {
   "runtime.installRuntimeCmd": "Install GPU runtime:",
   "runtime.downloadModelsCmd": "Download pose models:",
   "runtime.continuePreview": "Continue in preview mode",
+  "runtime.confirmLabel": "I confirm downloading and installing these components",
+  "runtime.installBtn": "Install Now",
+  "runtime.installing": "Installing…",
+  "runtime.doneMsg": "Done! Restart BodyLess to activate GPU tracking.",
 };
 
 type DictKey = keyof typeof en;
@@ -426,6 +430,10 @@ const ru: Record<DictKey, string> = {
   "runtime.installRuntimeCmd": "Установить GPU-библиотеки:",
   "runtime.downloadModelsCmd": "Скачать модели:",
   "runtime.continuePreview": "Продолжить в режиме превью",
+  "runtime.confirmLabel": "Подтверждаю загрузку и установку указанных компонентов",
+  "runtime.installBtn": "Установить",
+  "runtime.installing": "Установка…",
+  "runtime.doneMsg": "Готово! Перезапустите BodyLess для запуска GPU-трекинга.",
 };
 
 const DICTS: Record<Lang, Record<DictKey, string>> = { en, ru };

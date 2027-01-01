@@ -70,6 +70,28 @@ async def runtime_status(request: Request):
     return inspect_runtime(model_paths=model_paths)
 
 
+@router.get("/api/runtime/install/status")
+async def runtime_install_status():
+    """Return progress of the user-confirmed background runtime installer."""
+    from mlbodytracking.runtime_installer import get_install_status
+
+    return get_install_status()
+
+
+@router.post("/api/runtime/install")
+async def runtime_install_start(request: Request):
+    """Start background installation of optional GPU runtimes (requires explicit user confirm)."""
+    from mlbodytracking.runtime_installer import start_install
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not body.get("confirmed"):
+        return {"error": "Explicit user confirmation required (confirmed=true)"}
+    return start_install(install_runtime=bool(body.get("install_runtime", True)))
+
+
 @router.get("/api/status")
 async def status(request: Request):
     state = request.app.state
