@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
+import { useI18n } from "../i18n";
 import { api, type FilterStatus } from "../api";
 import { toast } from "../toast";
 import { Panel } from "./Panel";
@@ -75,6 +76,7 @@ export const FilteringPanel = memo(function FilteringPanel({
   collapsible?: boolean;
   defaultOpen?: boolean;
 }) {
+  const { t } = useI18n();
   const [vals, setVals] = useState<Record<string, string>>({});
   const [on, setOn] = useState<boolean | null>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -185,8 +187,7 @@ export const FilteringPanel = memo(function FilteringPanel({
       {/* SECTION 1: HIGH-RATE INTERPOLATION & EMITTER */}
       <div className="section-title">High-Rate Interpolation & Decoupled Emitter</div>
       <div className="hint" style={{ marginBottom: "6px" }}>
-        Генерирует стабильный высокочастотный поток пакетов (60–144 Гц) для VRChat/SteamVR даже при съёмке камеры 25–30 FPS.
-        Полностью устраняет стробоскопический эффект и микрофризы движений конечностей аватара в VR-шлеме.
+        {t("filter.interpDesc")}
       </div>
 
       <div className="row" style={{ alignItems: "center", justifyContent: "space-between" }}>
@@ -237,7 +238,7 @@ export const FilteringPanel = memo(function FilteringPanel({
       {/* SECTION 2: MOTION PREDICTION */}
       <div className="section-title">Motion Prediction & Latency Compensation</div>
       <div className="hint" style={{ marginBottom: "6px" }}>
-        Экстраполирует положение трекеров вперёд по вектору скорости и ускорения, физически компенсируя задержку захвата камеры, декодирования и сети (~20–60 мс).
+        {t("filter.predictDesc")}
       </div>
 
       <div className="md3-grid">

@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
+import { useI18n } from "../i18n";
 import { Icon } from "./Icon";
 import {
   api, type Capabilities, type ModelState, type ModelInfo, type SolveStatus,
@@ -79,6 +80,7 @@ export const ModelPanel = memo(function ModelPanel({
   pose?: { infer_ms?: number; providers?: Record<string, string | null> } | null;
   hardware?: HardwareStatus | null;
 }) {
+  const { t } = useI18n();
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [current, setCurrent] = useState<string>("");
   const [busy, setBusy] = useState(false);
@@ -265,13 +267,13 @@ export const ModelPanel = memo(function ModelPanel({
                   <div className="gpu-metric-tile">
                     <div className="gpu-metric-label">Tensor Cores</div>
                     <div className={`gpu-metric-value ${currentGpu.tensor_cores > 0 ? "has-tc" : "no-tc"}`}>
-                      {currentGpu.tensor_cores > 0 ? `${currentGpu.tensor_cores} Cores` : "0 (Отсутствуют)"}
+                      {currentGpu.tensor_cores > 0 ? `${currentGpu.tensor_cores} Cores` : t("gpu.tensorNone")}
                     </div>
                     <div className="gpu-metric-sub">
                       {currentGpu.tensor_cores > 0 ? (
                         <span className="tc-accelerated">{currentGpu.tensor_cores_desc}</span>
                       ) : (
-                        <span className="tc-warning">Pascal: нет Tensor Cores → используйте FP32</span>
+                        <span className="tc-warning">{t("gpu.pascalWarn")}</span>
                       )}
                     </div>
                   </div>
@@ -293,7 +295,7 @@ export const ModelPanel = memo(function ModelPanel({
                     </div>
                     <div className="gpu-metric-sub">
                       {currentGpu.vram_free_mb != null
-                        ? `${currentGpu.vram_free_mb.toLocaleString()} MB свободно`
+                        ? `${currentGpu.vram_free_mb.toLocaleString()} MB ${t("gpu.vramFree")}`
                         : "—"}
                     </div>
                   </div>
@@ -313,7 +315,7 @@ export const ModelPanel = memo(function ModelPanel({
                     </div>
                     <div className="gpu-metric-sub">
                       {currentGpu.mem_util_pct != null
-                        ? `Шина памяти: ${currentGpu.mem_util_pct}% load`
+                        ? `${t("gpu.memBus")}: ${currentGpu.mem_util_pct}%`
                         : "NVML live polling (0 ms overhead)"}
                     </div>
                   </div>
@@ -321,17 +323,17 @@ export const ModelPanel = memo(function ModelPanel({
 
                 <div className={`gpu-advice-card ${currentGpu.is_pascal_or_older ? "pascal" : "modern"}`}>
                   <div className="gpu-advice-header">
-                    {currentGpu.is_pascal_or_older ? <><Icon name="warning" size={14} /> Рекомендация для GTX 1060 (Pascal)</> : <><Icon name="bolt" size={14} /> Спецификация и рекомендации</>}
+                    {currentGpu.is_pascal_or_older ? <><Icon name="warning" size={14} /> {t("gpu.advicePascalTitle")}</> : <><Icon name="bolt" size={14} /> {t("gpu.adviceModernTitle")}</>}
                   </div>
                   <div className="gpu-advice-text">
                     {currentGpu.is_pascal_or_older ? (
                       <>
-                        <strong>Изоляция инференса:</strong> Запуск трекинга на GTX 1060 на 100% освобождает основную видеокарту (RTX 5060 Ti) для рендеринга VRChat и SteamVR, полностью устраняя статтеры и микрофризы в VR-шлеме.<br/>
-                        <strong>Выбор точности:</strong> Архитектура Pascal (SM 6.1) не имеет тензорных ядер (FP16 эмулируется в 64 раза медленнее). <u>Обязательно выбирайте FP32</u> (модели *.onnx и YOLOX FP32) для инференса ~20-25 мс.
+                        {t("gpu.advicePascalBody1")}<br/>
+                        {t("gpu.advicePascalBody2")}
                       </>
                     ) : (
                       <>
-                        <strong>Основная видеокарта:</strong> {currentGpu.name} ({currentGpu.arch}) обладает {currentGpu.cuda_cores.toLocaleString()} ядрами CUDA и {currentGpu.tensor_cores} аппаратными Tensor Cores ({currentGpu.tensor_cores_desc}). В режиме FP16 даёт экстремальную скорость инференса (~15 мс e2e). Выделение второй карты под трекинг сохранит всю эту мощь для игр.
+                        <strong>{currentGpu.name} ({currentGpu.arch}):</strong> {currentGpu.cuda_cores.toLocaleString()} CUDA cores · {currentGpu.tensor_cores} Tensor Cores. {t("gpu.adviceModernBody")}
                       </>
                     )}
                   </div>

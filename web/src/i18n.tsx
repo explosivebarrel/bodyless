@@ -265,6 +265,37 @@ const en = {
   "vr.rotY": "Yaw (RY)",
   "vr.rotZ": "Roll (RZ)",
   "vr.applied": "VR Menu settings updated",
+
+  // Calibration panel
+  "calib.occlusionHint": "Limit jumps and limb stretching during camera occlusion (0 in max step disables anti-teleport).",
+  "calib.lensTarget.charuco": "ChArUco Board (A4, accurate)",
+  "calib.lensTarget.aruco": "Single ArUco (printed marker)",
+  "calib.lensHint": "ChArUco computes accurate lens FOV and distortion for the current resolution in 12s (saved per camera and resolution).",
+  "calib.lensDone": "Calibrated:",
+  "calib.framesUnit": "frames",
+
+  // Debug & Replay panel
+  "debug.recordBtn": "Record 15s Clip",
+  "debug.recordHint": "Record 10–15 s of movement, click Replay, and tune models, filters, or solver without standing in front of cameras again.",
+  "debug.replayActive": "live cameras are temporarily replaced by the recording.",
+  "debug.stop": "Stop",
+  "debug.backToLive": "Back to Live",
+  "debug.deleteClip": "Delete selected clip",
+
+  // Filtering panel
+  "filter.interpDesc": "Generates a steady high-rate packet stream (60–144 Hz) for VRChat/SteamVR even with 25–30 FPS cameras. Eliminates motion stutter inside the headset.",
+  "filter.predictDesc": "Extrapolates tracker positions forward using velocity and acceleration to compensate camera capture, decode, and network latency (~20–60 ms).",
+
+  // Model / GPU panel
+  "gpu.tensorNone": "0 (None)",
+  "gpu.pascalWarn": "Pascal: no Tensor Cores — use FP32",
+  "gpu.vramFree": "free",
+  "gpu.memBus": "Memory bus",
+  "gpu.advicePascalTitle": "Recommendation for Pascal GPU",
+  "gpu.adviceModernTitle": "Specs & recommendations",
+  "gpu.advicePascalBody1": "Inference isolation: running tracking on a secondary GPU keeps the primary gaming GPU free for VRChat and SteamVR.",
+  "gpu.advicePascalBody2": "Precision: Pascal (SM 6.1) has no Tensor Cores (FP16 emulation is much slower). Use FP32 for ~20–25 ms inference.",
+  "gpu.adviceModernBody": "Dedicated GPU tracking keeps your primary graphics card free for rendering VR games at full speed.",
 };
 
 type DictKey = keyof typeof en;
@@ -512,6 +543,37 @@ const ru: Record<DictKey, string> = {
   "vr.rotY": "Поворот (RY)",
   "vr.rotZ": "Крен (RZ)",
   "vr.applied": "Настройки VR Menu применены",
+
+  // Calibration panel
+  "calib.occlusionHint": "Ограничивают скачки и растяжения рук/ног при перекрытии в камерах (0 в max step отключает анти-телепорт).",
+  "calib.lensTarget.charuco": "ChArUco Board (A4, точный)",
+  "calib.lensTarget.aruco": "Single ArUco (уже распечатанный)",
+  "calib.lensHint": "ChArUco за 12 сек вычисляет точный FOV и дисторсию линзы для текущего разрешения (сохраняется отдельно для каждой камеры и разрешения).",
+  "calib.lensDone": "Откалибровано:",
+  "calib.framesUnit": "кадров",
+
+  // Debug & Replay panel
+  "debug.recordBtn": "Записать клип (15с)",
+  "debug.recordHint": "Запишите 10–15 сек движений, нажмите Replay и меняйте модели, фильтры или солвер без повторного вставания перед камерами.",
+  "debug.replayActive": "живые камеры временно заменены записью.",
+  "debug.stop": "Стоп",
+  "debug.backToLive": "К камерам",
+  "debug.deleteClip": "Удалить выбранный клип",
+
+  // Filtering panel
+  "filter.interpDesc": "Генерирует стабильный высокочастотный поток пакетов (60–144 Гц) для VRChat/SteamVR даже при съёмке камеры 25–30 FPS. Полностью устраняет стробоскопический эффект и микрофризы движений конечностей аватара в VR-шлеме.",
+  "filter.predictDesc": "Экстраполирует положение трекеров вперёд по вектору скорости и ускорения, физически компенсируя задержку захвата камеры, декодирования и сети (~20–60 мс).",
+
+  // Model / GPU panel
+  "gpu.tensorNone": "0 (Отсутствуют)",
+  "gpu.pascalWarn": "Pascal: нет Tensor Cores → используйте FP32",
+  "gpu.vramFree": "свободно",
+  "gpu.memBus": "Шина памяти",
+  "gpu.advicePascalTitle": "Рекомендация для Pascal GPU",
+  "gpu.adviceModernTitle": "Спецификация и рекомендации",
+  "gpu.advicePascalBody1": "Изоляция инференса: запуск трекинга на второй видеокарте полностью освобождает основную карту для VRChat и SteamVR.",
+  "gpu.advicePascalBody2": "Выбор точности: архитектура Pascal (SM 6.1) не имеет тензорных ядер (FP16 эмулируется медленнее). Используйте FP32 для инференса ~20–25 мс.",
+  "gpu.adviceModernBody": "Выделение второй карты под трекинг сохраняет всю мощность основной видеокарты для рендеринга VR-игр.",
 };
 
 const DICTS: Record<Lang, Record<DictKey, string>> = { en, ru };

@@ -1,4 +1,5 @@
 import { api } from "../api";
+import { useI18n } from "../i18n";
 import type { CameraSlotStatus, PoseStatus, ReplayClip, ReplayStatus, TelemetryState, TimingBlock } from "../api";
 import { toast } from "../toast";
 import { Fragment, memo, useEffect, useState } from "react";
@@ -20,6 +21,7 @@ export const DebugPanel = memo(function DebugPanel({
   collapsible?: boolean;
   defaultOpen?: boolean;
 }) {
+  const { t } = useI18n();
   const n = telemetry?.records.length ?? 0;
   const last = n > 0 ? telemetry!.records[n - 1] : null;
   const [clips, setClips] = useState<ReplayClip[]>([]);
@@ -83,7 +85,7 @@ export const DebugPanel = memo(function DebugPanel({
             }}
             title="Записать 15 секунд синхронного видео со всех активных камер в debug/replays/"
           >
-            ⏺ Record 15s Clip
+            <Icon name="fiber_manual_record" size={14} /> {t("debug.recordBtn")}
           </button>
         ) : (
           <button
@@ -100,7 +102,7 @@ export const DebugPanel = memo(function DebugPanel({
                 .finally(() => setBusy(false));
             }}
           >
-            ⏹ Stop ({replay.record_elapsed_s.toFixed(1)}s · {replay.record_frames}f)
+            <Icon name="stop" size={14} /> {t("debug.stop")} ({replay.record_elapsed_s.toFixed(1)}s · {replay.record_frames}f)
           </button>
         )}
 
@@ -143,7 +145,7 @@ export const DebugPanel = memo(function DebugPanel({
                       })
                       .catch((e) => toast(String(e), "error"));
                   }}
-                  title="Удалить выбранный клип"
+                  title={t("debug.deleteClip")}
                 >
                   <Icon name="delete" size={14} />
                 </button>
@@ -167,7 +169,7 @@ export const DebugPanel = memo(function DebugPanel({
                       .finally(() => setBusy(false));
                   }}
                 >
-                  ⏹ Back to Live ({replay.frame_idx}/{replay.total_frames})
+                  <Icon name="stop" size={14} /> {t("debug.backToLive")} ({replay.frame_idx}/{replay.total_frames})
                 </button>
               </>
             )}
@@ -176,11 +178,11 @@ export const DebugPanel = memo(function DebugPanel({
       </div>
       {replay?.replaying && (
         <div className="warn" style={{ marginTop: 6 }}>
-          REPLAY MODE ACTIVE: {replay.active_clip} — живые камеры временно заменены записью.
+          REPLAY MODE ACTIVE: {replay.active_clip} — {t("debug.replayActive")}
         </div>
       )}
       <div className="hint" style={{ marginTop: 6 }}>
-        Запишите 10–15 сек движений, нажмите Replay и меняйте модели, фильтры или солвер без повторного вставания перед камерами.
+        {t("debug.recordHint")}
       </div>
       <div className="kv">
         <span>records</span>

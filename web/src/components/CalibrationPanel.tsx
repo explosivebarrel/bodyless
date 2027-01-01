@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useI18n } from "../i18n";
 import { api, CameraSlotStatus, SolveStatus, SteamVRStatus } from "../api";
 import { toast } from "../toast";
 import { Panel } from "./Panel";
@@ -59,6 +60,7 @@ export function CalibrationPanel({
   kneeBlendM?: number;
   cameras?: CameraSlotStatus[];
 }) {
+  const { t } = useI18n();
   // input values: empty string = "leave as the server has it"
   const [h, setH] = useState("");
   const [manualScale, setManualScale] = useState("");
@@ -649,7 +651,7 @@ export function CalibrationPanel({
         </div>
       </div>
       <div className="hint">
-        Ограничивают скачки и растяжения рук/ног при перекрытии в камерах (0 в max step отключает анти-телепорт).
+        {t("calib.occlusionHint")}
       </div>
 
       <div className="sep" />
@@ -670,8 +672,8 @@ export function CalibrationPanel({
         <div className="md3-field">
           <span className="md3-label">lens target</span>
           <select value={lensMode} onChange={(e) => setLensMode(e.target.value as "charuco" | "aruco")}>
-            <option value="charuco">ChArUco Board (A4, точный)</option>
-            <option value="aruco">Single ArUco (уже распечатанный)</option>
+            <option value="charuco">{t("calib.lensTarget.charuco")}</option>
+            <option value="aruco">{t("calib.lensTarget.aruco")}</option>
           </select>
         </div>
         <div className="md3-field">
@@ -726,7 +728,7 @@ export function CalibrationPanel({
           title="Калибрует точный FOV и дисторсию линзы для текущего разрешения камеры за 12 секунд"
         >
           {lensState?.active
-            ? `⏳ Collecting (${lensState.collected}/${lensState.target})…`
+            ? <><Icon name="hourglass_top" size={14} /> Collecting ({lensState.collected}/{lensState.target})…</>
             : <><Icon name="photo_camera" size={14} /> Calibrate Lens Cam #{fovSlot} (12s)</>}
         </button>
         <a
@@ -768,9 +770,9 @@ export function CalibrationPanel({
             <><Icon name="error" size={14} /> Cam #{lensResult.slot}: {lensResult.error}</>
           ) : (
             <>
-              <span className="ok"><Icon name="check_circle" size={14} /> Откалибровано:</span> Cam #{lensResult.slot}
+              <span className="ok"><Icon name="check_circle" size={14} /> {t("calib.lensDone")}</span> Cam #{lensResult.slot}
               {lensResult.profile_key ? ` (${lensResult.profile_key})` : ""} —{" "}
-              <b>FOV = {lensResult.fov_deg}°</b> · RMS = {lensResult.rms_px} px · {lensResult.frames_used} кадров
+              <b>FOV = {lensResult.fov_deg}°</b> · RMS = {lensResult.rms_px} px · {lensResult.frames_used} {t("calib.framesUnit")}
               {lensResult.dist_coeffs && lensResult.dist_coeffs.length > 0 && (
                 <> · dist = [{lensResult.dist_coeffs.slice(0, 5).map((v) => v.toFixed(3)).join(", ")}]</>
               )}
@@ -779,7 +781,7 @@ export function CalibrationPanel({
         </div>
       )}
       <div className="hint">
-        ChArUco за 12 сек вычисляет точный FOV и дисторсию линзы для текущего разрешения (сохраняется отдельно для каждой камеры и разрешения).
+        {t("calib.lensHint")}
       </div>
     </Panel>
   );
