@@ -43,6 +43,98 @@ async def camera_modes(request: Request, index: int = 0, name: str | None = None
     return {"modes": modes}
 
 
+@router.get("/api/camera/probe/status")
+async def camera_probe_status():
+    """Return status/progress of the active background camera probe job."""
+    from mlbodytracking.capture.probe import get_probe_status
+
+    return get_probe_status()
+
+
+@router.post("/api/camera/probe")
+async def camera_probe_start(request: Request):
+    """Actively probe (and cache) verified resolution/FPS/codec modes for a slot.
+
+    Pass force=true (default) to re-probe even if a cached profile exists.
+    """
+    from mlbodytracking.capture.enum_cams import clear_mode_cache, list_capture_devices
+    from mlbodytracking.capture.probe import start_probe_job
+
+    body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
+    slot = int((body or {}).get("slot", 0))
+    force = bool((body or {}).get("force", True))
+
+    cfg = get_config(request.app.state)
+    runtime = getattr(request.app.state, "runtime", None) or {}
+    camera_hub = get_camera(request.app.state)
+    multi_hub = runtime.get("multi_hub")
+
+    if slot == 0:
+        cam_cfg = getattr(cfg, "camera", None)
+        index = int(getattr(cam_cfg, "index", 0))
+        dshow = bool(getattr(cam_cfg, "dshow", False))
+        src_obj = camera_hub.source if hasattr(camera_hub, "source") else camera_hub
+    elif slot == 1 and cfg is not None:
+        cam_cfg = cfg.secondary_camera
+        index = int(getattr(cam_cfg, "index", 0))
+        dshow = bool(getattr(cam_cfg, "dshow", False))
+        src_obj = multi_hub.get_slot(1) if multi_hub is not None else None
+    else:
+        cam_cfg = None
+        if cfg is not None and 2 <= slot < 2 + len(getattr(cfg, "extra_cameras", [])):
+            cam_cfg = cfg.extra_cameras[slot - 2]
+        index = int((body or {}).get("index", getattr(cam_cfg, "index", 0)))
+        dshow = bool((body or {}).get("dshow", getattr(cam_cfg, "dshow", False)))
+        src_obj = multi_hub.get_slot(slot) if multi_hub is not None else None
+
+    devs = await asyncio.to_thread(list_capture_devices)
+    dev_name = next((d["name"] for d in devs if d["index"] == index), None)
+    dup_num = sum(1 for d in devs if d["index"] < index and d["name"] == dev_name) if dev_name else 0
+
+    def _release():
+        if src_obj is not None and hasattr(src_obj, "close"):
+            src_obj.close()
+
+    def _reopen():
+        if slot == 0 and cfg is not None:
+            from mlbodytracking.capture.source import build_source
+            camera_hub.switch(build_source(cfg))
+        elif multi_hub is not None and cam_cfg is not None:
+            from mlbodytracking.capture.multi import build_secondary_source
+            if hasattr(multi_hub, "set_slot"):
+                multi_hub.set_slot(slot, build_secondary_source(cam_cfg))
+
+    return start_probe_job(
+        slot=slot,
+        index=index,
+        name=dev_name,
+        dup_num=dup_num,
+        dshow=dshow,
+        force=force,
+        release_fn=_release if src_obj is not None else None,
+        reopen_fn=_reopen,
+        on_complete=clear_mode_cache,
+    )
+
+
+@router.post("/api/camera/probe/clear")
+async def camera_probe_clear(request: Request):
+    """Delete cached mode profile for a camera so the next query refreshes it."""
+    from mlbodytracking.capture.enum_cams import clear_mode_cache, list_capture_devices
+    from mlbodytracking.capture.probe import delete_cached_profile, device_fingerprint
+
+    body = await request.json()
+    index = int(body.get("index", 0))
+    dshow = bool(body.get("dshow", False))
+    devs = await asyncio.to_thread(list_capture_devices)
+    dev_name = next((d["name"] for d in devs if d["index"] == index), None)
+    dup_num = sum(1 for d in devs if d["index"] < index and d["name"] == dev_name) if dev_name else 0
+    fp = device_fingerprint(dev_name, dup_num, dshow)
+    removed = delete_cached_profile(fp)
+    clear_mode_cache()
+    return {"removed": removed, "key": fp}
+
+
 @router.get("/api/source")
 async def source_get(request: Request):
     camera = get_camera(request.app.state)

@@ -25,6 +25,7 @@ config.json
 *.local.*
 *.local/
 captures/
+cache/
 logs/
 debug/
 *.log

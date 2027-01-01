@@ -164,6 +164,11 @@ def list_capture_devices() -> list[dict[str, Any]]:
 
 _MODE_CACHE: dict[str, list[dict[str, Any]]] = {}
 
+
+def clear_mode_cache() -> None:
+    """Drop the in-memory mode cache (used after forced re-probing)."""
+    _MODE_CACHE.clear()
+
 _FORMAT_TO_FOURCC: dict[str, str] = {
     "yuyv422": "YUY2",
     "mjpeg": "MJPG",
@@ -203,6 +208,19 @@ def list_camera_modes(
     cache_key = f"{index}:{dev_name or ''}:{'dshow' if dshow else 'msmf'}"
     if cache_key in _MODE_CACHE:
         return _MODE_CACHE[cache_key]
+
+    # Prefer empirically verified modes from disk cache if available
+    try:
+        from mlbodytracking.capture.probe import device_fingerprint, load_cached_profile
+
+        fp = device_fingerprint(dev_name, dup_num, dshow)
+        cached_prof = load_cached_profile(fp)
+        if cached_prof and cached_prof.get("modes"):
+            out_verified = list(cached_prof["modes"])
+            _MODE_CACHE[cache_key] = out_verified
+            return out_verified
+    except Exception:
+        pass
 
     modes_map: dict[tuple[int, int, int], set[str]] = {}
     if os.name == "nt" and dev_name and shutil.which("ffmpeg"):

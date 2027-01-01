@@ -296,6 +296,13 @@ const en = {
   "gpu.advicePascalBody1": "Inference isolation: running tracking on a secondary GPU keeps the primary gaming GPU free for VRChat and SteamVR.",
   "gpu.advicePascalBody2": "Precision: Pascal (SM 6.1) has no Tensor Cores (FP16 emulation is much slower). Use FP32 for ~20–25 ms inference.",
   "gpu.adviceModernBody": "Dedicated GPU tracking keeps your primary graphics card free for rendering VR games at full speed.",
+
+  // Camera probe
+  "cam.probeBtn": "Re-probe modes",
+  "cam.probeHint": "Actively test resolutions, FPS, and codecs (ignores cache — useful after installing new codecs)",
+  "cam.probing": "Probing…",
+  "cam.probeDone": "Camera modes updated",
+  "cam.verified": "verified",
 };
 
 type DictKey = keyof typeof en;
@@ -574,6 +581,13 @@ const ru: Record<DictKey, string> = {
   "gpu.advicePascalBody1": "Изоляция инференса: запуск трекинга на второй видеокарте полностью освобождает основную карту для VRChat и SteamVR.",
   "gpu.advicePascalBody2": "Выбор точности: архитектура Pascal (SM 6.1) не имеет тензорных ядер (FP16 эмулируется медленнее). Используйте FP32 для инференса ~20–25 мс.",
   "gpu.adviceModernBody": "Выделение второй карты под трекинг сохраняет всю мощность основной видеокарты для рендеринга VR-игр.",
+
+  // Camera probe
+  "cam.probeBtn": "Перепроверить режимы",
+  "cam.probeHint": "Заново проверить разрешения, FPS и кодеки (игнорирует кэш — полезно после установки новых кодеков)",
+  "cam.probing": "Опрос…",
+  "cam.probeDone": "Режимы камеры обновлены",
+  "cam.verified": "проверено",
 };
 
 const DICTS: Record<Lang, Record<DictKey, string>> = { en, ru };
