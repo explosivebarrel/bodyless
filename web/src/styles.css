@@ -1,28 +1,28 @@
 :root {
-  /* Material Design 3 — Dark Color Roles */
-  --md-sys-color-primary: #7cd4ff;
-  --md-sys-color-on-primary: #003549;
-  --md-sys-color-primary-container: #004d67;
-  --md-sys-color-on-primary-container: #c4e7ff;
-  --md-sys-color-secondary: #b5cad9;
-  --md-sys-color-secondary-container: #2c4352;
-  --md-sys-color-on-secondary-container: #d0e6f5;
+  /* Material Design 3 — Dark Color Roles (HCT Cyan/Slate Tonal Palette) */
+  --md-sys-color-primary: #82d3f4;
+  --md-sys-color-on-primary: #003546;
+  --md-sys-color-primary-container: #004d64;
+  --md-sys-color-on-primary-container: #c0e8ff;
+  --md-sys-color-secondary: #b4cad6;
+  --md-sys-color-secondary-container: #27414e;
+  --md-sys-color-on-secondary-container: #cce5f2;
   --md-sys-color-tertiary: #a5d8ff;
   --md-sys-color-error: #ffb4ab;
   --md-sys-color-error-container: #7a1c19;
   --md-sys-color-on-error-container: #ffdad6;
 
-  --md-sys-color-surface-dim: #0f1318;
-  --md-sys-color-surface: #11151b;
-  --md-sys-color-surface-container-lowest: #0b0e13;
-  --md-sys-color-surface-container-low: #171c23;
-  --md-sys-color-surface-container: #1b2129;
-  --md-sys-color-surface-container-high: #252c36;
-  --md-sys-color-surface-container-highest: #303844;
-  --md-sys-color-on-surface: #e2e7ef;
-  --md-sys-color-on-surface-variant: #9aa4b2;
-  --md-sys-color-outline: #47515e;
-  --md-sys-color-outline-variant: #2c343f;
+  --md-sys-color-surface-dim: #0e1417;
+  --md-sys-color-surface: #11181c;
+  --md-sys-color-surface-container-lowest: #0a0f12;
+  --md-sys-color-surface-container-low: #141b1f;
+  --md-sys-color-surface-container: #1c2429;
+  --md-sys-color-surface-container-high: #263036;
+  --md-sys-color-surface-container-highest: #313d44;
+  --md-sys-color-on-surface: #e1e8ec;
+  --md-sys-color-on-surface-variant: #9ba9b1;
+  --md-sys-color-outline: #4a575f;
+  --md-sys-color-outline-variant: #293339;
 
   /* M3 State Layers */
   --md-sys-state-hover: rgba(226, 231, 239, 0.08);
@@ -88,19 +88,18 @@ header {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  background: var(--surface-high);
-  border: 1px solid var(--border);
-  border-radius: 20px;
-  padding: 5px 12px;
-  color: var(--text);
+  background: var(--md-sys-color-surface-container-high);
+  border: none;
+  border-radius: var(--md-sys-shape-full);
+  padding: 6px 14px;
+  color: var(--md-sys-color-on-surface);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.2;
-  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition: background 140ms ease, color 140ms ease;
 }
 .chip:hover:not(:disabled) {
-  background: var(--surface-highest);
-  border-color: var(--outline);
+  background: var(--md-sys-color-surface-container-highest);
 }
 
 main {
@@ -136,7 +135,7 @@ main {
 
 .panel {
   background: var(--md-sys-color-surface-container);
-  border: 1px solid var(--md-sys-color-outline-variant);
+  border: none;
   border-radius: var(--md-sys-shape-lg);
   padding: 16px;
 }
@@ -957,10 +956,10 @@ body.studio-resizing .studio-right {
 }
 
 .studio-icon-btn {
-  background: var(--surface-high);
-  border: 1px solid var(--border);
-  color: var(--muted);
-  border-radius: 10px;
+  background: var(--md-sys-color-surface-container-high);
+  border: none;
+  color: var(--md-sys-color-on-surface-variant);
+  border-radius: var(--md-sys-shape-md);
   width: 32px;
   height: 32px;
   flex-shrink: 0;
@@ -971,7 +970,7 @@ body.studio-resizing .studio-right {
   cursor: pointer;
   font-size: 13px;
   padding: 0;
-  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  transition: background 140ms ease, color 140ms ease;
 }
 .studio-left.collapsed .studio-brand-row .studio-icon-btn {
   width: 100%;
@@ -1056,14 +1055,14 @@ body.studio-resizing .studio-right {
   gap: 8px;
   padding: 6px 12px;
   border-radius: var(--md-sys-shape-full);
-  border: 1px solid var(--md-sys-color-outline-variant);
+  border: none;
   background: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface);
   font-size: 12px;
   font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: background 140ms ease, border-color 140ms ease;
+  transition: background 140ms ease, color 140ms ease;
 }
 .studio-privacy-wrap {
   position: relative;
@@ -1179,6 +1178,7 @@ body.studio-resizing .studio-right {
   padding: 12px 16px;
   margin: -12px -16px 0;
   background: var(--md-sys-color-surface-container-low);
+  border: none;
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
   border-radius: 0;
   position: sticky;
@@ -1256,10 +1256,10 @@ body.studio-resizing .studio-right {
   gap: 10px;
 }
 .studio-cam-card {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 8px;
+  background: var(--md-sys-color-surface-container-high);
+  border: none;
+  border-radius: var(--md-sys-shape-md);
+  padding: 10px;
 }
 .studio-cam-meta {
   display: flex;
@@ -1315,9 +1315,9 @@ body.studio-resizing .studio-right {
   align-items: start;
 }
 .calib-summary-box {
-  background: var(--surface-low);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  background: var(--md-sys-color-surface-container-low);
+  border: none;
+  border-radius: var(--md-sys-shape-md);
   padding: 12px;
 }
 .calib-metrics {
@@ -1326,10 +1326,10 @@ body.studio-resizing .studio-right {
   gap: 8px;
 }
 .calib-metric {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 8px;
+  background: var(--md-sys-color-surface-container-high);
+  border: none;
+  border-radius: var(--md-sys-shape-md);
+  padding: 10px;
   display: flex;
   flex-direction: column;
   gap: 2px;

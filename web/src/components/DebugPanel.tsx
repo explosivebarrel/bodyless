@@ -130,7 +130,7 @@ export const DebugPanel = memo(function DebugPanel({
                       .finally(() => setBusy(false));
                   }}
                 >
-                  ▶ Replay
+                  <Icon name="play_arrow" size={14} /> Replay
                 </button>
                 <button
                   className="chip"
@@ -154,7 +154,7 @@ export const DebugPanel = memo(function DebugPanel({
                   className="chip"
                   onClick={() => api.replayPause().catch((e) => toast(String(e), "error"))}
                 >
-                  {replay.paused ? "▶ Resume" : "⏸ Pause"}
+                  {replay.paused ? <><Icon name="play_arrow" size={14} /> Resume</> : <><Icon name="pause" size={14} /> Pause</>}
                 </button>
                 <button
                   className="chip on"
