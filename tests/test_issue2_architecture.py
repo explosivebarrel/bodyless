@@ -162,12 +162,11 @@ def test_concrete_classes_match_protocol_contracts():
 
     assert isinstance(InstantHMRDetector.__new__(InstantHMRDetector), BatchPoseEstimator)
 
-    for cls in (OSCTrackerSender, VMTTrackerSender, OpenVRNativeSender):
+    for cls in (OSCTrackerSender, SlimeVRFeeder, VMTTrackerSender, OpenVRNativeSender):
         inst = cls.__new__(cls)
         assert isinstance(inst, TrackerSender), f"{cls.__name__} failed TrackerSender protocol"
 
-    # SlimeVRFeeder and SteamVRDriver currently use update() / update_trackers()
-    assert callable(getattr(SlimeVRFeeder, "update", None))
+    # SteamVRDriver is a legacy camera-space metric-point driver (takes pts_camera ndarray)
     assert callable(getattr(SteamVRDriver, "update_trackers", None))
 
 
