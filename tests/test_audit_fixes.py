@@ -92,3 +92,15 @@ def test_instanthmr_pose_filter_hot_update():
     det.update_detector_config(pose_filter="off")
     assert det.pose_filter_kind == "off"
     assert det._slot_pose_filters == {}
+
+
+def test_all_detectors_accept_slot_param():
+    import inspect
+    from mlbodytracking.pose.instanthmr import InstantHMRDetector
+    from mlbodytracking.pose.multihmr import MultiHMRDetector
+    from mlbodytracking.pose.nlf import NLFDetector
+    from mlbodytracking.pose.rtmw3d import RTMW3D
+
+    for cls in (RTMW3D, InstantHMRDetector, MultiHMRDetector, NLFDetector):
+        sig = inspect.signature(cls.process)
+        assert "slot" in sig.parameters, f"{cls.__name__}.process missing 'slot' parameter"

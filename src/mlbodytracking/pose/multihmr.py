@@ -335,7 +335,7 @@ class MultiHMRDetector:
         width are read per annotated frame."""
         self.overlay = apply_overlay(None, patch)
 
-    def process(self, frame_bgr: np.ndarray, draw: bool = False
+    def process(self, frame_bgr: np.ndarray, draw: bool = False, slot: int = 0
                 ) -> tuple[np.ndarray | None, dict, Observation]:
         self._ensure_loaded()
         if self.engine != "pytorch":
