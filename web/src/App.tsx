@@ -12,6 +12,7 @@ import { ModelPanel } from "./components/ModelPanel";
 import { VrMenuPanel } from "./components/VrMenuPanel";
 import { OverlayModal } from "./components/OverlayModal";
 import { AboutPage } from "./components/AboutPage";
+import { RuntimeSetupModal } from "./components/RuntimeSetupModal";
 import { StudioSidebar, type StudioRoute } from "./components/StudioSidebar";
 import { RightLiveDock } from "./components/RightLiveDock";
 import { Toasts } from "./components/Toasts";
@@ -512,6 +513,7 @@ export default function App() {
       )}
 
       <Toasts />
+      <RuntimeSetupModal />
       {showOverlayCfg && status?.overlay && (
         <OverlayModal
           overlay={status.overlay}

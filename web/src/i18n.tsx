@@ -214,6 +214,14 @@ const en = {
   "changelog.added": "Added",
   "changelog.perf": "Performance",
   "changelog.fixed": "Fixed",
+
+  // Runtime setup modal
+  "runtime.modalTitle": "Additional Components Required",
+  "runtime.modalDesc": "Tracking requires GPU runtime libraries and pose model weights. Nothing is downloaded automatically without your confirmation — camera preview works in preview-only mode until they are installed.",
+  "runtime.totalSize": "Estimated total download",
+  "runtime.installRuntimeCmd": "Install GPU runtime:",
+  "runtime.downloadModelsCmd": "Download pose models:",
+  "runtime.continuePreview": "Continue in preview mode",
 };
 
 type DictKey = keyof typeof en;
@@ -410,6 +418,14 @@ const ru: Record<DictKey, string> = {
   "changelog.added": "Добавлено",
   "changelog.perf": "Производительность",
   "changelog.fixed": "Исправлено",
+
+  // Runtime setup modal
+  "runtime.modalTitle": "Требуются дополнительные компоненты",
+  "runtime.modalDesc": "Для работы трекинга нужны GPU-библиотеки и веса нейросети. Ничего не скачивается автоматически без вашего согласия — пока они не установлены, доступен только предпросмотр камер.",
+  "runtime.totalSize": "Примерный размер загрузки",
+  "runtime.installRuntimeCmd": "Установить GPU-библиотеки:",
+  "runtime.downloadModelsCmd": "Скачать модели:",
+  "runtime.continuePreview": "Продолжить в режиме превью",
 };
 
 const DICTS: Record<Lang, Record<DictKey, string>> = { en, ru };
