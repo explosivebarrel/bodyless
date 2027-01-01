@@ -1389,7 +1389,8 @@ body.studio-resizing .studio-right {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 3px 7px;
+  height: 20px;
+  padding: 0 7px;
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.4px;

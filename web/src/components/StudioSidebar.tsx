@@ -107,7 +107,7 @@ export const StudioSidebar = memo(function StudioSidebar({
     >
       <div className="studio-brand-row">
         {!collapsed && (
-          <div style={{ display: "inline-flex", alignItems: "baseline", gap: 6 }}>
+          <>
             <span className="brand">BodyLess</span>
             <button
               type="button"
@@ -120,12 +120,11 @@ export const StudioSidebar = memo(function StudioSidebar({
             </button>
             <span
               className={up ? "dot ok" : "dot bad"}
-              style={{ alignSelf: "center" }}
               title={up ? t("quick.serverOnline") : t("quick.serverOffline")}
             />
-          </div>
+            <span className="grow" />
+          </>
         )}
-        {!collapsed && <span className="grow" />}
         <button
           className="studio-icon-btn"
           onClick={onToggleCollapse}
