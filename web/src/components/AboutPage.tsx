@@ -50,7 +50,7 @@ export function AboutPage({
               <span className="version-badge" style={{ color: "var(--accent)", borderColor: "var(--accent)" }}>
                 {t("appVersion")}
               </span>
-              <span className="version-badge">MIT License</span>
+              <span className="version-badge">PolyForm NC 1.0.0</span>
             </div>
 
             <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.6, color: "var(--text)", maxWidth: 780 }}>
@@ -72,7 +72,7 @@ export function AboutPage({
               </div>
               <div className="calib-metric">
                 <span>{t("about.card.license")}</span>
-                <strong style={{ fontSize: 13 }}>MIT</strong>
+                <strong style={{ fontSize: 13 }}>PolyForm NC 1.0.0</strong>
               </div>
             </div>
 
