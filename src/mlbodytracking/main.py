@@ -296,7 +296,7 @@ def main(stop_event: threading.Event | None = None, server_holder: dict | None =
     try:
         uv_cfg = uvicorn.Config(
             app, host=config.server.host, port=config.server.port,
-            log_level="warning", timeout_graceful_shutdown=2,
+            log_level="warning", log_config=None, timeout_graceful_shutdown=2,
         )
         server = uvicorn.Server(uv_cfg)
         if server_holder is not None:

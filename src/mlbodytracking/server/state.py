@@ -1,11 +1,13 @@
 """Application state access and helper utilities for server routes."""
 
+import sys
 import time
 from pathlib import Path
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
+_MEIPASS = getattr(sys, "_MEIPASS", None)
+WEB_DIST = (Path(_MEIPASS) / "web" / "dist") if _MEIPASS else (Path(__file__).resolve().parents[3] / "web" / "dist")
 
 
 def get_solver(state):

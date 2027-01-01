@@ -65,6 +65,14 @@ def _run_server_thread(host: str, port: int, stop_event: threading.Event, server
 
 
 def main() -> int:
+    import os
+    # PyInstaller --windowed sets sys.stdout/stderr to None, which breaks
+    # libraries that call .isatty() or .write() (uvicorn, tqdm, etc.).
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
     from mlbodytracking.logging_setup import setup_logging
     from mlbodytracking.config import AppConfig
 
