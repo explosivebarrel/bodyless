@@ -316,6 +316,7 @@ class PoseWorker:
                 continue
             with self._lock:
                 self._annotated = annotated
+                self._annotated_privacy_mode = privacy_mode
                 for s, ann_i in ann_slots.items():
                     self._annotated_slots[s] = ann_i
                 active_slots = set(all_frames.keys())
@@ -343,14 +344,20 @@ class PoseWorker:
                     stats.get("cam_skew_ms", "-"),
                 )
 
-    def annotated(self):
+    def annotated(self, privacy_mode: str | None = None):
         with self._lock:
+            if privacy_mode is not None and privacy_mode != "off":
+                if getattr(self, "_annotated_privacy_mode", "off") != privacy_mode:
+                    return None
             return self._annotated.copy() if self._annotated is not None else None
 
-    def annotated_slot(self, slot: int):
+    def annotated_slot(self, slot: int, privacy_mode: str | None = None):
         if slot == 0:
-            return self.annotated()
+            return self.annotated(privacy_mode=privacy_mode)
         with self._lock:
+            if privacy_mode is not None and privacy_mode != "off":
+                if getattr(self, "_annotated_privacy_mode", "off") != privacy_mode:
+                    return None
             frm = self._annotated_slots.get(slot)
             return frm.copy() if frm is not None else None
 

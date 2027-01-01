@@ -25,6 +25,8 @@ export const RightLiveDock = memo(function RightLiveDock({
   const slots = (status?.cameras ?? []).filter((s) => s.enabled !== false);
   const solve = status?.solve;
   const pose = status?.pose;
+  const privacyMode = status?.overlay?.privacy_mode ?? "hide";
+  const hidePreview = !status || privacyMode === "hide";
 
   if (!open) {
     return (
@@ -73,7 +75,12 @@ export const RightLiveDock = memo(function RightLiveDock({
                     {s.size ? `${s.size[0]}×${s.size[1]}` : "—"} · {(s.fps ?? 0).toFixed(1)} fps
                   </span>
                 </div>
-                {s.opened ? (
+                {hidePreview ? (
+                  <div className="studio-cam-offline" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
+                    <Icon name="visibility_off" size={16} />
+                    <span>{!status ? "…" : t("privacy.mode.hide")}</span>
+                  </div>
+                ) : s.opened ? (
                   <MjpegImg
                     src={s.slot === 0 ? "/video.mjpeg?res=360p&fps=15" : `/video_cam/${s.slot}.mjpeg?res=360p&fps=15`}
                     alt={`cam ${s.slot}`}

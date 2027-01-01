@@ -832,7 +832,7 @@ export function CameraPanel({
       )}
 
       {/* Preview area: either Split Grid (all active cameras) or selected camera */}
-      {(status?.overlay?.privacy_mode ?? "off") === "hide" ? (
+      {!status || (status.overlay?.privacy_mode ?? "hide") === "hide" ? (
         <div
           className="hint"
           style={{

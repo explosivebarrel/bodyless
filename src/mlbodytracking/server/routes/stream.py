@@ -72,6 +72,53 @@ async def status(request: Request):
     )
 
 
+def _current_privacy_mode(runtime: dict | None) -> str:
+    """Return active privacy mode; fail closed to 'hide' if config is missing."""
+    if not runtime:
+        return "hide"
+    cfg = runtime.get("config")
+    ov = getattr(cfg, "overlay", None) if cfg is not None else None
+    mode = getattr(ov, "privacy_mode", None)
+    if not mode:
+        return "hide"
+    return str(mode).strip().lower()
+
+
+def _safe_frame(
+    slot: int,
+    src,
+    pose_worker,
+    privacy_mode: str,
+):
+    """Return a frame safe to stream under privacy_mode, or None if unavailable.
+
+    Never falls back to raw camera video when privacy_mode != 'off'.
+    """
+    if privacy_mode == "hide":
+        return None
+    if privacy_mode != "off":
+        if pose_worker is None:
+            return None
+        try:
+            if slot == 0:
+                return pose_worker.annotated(privacy_mode=privacy_mode)
+            return pose_worker.annotated_slot(slot, privacy_mode=privacy_mode)
+        except TypeError:
+            # Test doubles / older workers without privacy_mode kwarg
+            return pose_worker.annotated() if slot == 0 else pose_worker.annotated_slot(slot)
+    # privacy_mode == 'off': raw video explicitly allowed
+    if slot == 0 and pose_worker is not None:
+        ann = pose_worker.annotated()
+        if ann is not None:
+            return ann
+    if slot >= 1 and pose_worker is not None and hasattr(pose_worker, "annotated_slot"):
+        ann = pose_worker.annotated_slot(slot)
+        if ann is not None:
+            return ann
+    frm, _ = src.latest()
+    return frm
+
+
 @router.get("/video.mjpeg")
 async def video_mjpeg(request: Request):
     """MJPEG preview. Query params (CameraPreview picks them per viewer):
@@ -96,17 +143,18 @@ async def video_mjpeg(request: Request):
         runtime["preview_clients"] = runtime.get("preview_clients", 0) + 1
         try:
             while not (shutdown_event is not None and shutdown_event.is_set()):
+                privacy_mode = _current_privacy_mode(runtime)
+                if privacy_mode == "hide":
+                    time.sleep(0.1)
+                    continue
                 ts = camera.meta()[1]
                 fresh = ts is not None and ts != last_ts
                 if not fresh or (time.monotonic() - last_sent) < min_interval:
                     time.sleep(0.005)
                     continue
-                if pose_worker is not None:
-                    frame = pose_worker.annotated()
-                else:
-                    frame, _ = camera.latest()
+                frame = _safe_frame(0, camera, pose_worker, privacy_mode)
                 if frame is None:
-                    time.sleep(0.005)
+                    time.sleep(0.01)
                     continue
                 last_ts = ts
                 last_sent = time.monotonic()
@@ -145,18 +193,22 @@ async def video_cam_slot_mjpeg(slot: int, request: Request):
             runtime["preview_clients"] = runtime.get("preview_clients", 0) + 1
         try:
             while not (shutdown_event is not None and shutdown_event.is_set()):
+                privacy_mode = _current_privacy_mode(runtime)
+                if privacy_mode == "hide":
+                    time.sleep(0.1)
+                    continue
                 src = camera if slot == 0 else (multi_hub.get_slot(slot) if multi_hub is not None else None)
                 if src is None:
                     time.sleep(0.1)
                     continue
-                frame, ts = src.latest()
-                if frame is None or ts == last_ts or (time.monotonic() - last_sent) < min_interval:
+                raw_frame, ts = src.latest()
+                if raw_frame is None or ts == last_ts or (time.monotonic() - last_sent) < min_interval:
                     time.sleep(0.005)
                     continue
-                if slot >= 1 and pose_worker is not None and hasattr(pose_worker, "annotated_slot"):
-                    ann = pose_worker.annotated_slot(slot)
-                    if ann is not None:
-                        frame = ann
+                frame = _safe_frame(slot, src, pose_worker, privacy_mode)
+                if frame is None:
+                    time.sleep(0.01)
+                    continue
                 last_ts = ts
                 last_sent = time.monotonic()
                 frame = _resize_preview(frame, res, scale)
@@ -188,14 +240,23 @@ async def video_secondary_mjpeg(request: Request):
     def gen():
         last_ts = None
         last_sent = 0.0
+        pose_worker = getattr(state, "pose_worker", None)
         while not (shutdown_event is not None and shutdown_event.is_set()):
+            privacy_mode = _current_privacy_mode(runtime)
+            if privacy_mode == "hide":
+                time.sleep(0.1)
+                continue
             sec = multi_hub.secondary if multi_hub is not None else None
             if sec is None:
                 time.sleep(0.1)
                 continue
-            frame, ts = sec.latest()
-            if frame is None or ts == last_ts or (time.monotonic() - last_sent) < min_interval:
+            raw_frame, ts = sec.latest()
+            if raw_frame is None or ts == last_ts or (time.monotonic() - last_sent) < min_interval:
                 time.sleep(0.005)
+                continue
+            frame = _safe_frame(1, sec, pose_worker, privacy_mode)
+            if frame is None:
+                time.sleep(0.01)
                 continue
             last_ts = ts
             last_sent = time.monotonic()
