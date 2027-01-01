@@ -53,6 +53,23 @@ def _resize_preview(frame, target_h: int | None, scale: float):
     return frame
 
 
+@router.get("/api/runtime/status")
+async def runtime_status(request: Request):
+    """Report installed/missing optional GPU runtimes and pose models (no downloads)."""
+    from mlbodytracking.runtime_check import inspect_runtime
+
+    runtime = getattr(request.app.state, "runtime", None) or {}
+    cfg = runtime.get("config")
+    pose_cfg = getattr(cfg, "pose", None) if cfg is not None else None
+    model_paths: list[str] = []
+    if pose_cfg is not None:
+        for attr in ("model_path", "det_model_path"):
+            val = getattr(pose_cfg, attr, None)
+            if val:
+                model_paths.append(str(val))
+    return inspect_runtime(model_paths=model_paths)
+
+
 @router.get("/api/status")
 async def status(request: Request):
     state = request.app.state

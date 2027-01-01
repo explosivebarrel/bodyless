@@ -57,53 +57,11 @@ def _wait_for_server(url: str, timeout_s: float = 25.0) -> bool:
 
 
 def _run_server_thread(host: str, port: int, stop_event: threading.Event, server_holder: dict[str, Any]) -> None:
-    """Run BodyLess backend + uvicorn inside a background thread."""
-    import uvicorn
-    from mlbodytracking.config import AppConfig
-    from mlbodytracking.context import AppContext
-    from mlbodytracking.capture.source import SourceHub, build_source
-    from mlbodytracking.capture.multi import MultiCameraHub, build_secondary_source
-    from mlbodytracking.server.app import create_app
-    from mlbodytracking.port import ensure_port_available
+    """Run the full BodyLess backend + tracking pipeline in a background thread."""
+    from mlbodytracking.main import main as run_backend
 
-    config = AppConfig.load()
-    config.server.host = host
-    config.server.port = port
-    source = SourceHub(build_source(config))
-    extras = [build_secondary_source(ec) for ec in getattr(config, "extra_cameras", []) if ec.enabled]
-    multi_hub = MultiCameraHub(source, build_secondary_source(config.secondary_camera), extras=extras)
-    runtime = AppContext({
-        "config": config, "solver": None, "sender": None,
-        "steamvr": None, "slimevr": None, "filters": None,
-        "camera": source, "multi_hub": multi_hub,
-        "pattern": None, "telemetry": None,
-        "anthro_collect": None, "anthro_result": None,
-        "preview_clients": 0, "pipeline": None,
-    })
-
-    app = create_app(source, config.camera, pose_worker=None, solver=None, runtime=runtime)
-    actual_port, _ = ensure_port_available(host, port, match="mlbodytracking")
-    server_holder["port"] = actual_port
-    server_holder["runtime"] = runtime
-    server_holder["source"] = source
-    server_holder["multi_hub"] = multi_hub
-
-    uv_cfg = uvicorn.Config(app, host=host, port=actual_port, log_level="warning", timeout_graceful_shutdown=2)
-    server = uvicorn.Server(uv_cfg)
-    server_holder["uvicorn"] = server
-
-    def _watcher() -> None:
-        stop_event.wait()
-        server.should_exit = True
-
-    threading.Thread(target=_watcher, name="desktop-stop-watch", daemon=True).start()
-    try:
-        server.run()
-    finally:
-        if runtime.get("shutdown_event") is not None:
-            runtime["shutdown_event"].set()
-        multi_hub.close()
-        source.close()
+    server_holder["port"] = port
+    run_backend(stop_event=stop_event, server_holder=server_holder)
 
 
 def main() -> int:
