@@ -653,7 +653,8 @@ class InstantHMRDetector:
             det_ms_total += det_ms
             detected = box is not None and score >= self.det_score_thr
             slot_meta[s] = {"frame": frame_bgr, "h": h, "w": w, "det_ms": det_ms,
-                            "detected": detected, "score": float(score) if detected else 0.0}
+                            "detected": detected, "score": float(score) if detected else 0.0,
+                            "box": np.asarray(box, dtype=np.float32) if detected else None}
             if detected:
                 rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                 crop, cliff, sq = self._hmr._crop(rgb, np.asarray(box, dtype=np.float32), 1.0, self._focal_px(w, h))
@@ -684,10 +685,10 @@ class InstantHMRDetector:
                     if getattr(self, "pose_filter_kind", "off") != "off":
                         now_pf = time.monotonic()
                         mhr_p = mhr_p.copy()
-                        for bi, sl in enumerate(batch_slots[off:off + mb]):
+                        for bi, sl in enumerate(batch_slots[start:start + mb]):
                             pf = self._get_slot_pose_filter(sl)
-                            if pf is not None:
-                                b_arr = [np.asarray(boxes_by_slot[sl], dtype=np.float32)]
+                            if pf is not None and slot_meta[sl]["box"] is not None:
+                                b_arr = [slot_meta[sl]["box"]]
                                 mhr_p[bi:bi + 1] = pf(b_arr, mhr_p[bi:bi + 1], now_pf)
                     j3_b = self._hmr.body.run(["joints_3d"], {"mhr_params": mhr_p, "shape_params": shp_p})[0]
                 j3d_chunks.append(j3_b)
