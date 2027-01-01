@@ -28,6 +28,71 @@ from mlbodytracking.solve.skeleton import (
     TrackerPose, _rot_from_triad)
 
 
+def stabilize_world_limbs(
+    world: np.ndarray,
+    prev_world: np.ndarray | None,
+    dt_s: float | None,
+    *,
+    user_height_m: float = 1.75,
+    bone_len_tol: float = 0.45,
+    limb_max_step_m: float = 0.28,
+) -> np.ndarray:
+    """Clamp implausible bone-length stretches and single-frame limb teleports."""
+    h_u = float(user_height_m or 1.75)
+    tol = float(bone_len_tol)
+    s_min = max(0.10, 1.0 - tol)
+    s_max = 1.0 + tol
+    bones = (
+        (11, 13, 0.245, ()),          # l_hip -> l_knee
+        (12, 14, 0.245, ()),          # r_hip -> r_knee
+        (13, 15, 0.245, (20, 22)),    # l_knee -> l_ankle (+ toes/heel)
+        (14, 16, 0.245, (17, 19)),    # r_knee -> r_ankle (+ toes/heel)
+        (5, 7, 0.185, ()),            # l_shoulder -> l_elbow
+        (6, 8, 0.185, ()),            # r_shoulder -> r_elbow
+        (7, 9, 0.155, ()),            # l_elbow -> l_wrist
+        (8, 10, 0.155, ()),           # r_elbow -> r_wrist
+    )
+    if tol > 0.0:
+        for p_idx, c_idx, ratio, followers in bones:
+            p_pt = world[p_idx]
+            c_pt = world[c_idx]
+            if np.linalg.norm(p_pt) < 1e-4 or np.linalg.norm(c_pt) < 1e-4:
+                continue
+            vec = c_pt - p_pt
+            d = float(np.linalg.norm(vec))
+            nom = ratio * h_u
+            lo, hi = nom * s_min, nom * s_max
+            if 1e-4 < d < lo or d > hi:
+                target_d = lo if d < lo else hi
+                new_c = p_pt + (vec / d) * target_d
+                delta_c = new_c - c_pt
+                world[c_idx] = new_c
+                for f_idx in followers:
+                    if np.linalg.norm(world[f_idx]) > 1e-4:
+                        world[f_idx] += delta_c
+
+    base_step = float(limb_max_step_m)
+    if base_step > 0.0 and prev_world is not None and dt_s is not None and 0.0 <= dt_s < 0.25:
+        dt = max(dt_s, 1.0 / 60.0)
+        max_step = max(base_step, (base_step / 0.043) * dt)
+        limb_joints = (
+            (7, ()), (8, ()), (9, ()), (10, ()),
+            (13, ()), (14, ()),
+            (15, (20, 22)), (16, (17, 19)),
+        )
+        for j_idx, followers in limb_joints:
+            diff = world[j_idx] - prev_world[j_idx]
+            dist = float(np.linalg.norm(diff))
+            if dist > max_step:
+                clamped = prev_world[j_idx] + (diff / dist) * max_step
+                shift = clamped - world[j_idx]
+                world[j_idx] = clamped
+                for f_idx in followers:
+                    if np.linalg.norm(world[f_idx]) > 1e-4:
+                        world[f_idx] += shift
+    return world
+
+
 class MeshSolver(SolverStrategy):
     # place() yaw-rotates every emitted position (hip included)
     yaw_rotates_position = True
@@ -206,60 +271,15 @@ class MeshSolver(SolverStrategy):
 
     def _stabilize_limbs(self, world: np.ndarray, now_t: float) -> np.ndarray:
         """Clamp implausible bone-length stretches and single-frame limb teleports on occlusion."""
-        h_u = float(self.user_height_m or 1.75)
-        tol = float(getattr(self, "bone_len_tol", 0.45))
-        s_min = max(0.10, 1.0 - tol)
-        s_max = 1.0 + tol
-        # (parent_idx, child_idx, nominal_ratio, follow_indices)
-        bones = (
-            (11, 13, 0.245, ()),          # l_hip -> l_knee
-            (12, 14, 0.245, ()),          # r_hip -> r_knee
-            (13, 15, 0.245, (20, 22)),    # l_knee -> l_ankle (+ toes/heel)
-            (14, 16, 0.245, (17, 19)),    # r_knee -> r_ankle (+ toes/heel)
-            (5, 7, 0.185, ()),            # l_shoulder -> l_elbow
-            (6, 8, 0.185, ()),            # r_shoulder -> r_elbow
-            (7, 9, 0.155, ()),            # l_elbow -> l_wrist
-            (8, 10, 0.155, ()),           # r_elbow -> r_wrist
+        dt = (now_t - self._prev_world_t) if self._prev_world is not None else None
+        world = stabilize_world_limbs(
+            world,
+            self._prev_world,
+            dt,
+            user_height_m=float(self.user_height_m or 1.75),
+            bone_len_tol=float(getattr(self, "bone_len_tol", 0.45)),
+            limb_max_step_m=float(getattr(self, "limb_max_step_m", 0.28)),
         )
-        if tol > 0.0:
-            for p_idx, c_idx, ratio, followers in bones:
-                p_pt = world[p_idx]
-                c_pt = world[c_idx]
-                if np.linalg.norm(p_pt) < 1e-4 or np.linalg.norm(c_pt) < 1e-4:
-                    continue
-                vec = c_pt - p_pt
-                d = float(np.linalg.norm(vec))
-                nom = ratio * h_u
-                lo, hi = nom * s_min, nom * s_max
-                if 1e-4 < d < lo or d > hi:
-                    target_d = lo if d < lo else hi
-                    new_c = p_pt + (vec / d) * target_d
-                    delta_c = new_c - c_pt
-                    world[c_idx] = new_c
-                    for f_idx in followers:
-                        if np.linalg.norm(world[f_idx]) > 1e-4:
-                            world[f_idx] += delta_c
-
-        base_step = float(getattr(self, "limb_max_step_m", 0.28))
-        if base_step > 0.0 and self._prev_world is not None and 0.0 <= (now_t - self._prev_world_t) < 0.25:
-            dt = max(now_t - self._prev_world_t, 1.0 / 60.0)
-            max_step = max(base_step, (base_step / 0.043) * dt)
-            limb_joints = (
-                (7, ()), (8, ()), (9, ()), (10, ()),
-                (13, ()), (14, ()),
-                (15, (20, 22)), (16, (17, 19)),
-            )
-            for j_idx, followers in limb_joints:
-                diff = world[j_idx] - self._prev_world[j_idx]
-                dist = float(np.linalg.norm(diff))
-                if dist > max_step:
-                    clamped = self._prev_world[j_idx] + (diff / dist) * max_step
-                    shift = clamped - world[j_idx]
-                    world[j_idx] = clamped
-                    for f_idx in followers:
-                        if np.linalg.norm(world[f_idx]) > 1e-4:
-                            world[f_idx] += shift
-
         self._prev_world = world.copy()
         self._prev_world_t = now_t
         return world
@@ -277,17 +297,9 @@ class MeshSolver(SolverStrategy):
         world[:, 1] *= -1.0
 
         # Rotate from tilted camera frame into true world gravity/floor frame
-        p = math.radians(self.camera_pitch_deg or 0.0)
-        r = math.radians(self.camera_roll_deg or 0.0)
-        if r != 0.0 or p != 0.0:
-            cr, sr = math.cos(r), math.sin(r)
-            cp, sp = math.cos(p), math.sin(p)
-            # R = R_pitch @ R_roll
-            R_cam = np.array([
-                [cr, -sr, 0.0],
-                [cp * sr, cp * cr, -sp],
-                [sp * sr, sp * cr, cp],
-            ], dtype=float)
+        if (self.camera_roll_deg or 0.0) != 0.0 or (self.camera_pitch_deg or 0.0) != 0.0:
+            from mlbodytracking.solve.geometry import camera_rotation_matrix
+            R_cam = camera_rotation_matrix(self.camera_pitch_deg or 0.0, self.camera_roll_deg or 0.0)
             world = world @ R_cam.T
 
         world[:, 1] += (self.camera_height_m or 0.0) + self.hip_y_offset

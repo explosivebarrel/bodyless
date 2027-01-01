@@ -121,51 +121,10 @@ def _build_and_swap(pose_worker: Any, cfg: Any, baked_decoder: bool | None = Non
 
 
 def _build_estimator(cfg: Any, baked_decoder: bool | None = None) -> Any:
-    """Instantiate the configured pose/mesh estimator (blocking; call via asyncio.to_thread)."""
-    detector = cfg.pose.detector
-    device = cfg.pose.device
-    if detector == "multihmr":
-        from mlbodytracking.pose.multihmr import MultiHMRDetector
-        return MultiHMRDetector(
-            engine=cfg.pose.detector_engine,
-            variant=cfg.pose.mhmr_variant,
-            fov_deg=cfg.solve.fov_deg,
-            device=device,
-            overlay=vars(cfg.overlay),
-        )
-    if detector == "instanthmr":
-        from mlbodytracking.pose.instanthmr import InstantHMRDetector
-        return InstantHMRDetector(
-            model=getattr(cfg.pose, "ihmr_model", "medium"),
-            device=device if device.startswith("cuda") else "cuda:0",
-            engine=cfg.pose.detector_engine,
-            fov_deg=cfg.solve.fov_deg,
-            fit=cfg.pose.ihmr_fit,
-            det_model_path=cfg.pose.det_model_path,
-            det_frequency=max(150, int(cfg.pose.det_interval_s * 30)),
-            det_precision=cfg.pose.det_precision,
-            det_cadence_mode=cfg.pose.det_cadence_mode,
-            det_interval_s=cfg.pose.det_interval_s,
-            det_score_thr=cfg.pose.det_score_thr,
-            overlay=vars(cfg.overlay),
-        )
-    from mlbodytracking.pose.rtmw3d import RTMW3D, resolve_precision
-    pose_path, used = resolve_precision(cfg.pose.model_path, cfg.pose.model_precision)
-    trt_path = cfg.pose.model_path if os.path.exists(cfg.pose.model_path) else pose_path
-    return RTMW3D(
-        model_path=pose_path,
-        det_model_path=cfg.pose.det_model_path or None,
-        det_frequency=cfg.pose.det_frequency,
-        device=device,
-        kpt_thr=cfg.pose.kpt_thr,
-        motion_gate_enabled=cfg.pose.motion_gate_enabled,
-        motion_gate_frac=cfg.pose.motion_gate_frac,
-        motion_gate_force=cfg.pose.motion_gate_force,
-        precision=used,
-        engine=cfg.pose.engine,
-        trt_model_path=trt_path,
-        baked_decoder=cfg.pose.baked_decoder if baked_decoder is None else baked_decoder,
-    )
+    """Instantiate the configured pose/mesh estimator via the shared factory."""
+    from mlbodytracking.pose.factory import build_estimator
+
+    return build_estimator(cfg, baked_decoder=baked_decoder)
 
 
 @router.post("/api/config/device")

@@ -15,6 +15,19 @@ import numpy as np
 from mlbodytracking.overlay import apply_overlay, dashed_line, hex_bgr
 
 
+def camera_rotation_matrix(pitch_deg: float = 0.0, roll_deg: float = 0.0) -> np.ndarray:
+    """Return 3x3 rotation matrix ``R = R_pitch @ R_roll`` from camera frame to world gravity frame."""
+    p = math.radians(pitch_deg or 0.0)
+    r = math.radians(roll_deg or 0.0)
+    cr, sr = math.cos(r), math.sin(r)
+    cp, sp = math.cos(p), math.sin(p)
+    return np.array([
+        [cr, -sr, 0.0],
+        [cp * sr, cp * cr, -sp],
+        [sp * sr, sp * cr, cp],
+    ], dtype=float)
+
+
 def focal_px(frame_w: int, frame_h: int, fov_deg: float) -> float:
     """Pinhole focal length in pixels, invariant to camera orientation (portrait/landscape)."""
     sensor_w = max(frame_w, frame_h)
@@ -272,11 +285,7 @@ def draw_secondary_floor_geometry(
 
     # Cam 1's ground projection in Cam 0 world space:
     # Cam 1 origin in Cam 0 OpenCV space is t10; convert t10 -> Cam 0 world -> y = -h_cam -> Cam 1 OpenCV
-    p = math.radians(pitch)
-    r = math.radians(roll)
-    cr, sr = math.cos(r), math.sin(r)
-    cp, sp = math.cos(p), math.sin(p)
-    R_cam = np.array([[cr, -sr, 0.0], [cp * sr, cp * cr, -sp], [sp * sr, sp * cr, cp]], dtype=float)
+    R_cam = camera_rotation_matrix(pitch_deg=pitch, roll_deg=roll)
     cam1_w = R_cam @ np.array([t10[0], -t10[1], t10[2]], dtype=float)
     pg1_cv = to_cam1_cv(float(cam1_w[0]), -h_cam, float(cam1_w[2]))
     seg = _clip_and_project_cv_segment(pg1_cv, pa_cv, fw, fh, fx1)

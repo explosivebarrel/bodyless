@@ -106,7 +106,23 @@ class RTMW3D:
         # heavy imports deferred: rtmlib + onnxruntime must exist only when
         # pose is enabled
         from rtmlib import PoseTracker
-        from rtmlib.tools.pose_estimation.rtmpose3d import RTMPose3d
+        from rtmlib.tools.pose_estimation.rtmpose3d import RTMPose3d as _BaseRTMPose3d
+
+        class RTMPose3d(_BaseRTMPose3d):
+            """Fix rtmlib's SimCC Z divisor (uses simcc_z bins, not model height)."""
+
+            def postprocess(self, outputs, center, scale, simcc_split_ratio: float = 2.0):
+                keypoints, scores, keypoints_simcc, keypoints_2d = super().postprocess(
+                    outputs, center, scale, simcc_split_ratio=simcc_split_ratio
+                )
+                # rtmlib divides z by model_input_size[-1] / 2 (192 for 384x288),
+                # which compresses 576-bin SimCC Z (288 after split ratio) by 0.75x.
+                z_bins = outputs[2].shape[-1] / simcc_split_ratio
+                keypoints[..., 2:3] = (
+                    keypoints_simcc[..., 2:3] / (z_bins / 2.0) - 1.0
+                ) * self.z_range
+                return keypoints, scores, keypoints_simcc, keypoints_2d
+
         pose_cls = RTMPose3d
         if baked_decoder:
             # models with a baked-in decoder (e.g. RabbitDaisuke RTMW3D-l):
