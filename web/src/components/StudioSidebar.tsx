@@ -77,7 +77,7 @@ export const StudioSidebar = memo(function StudioSidebar({
   const pose = status?.pose;
   const privacyMode = (status?.overlay?.privacy_mode ?? "off").toLowerCase();
   const privacyOff = privacyMode === "off";
-  const frozen = !!(pose as { frozen?: boolean } | undefined)?.frozen;
+  const frozen = !!status?.pose_frozen;
 
   useEffect(() => {
     if (!privacyOpen) return;
