@@ -41,7 +41,7 @@ def create_app(camera, camera_cfg, pose_worker=None, solver=None,
         yield
         shutdown_event.set()
 
-    app = FastAPI(title="BodyLess", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="BodyLess", version="0.4.0", lifespan=lifespan)
     audit_log = logging.getLogger("mlbodytracking.http")
     _SKIP_AUDIT_PATHS = {"/api/calib/lens_studio/step"}
 

@@ -3,6 +3,7 @@ import type { CameraSlotStatus, PoseStatus, ReplayClip, ReplayStatus, TelemetryS
 import { toast } from "../toast";
 import { Fragment, memo, useEffect, useState } from "react";
 import { Panel } from "./Panel";
+import { Icon } from "./Icon";
 import { TelemetryCharts } from "./TelemetryCharts";
 
 /** memo: props are stable between 5 Hz telemetry batches (the App builds
@@ -144,7 +145,7 @@ export const DebugPanel = memo(function DebugPanel({
                   }}
                   title="Удалить выбранный клип"
                 >
-                  🗑
+                  <Icon name="delete" size={14} />
                 </button>
               </>
             ) : (

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Icon } from "./Icon";
 import type { CameraSlotStatus, OverlayStyle, SecondaryCameraStatus, SkeletonState, Tracker } from "../api";
 
 const SLOT_COLORS = ["#22d3ee", "#f59e0b", "#e879f9", "#38bdf8", "#facc15"];
@@ -645,7 +646,7 @@ export function IsoView({
         </label>
         {onGear && (
           <button className="chip" title="overlay style" onClick={onGear}>
-            ⚙
+            <Icon name="settings" size={14} />
           </button>
         )}
       </div>

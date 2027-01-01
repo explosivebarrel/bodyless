@@ -15,6 +15,8 @@ import { StudioSidebar, type StudioRoute } from "./components/StudioSidebar";
 import { RightLiveDock } from "./components/RightLiveDock";
 import { Toasts } from "./components/Toasts";
 import { Panel } from "./components/Panel";
+import { Icon } from "./components/Icon";
+import { useI18n } from "./i18n";
 import { api } from "./api";
 import { toast } from "./toast";
 import { useStatusSocket } from "./hooks";
@@ -68,6 +70,7 @@ const MemoModel = memo(ModelPanel);
 const MemoAnthro = memo(AnthroPanel);
 
 export default function App() {
+  const { t } = useI18n();
   const { data: status, up } = useStatusSocket<Status>();
   const [route, navigate] = useHashRoute();
   const [leftCollapsed, setLeftCollapsed] = useState<boolean>(() => {
@@ -187,20 +190,14 @@ export default function App() {
       <main className="studio-main">
         <header className="studio-topbar">
           <span className="studio-page-title">
-            {route === "live" && "Live Overview"}
-            {route === "cameras" && "Cameras & Privacy"}
-            {route === "calibration" && "Calibration Studio"}
-            {route === "engine" && "Engine, AI & Telemetry"}
-            {route === "rig" && "Rig & Body Proportions"}
-            {route === "vr" && "VR Menu Plugin"}
-            {route === "debug" && "Trackers, Debug & Replay"}
+            {t(`page.${route}`)}
           </span>
           <span className="grow" />
           <span className="chip">
-            {pose?.detected ? "person" : "no person"} ·{" "}
-            {pose?.body_score != null ? `score ${pose.body_score}` : "—"}
+            {pose?.detected ? t("status.person") : t("status.noPerson")} ·{" "}
+            {pose?.body_score != null ? `${t("status.score")} ${pose.body_score}` : "—"}
           </span>
-          <span className="chip">{pose?.infer_ms ?? "—"} ms infer</span>
+          <span className="chip">{pose?.infer_ms ?? "—"} ms {t("status.infer")}</span>
           {pose?.fused_views != null && (
             <span
               className="chip"
@@ -224,14 +221,14 @@ export default function App() {
                   color: status?.slimevr?.connected ? "#a5d6a7" : "#aaa",
                 }}
               >
-                {status.slimevr.connected ? "SlimeVR: On" : "SlimeVR: Off"}
+                SlimeVR: {status.slimevr.connected ? t("status.on") : t("status.off")}
               </span>
               <button
                 className="chip"
-                title="re-handshake with SlimeVR Server"
+                title={t("status.reconnectSlime")}
                 onClick={() => api.slimevrReconnect().catch((e) => toast(String(e), "error"))}
               >
-                ↻
+                <Icon name="refresh" size={14} />
               </button>
             </>
           )}
@@ -244,14 +241,14 @@ export default function App() {
                   color: status?.steamvr?.connected ? "#a5d6a7" : "#aaa",
                 }}
               >
-                {status.steamvr.connected ? "SteamVR: On" : "SteamVR: Off"}
+                SteamVR: {status.steamvr.connected ? t("status.on") : t("status.off")}
               </span>
               <button
                 className="chip"
-                title="re-initialize the SteamVR driver trackers"
+                title={t("status.reconnectSteam")}
                 onClick={() => api.steamvrReconnect().catch((e) => toast(String(e), "error"))}
               >
-                ↻
+                <Icon name="refresh" size={14} />
               </button>
             </>
           )}
@@ -272,7 +269,7 @@ export default function App() {
                 onResolution={(w, h) => api.setResolution(w, h).catch((e) => toast(String(e), "error"))}
                 onGear={openOverlay}
               />
-              <Panel title="Skeleton (isometric)">
+              <Panel title={t("panel.isoTitle")}>
                 <IsoView
                   trackers={trackers}
                   skeleton={status?.skeleton ?? null}

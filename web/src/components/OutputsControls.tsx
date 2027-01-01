@@ -1,5 +1,6 @@
 import { api, Status } from "../api";
 import { toast } from "../toast";
+import { Icon } from "./Icon";
 
 interface OutputsControlsProps {
   status: Status | null;
@@ -81,7 +82,7 @@ export function OutputsControls({
             .catch((e) => toast(String(e), "error"));
         }}
       >
-        ⚙ Install SteamVR Driver
+        <Icon name="settings" size={14} /> Install SteamVR Driver
       </button>
       <button
         className="chip"
@@ -92,7 +93,7 @@ export function OutputsControls({
             .catch((e) => toast(String(e), "error"));
         }}
       >
-        🎯 Align to HMD
+        <Icon name="my_location" size={14} /> Align to HMD
       </button>
       <button
         className={`chip${status?.pose_frozen ? " active" : ""}`}
@@ -100,11 +101,12 @@ export function OutputsControls({
         onClick={() => {
           const next = !(status?.pose_frozen ?? false);
           api.freezePose(next)
-            .then((r) => toast(r.pose_frozen ? "Поза заморожена ❄" : "Поза разморожена ▶", "ok"))
+            .then((r) => toast(r.pose_frozen ? "Поза заморожена" : "Поза разморожена", "ok"))
             .catch((e) => toast(String(e), "error"));
         }}
       >
-        {status?.pose_frozen ? "▶ Unfreeze Pose" : "❄ Freeze Pose"}
+        <Icon name={status?.pose_frozen ? "play_arrow" : "ac_unit"} size={14} />{" "}
+        {status?.pose_frozen ? "Unfreeze Pose" : "Freeze Pose"}
       </button>
       <button
         className={`chip${status?.virtual_cam?.enabled ? " active" : ""}`}
@@ -119,12 +121,13 @@ export function OutputsControls({
             .catch((e) => toast(String(e), "error"));
         }}
       >
+        <Icon name="videocam" size={14} />{" "}
         {status?.virtual_cam?.enabled
-          ? (status.virtual_cam.active ? `📹 Virtual Cam (${status.virtual_cam.device ?? "ON"})` : "📹 Virtual Cam (Starting…)")
-          : "📹 Virtual Cam"}
+          ? (status.virtual_cam.active ? `Virtual Cam (${status.virtual_cam.device ?? "ON"})` : "Virtual Cam (Starting…)")
+          : "Virtual Cam"}
       </button>
       <button className="chip" title="overlay style" onClick={onGear}>
-        ⚙ overlay
+        <Icon name="tune" size={14} /> overlay
       </button>
     </div>
   );

@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect } from "react";
+import { Icon } from "./Icon";
 
 export function Modal({
   title, onClose, children,
@@ -20,7 +21,7 @@ export function Modal({
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <span className="panel-title">{title}</span>
-          <button className="chip" onClick={onClose} title="close">✕</button>
+          <button className="chip" onClick={onClose} title="close"><Icon name="close" size={14} /></button>
         </div>
         {children}
       </div>

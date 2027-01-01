@@ -1,6 +1,8 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { api, type Status } from "../api";
 import { toast } from "../toast";
+import { useI18n } from "../i18n";
+import { Icon } from "./Icon";
 import { MjpegImg } from "./CameraPreview";
 import { IsoView } from "./IsoView";
 
@@ -26,6 +28,7 @@ export const CalibrationStudio = memo(function CalibrationStudio({
   onGear: () => void;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
   const [step, setStep] = useState<"aruco" | "lens" | "refine">("aruco");
   const [liveDet, setLiveDet] = useState<{
     shared_ids: number[];
@@ -230,25 +233,25 @@ export const CalibrationStudio = memo(function CalibrationStudio({
           className="panel-title"
           style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}
         >
-          <span>Calibration Studio</span>
+          <span>{t("calib.title")}</span>
           <div className="studio-stepper">
             <button
               className={`studio-step-btn ${step === "lens" ? "active" : ""}`}
               onClick={() => setStep("lens")}
             >
-              1. Lens / ChArUco
+              {t("calib.step.lens")}
             </button>
             <button
               className={`studio-step-btn ${step === "aruco" ? "active" : ""}`}
               onClick={() => setStep("aruco")}
             >
-              2. Multi-Cam ArUco
+              {t("calib.step.aruco")}
             </button>
             <button
               className={`studio-step-btn ${step === "refine" ? "active" : ""}`}
               onClick={() => setStep("refine")}
             >
-              3. Refine &amp; Check
+              {t("calib.step.refine")}
             </button>
           </div>
         </div>
@@ -374,11 +377,11 @@ export const CalibrationStudio = memo(function CalibrationStudio({
                       style={{ borderColor: "var(--accent)" }}
                       onClick={() => void startLensCapture()}
                     >
-                      ▶ Start Coverage Capture
+                      <Icon name="play_arrow" size={15} /> {t("calib.startCapture")}
                     </button>
                   ) : (
                     <button className="chip" onClick={() => setLensCapturing(false)}>
-                      ⏸ Pause
+                      <Icon name="pause" size={15} /> {t("calib.pause")}
                     </button>
                   )}
                   <button
@@ -386,7 +389,7 @@ export const CalibrationStudio = memo(function CalibrationStudio({
                     disabled={lensBusy || (lensState?.count ?? 0) < 8}
                     onClick={() => void solveLensPreview()}
                   >
-                    {lensBusy ? "Solving…" : "Solve (Preview)"}
+                    {lensBusy ? t("calib.solving") : t("calib.solvePreview")}
                   </button>
                   <button
                     className="chip"
@@ -397,10 +400,10 @@ export const CalibrationStudio = memo(function CalibrationStudio({
                       color: lensPreview ? "#86efac" : undefined,
                     }}
                   >
-                    ✓ Apply to Config
+                    <Icon name="check" size={15} /> {t("calib.applyConfig")}
                   </button>
                   <button className="chip" onClick={() => void resetLensSession()}>
-                    Reset
+                    {t("calib.reset")}
                   </button>
                   <span className="grow" />
                   {lensState && (
@@ -527,8 +530,12 @@ export const CalibrationStudio = memo(function CalibrationStudio({
                       <span>
                         <strong>Cam #{s.slot}</strong> · {s.size ? `${s.size[0]}×${s.size[1]}` : "—"} · {s.fps.toFixed(1)} fps
                       </span>
-                      <span className={s.calibrated ? "ok" : "warn"}>
-                        {s.calibrated ? "✓ calibrated" : "uncalibrated"}
+                      <span className={s.calibrated ? "ok" : "warn"} style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
+                        {s.calibrated ? (
+                          <><Icon name="check_circle" size={13} /> {t("calib.calibrated")}</>
+                        ) : (
+                          t("calib.uncalibrated")
+                        )}
                       </span>
                     </div>
 
@@ -640,7 +647,7 @@ export const CalibrationStudio = memo(function CalibrationStudio({
                               className={`studio-pill ${shared ? "ok" : ok ? "" : "warn"}`}
                               style={ok && !shared ? { color: "#4ade80", borderColor: "rgba(74,222,128,0.45)" } : undefined}
                             >
-                              {ok ? "✓" : "✗"} ID {id}
+                              <Icon name={ok ? "check" : "close"} size={12} /> ID {id}
                             </span>
                           );
                         })

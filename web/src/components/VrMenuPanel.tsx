@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type Status } from "../api";
 import { toast } from "../toast";
 import { Panel } from "./Panel";
+import { Icon } from "./Icon";
 
 type VrMode = "dashboard" | "left_hand" | "right_hand" | "hmd" | "world";
 
@@ -302,7 +303,7 @@ export function VrMenuPanel({
           disabled={busy}
           onClick={() => pushConfig({ enabled: !enabled }, false)}
         >
-          {enabled ? "🥽 Выключить VR Menu" : "🥽 Включить VR Menu"}
+          {enabled ? <><Icon name="vrpano" size={15} /> Выключить VR Menu</> : <><Icon name="vrpano" size={15} /> Включить VR Menu</>}
         </button>
         <span className="chip">{badge}</span>
         <span className="muted" style={{ fontSize: 12 }}>
@@ -360,7 +361,7 @@ export function VrMenuPanel({
             toast("Сохранено в ⭐ Custom 1", "ok");
           }}
         >
-          💾 В Custom 1
+          <Icon name="save" size={14} /> В Custom 1
         </button>
         <button
           className="chip"

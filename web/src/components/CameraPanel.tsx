@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Icon } from "./Icon";
 import {
   api,
   type CameraMode,
@@ -309,13 +310,13 @@ export function CameraPanel({
                   }}
                 >
                   <option value="off" style={{ background: "#7f1d1d", color: "#fecaca" }}>
-                    ⚠ Privacy: OFF (RAW VIDEO)
+                    Privacy: OFF (RAW VIDEO)
                   </option>
-                  <option value="hide">🙈 Hide Video</option>
-                  <option value="skeleton">🦴 Skeleton Only</option>
-                  <option value="contours">⚡ Contours</option>
-                  <option value="posterize">🎨 Posterize / Abstract</option>
-                  <option value="body_mosaic">🛡 Body Mosaic (Failsafe)</option>
+                  <option value="hide">Hide Video</option>
+                  <option value="skeleton">Skeleton Only</option>
+                  <option value="contours">Contours</option>
+                  <option value="posterize">Posterize / Abstract</option>
+                  <option value="body_mosaic">Body Mosaic (Failsafe)</option>
                 </select>
               );
             })()}
@@ -325,7 +326,7 @@ export function CameraPanel({
               onClick={() => setShowPrivacyCfg(true)}
               style={{ height: 30, padding: "0 10px" }}
             >
-              ⚙
+              <Icon name="settings" size={14} />
             </button>
             {(() => {
               const syncMode = status?.solve?.multicam_sync_mode ?? "sync";
@@ -354,7 +355,7 @@ export function CameraPanel({
                     }}
                     title="Переключатель: 2-Cam Triangulation (точность) или 1-Cam Low-Latency (быстрее на ~2x без потери калибровки второй камеры)"
                   >
-                    {triOn ? "📐 2-Cam Triangulate" : "⚡ 1-Cam Low-Latency"}
+                    {triOn ? <><Icon name="view_in_ar" size={14} /> 2-Cam Triangulate</> : <><Icon name="bolt" size={14} /> 1-Cam Low-Latency</>}
                   </button>
                   <button
                     className={isLatest ? "chip on" : "chip"}
@@ -377,7 +378,7 @@ export function CameraPanel({
                     }}
                     title="Стратегия спаривания кадров мультикамеры: Sync (строгое совпадение до 90 мс) или Latest (брать последний кадр без ожидания)"
                   >
-                    {isLatest ? "⚡ Pair: Latest" : "⏱ Pair: Sync (90ms)"}
+                    {isLatest ? <><Icon name="bolt" size={14} /> Pair: Latest</> : <><Icon name="schedule" size={14} /> Pair: Sync (90ms)</>}
                   </button>
                 </>
               );
@@ -467,7 +468,7 @@ export function CameraPanel({
                   disabled={tiltBusy || !currentSlot.opened}
                   title="Автоматически определить pitch/roll/height этой камеры по ArUco на полу или вертикалям комнаты"
                 >
-                  {tiltBusy ? "…" : "📐 Auto-tilt (CV)"}
+                  {tiltBusy ? "…" : <><Icon name="straighten" size={14} /> Auto-tilt (CV)</>}
                 </button>
               </>
             ) : (
@@ -478,7 +479,7 @@ export function CameraPanel({
                   disabled={tiltBusy}
                   title="Запросить углы pitch и roll с акселерометра телефона через adb"
                 >
-                  {tiltBusy ? "…" : "📐 Read tilt"}
+                  {tiltBusy ? "…" : <><Icon name="straighten" size={14} /> Read tilt</>}
                 </button>
               </>
             )}
@@ -490,7 +491,7 @@ export function CameraPanel({
                 onClick={() => void removeCamera(slotId)}
                 title="Удалить эту камеру"
               >
-                ✕ Remove
+                <Icon name="close" size={14} /> Remove
               </button>
             )}
           </div>
@@ -511,7 +512,7 @@ export function CameraPanel({
               {currentSlot.height_m.toFixed(2)}m · FOV {currentSlot.fov_deg}°
               {!isPrimary && (
                 <span className={currentSlot.calibrated ? "ok" : "warn"} style={{ marginLeft: 6 }}>
-                  {currentSlot.calibrated ? "· calibrated ✓" : "· not calibrated"}
+                  {currentSlot.calibrated ? "· calibrated" : "· not calibrated"}
                 </span>
               )}
             </span>
@@ -698,7 +699,7 @@ export function CameraPanel({
                       )
                     }
                   />
-                  🔒 Lock AF
+                  <Icon name="lock" size={14} /> Lock AF
                 </label>
                 <button
                   className="chip"
@@ -775,7 +776,7 @@ export function CameraPanel({
                             )
                           }
                         >
-                          ⚡ Включить manual exp
+                          <Icon name="bolt" size={14} /> Включить manual exp
                         </button>
                       </div>
                     )}
@@ -798,7 +799,7 @@ export function CameraPanel({
                   }
                   title="Отключить автоэкспозицию UVC (которая режет FPS до ~13 в помещении) и зафиксировать короткую выдержку для 30 FPS"
                 >
-                  {currentSlot.manual_exposure ? "⚡ 30fps (manual exp)" : "Auto exp (unlock 30fps)"}
+                  {currentSlot.manual_exposure ? <><Icon name="bolt" size={14} /> 30fps (manual exp)</> : "Auto exp (unlock 30fps)"}
                 </button>
                 {currentSlot.manual_exposure && (
                   <>
@@ -853,7 +854,7 @@ export function CameraPanel({
             marginBottom: 8,
           }}
         >
-          🙈 Превью камер скрыто (Privacy: Hide Video) — трекинг продолжает работать
+          <Icon name="visibility_off" size={16} /> Превью камер скрыто (Privacy: Hide Video) — трекинг продолжает работать
         </div>
       ) : splitGrid && slots.length > 1 ? (
         <div style={{ marginBottom: 8 }}>
@@ -873,7 +874,7 @@ export function CameraPanel({
                   </span>
                   {s.slot >= 1 && (
                     <span className={s.calibrated ? "ok" : "warn"}>
-                      {s.calibrated ? "✓" : "uncal"}
+                      {s.calibrated ? <Icon name="check" size={13} /> : "uncal"}
                     </span>
                   )}
                 </div>
@@ -973,11 +974,11 @@ export function CameraPanel({
               }}
               title="Откалибровать все активные камеры одновременно по общему ArUco-маркеру ID 0 на полу"
             >
-              {multiBusy ? "…" : "📐 Calibrate Multi-Cam (ArUco)"}
+              {multiBusy ? "…" : <><Icon name="square_foot" size={14} /> Calibrate Multi-Cam (ArUco)</>}
             </button>
             <span className={allCal ? "ok" : "warn"}>
               {allCal
-                ? `Multi-Cam calibrated (${calCount}/${extraSlots.length}) ✓`
+                ? `Multi-Cam calibrated (${calCount}/${extraSlots.length})`
                 : `${calCount}/${extraSlots.length} calibrated (needs ArUco: Cam ${uncal.join(", ")})`}
             </span>
           </div>

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, CameraSlotStatus, SolveStatus, SteamVRStatus } from "../api";
 import { toast } from "../toast";
 import { Panel } from "./Panel";
+import { Icon } from "./Icon";
 
 const GEOM_LABELS: Record<string, string> = {
   camera_height_m: "cam height",
@@ -405,7 +406,7 @@ export function CalibrationPanel({
           }}
           title="Определить pitch, roll (и высоту по ArUco-маркеру) выбранной камеры без IMU"
         >
-          📐 Auto-Calibrate Cam #{activeGeomSlot} (ArUco / Room)
+          <Icon name="square_foot" size={14} /> Auto-Calibrate Cam #{activeGeomSlot} (ArUco / Room)
         </button>
         {[0, 1, 2, 3].map((mid) => (
           <a
@@ -439,7 +440,7 @@ export function CalibrationPanel({
             }}
             title="Откалибровать все активные камеры одновременно по общим ArUco-маркерам на полу"
           >
-            📐 Calibrate Multi-Cam (ArUco)
+            <Icon name="square_foot" size={14} /> Calibrate Multi-Cam (ArUco)
           </button>
           <button
             className="chip"
@@ -455,7 +456,7 @@ export function CalibrationPanel({
             }}
             title="Положите лист ChArUco плашмя на пол в зоне видимости обеих камер — намного точнее одиночного ArUco"
           >
-            🎯 Multi-Cam (ChArUco Floor)
+            <Icon name="grid_on" size={14} /> Multi-Cam (ChArUco Floor)
           </button>
           <button
             className={`chip ${humanRefining ? "on" : ""}`}
@@ -490,13 +491,13 @@ export function CalibrationPanel({
             }}
             title="Уточнить взаимное положение камер по человеку (5 сек движения перед камерами поверх ArUco)"
           >
-            {humanRefining ? "⏳ Collecting (5s)…" : "🏃 Refine from Person (5s)"}
+            {humanRefining ? "Collecting (5s)…" : <><Icon name="accessibility_new" size={14} /> Refine from Person (5s)</>}
           </button>
           {cameras.map((c) => (
             <span key={c.slot} className="hint">
               <b>Cam #{c.slot}</b>:{" "}
               <span className={c.calibrated ? "ok" : "warn"}>
-                {c.calibrated ? "calibrated ✓" : "not calibrated"}
+                {c.calibrated ? "calibrated" : "not calibrated"}
               </span>{" "}
               (h {c.height_m.toFixed(2)}m, pitch {c.pitch_deg.toFixed(1)}°, roll {c.roll_deg.toFixed(1)}°, FOV{" "}
               {c.fov_deg}°)
@@ -726,7 +727,7 @@ export function CalibrationPanel({
         >
           {lensState?.active
             ? `⏳ Collecting (${lensState.collected}/${lensState.target})…`
-            : `📷 Calibrate Lens Cam #${fovSlot} (12s)`}
+            : <><Icon name="photo_camera" size={14} /> Calibrate Lens Cam #{fovSlot} (12s)</>}
         </button>
         <a
           href="/api/calib/charuco_board.png"
@@ -736,7 +737,7 @@ export function CalibrationPanel({
           style={{ textDecoration: "none" }}
           title="Скачать/распечатать ChArUco-доску 4×5 на лист A4 (100% масштаб)"
         >
-          🖨 ChArUco A4
+          <Icon name="print" size={14} /> ChArUco A4
         </a>
         <button className="chip" onClick={calibFov} title="Быстрая оценка FOV по росту/дистанции">
           Quick FOV (torso)
@@ -764,10 +765,10 @@ export function CalibrationPanel({
           }}
         >
           {lensResult.error ? (
-            <>✕ Cam #{lensResult.slot}: {lensResult.error}</>
+            <><Icon name="error" size={14} /> Cam #{lensResult.slot}: {lensResult.error}</>
           ) : (
             <>
-              <span className="ok">✓ Откалибровано:</span> Cam #{lensResult.slot}
+              <span className="ok"><Icon name="check_circle" size={14} /> Откалибровано:</span> Cam #{lensResult.slot}
               {lensResult.profile_key ? ` (${lensResult.profile_key})` : ""} —{" "}
               <b>FOV = {lensResult.fov_deg}°</b> · RMS = {lensResult.rms_px} px · {lensResult.frames_used} кадров
               {lensResult.dist_coeffs && lensResult.dist_coeffs.length > 0 && (

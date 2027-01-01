@@ -1195,3 +1195,64 @@ canvas { max-width: 100%; }
     grid-template-columns: 1fr;
   }
 }
+
+/* Material Symbols icons */
+.ms-icon {
+  font-family: "Material Symbols Rounded";
+  font-weight: 400;
+  font-style: normal;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-feature-settings: "liga";
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.version-badge {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: var(--muted);
+  background: var(--surface-high);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1px 5px;
+  line-height: 1.4;
+}
+
+.lang-switch {
+  display: inline-flex;
+  background: var(--surface-low);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  padding: 1px;
+  gap: 1px;
+}
+.lang-switch button {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.lang-switch button.active {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+.lang-switch button:hover:not(.active) {
+  color: var(--text);
+  background: var(--surface-high);
+}

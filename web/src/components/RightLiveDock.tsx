@@ -1,5 +1,7 @@
 import { memo, useState } from "react";
 import type { Status } from "../api";
+import { useI18n } from "../i18n";
+import { Icon } from "./Icon";
 import { MjpegImg } from "./CameraPreview";
 import { IsoView } from "./IsoView";
 
@@ -16,6 +18,7 @@ export const RightLiveDock = memo(function RightLiveDock({
   onOpenCameras: () => void;
   onGear: () => void;
 }) {
+  const { t } = useI18n();
   const [dockTab, setDockTab] = useState<"cams" | "iso">("cams");
   const slots = (status?.cameras ?? []).filter((s) => s.enabled !== false);
   const solve = status?.solve;
@@ -27,9 +30,9 @@ export const RightLiveDock = memo(function RightLiveDock({
         <button
           className="studio-icon-btn"
           onClick={onToggle}
-          title="Open live camera / skeleton dock"
+          title={t("dock.open")}
         >
-          «
+          <Icon name="chevron_left" size={18} />
         </button>
       </div>
     );
@@ -43,17 +46,17 @@ export const RightLiveDock = memo(function RightLiveDock({
             className={`studio-dock-tab ${dockTab === "cams" ? "active" : ""}`}
             onClick={() => setDockTab("cams")}
           >
-            Cameras ({slots.length || 1})
+            {t("dock.cameras")} ({slots.length || 1})
           </button>
           <button
             className={`studio-dock-tab ${dockTab === "iso" ? "active" : ""}`}
             onClick={() => setDockTab("iso")}
           >
-            Skeleton
+            {t("dock.skeleton")}
           </button>
         </div>
-        <button className="studio-icon-btn" onClick={onToggle} title="Collapse dock">
-          »
+        <button className="studio-icon-btn" onClick={onToggle} title={t("dock.collapse")}>
+          <Icon name="chevron_right" size={18} />
         </button>
       </div>
 
@@ -75,12 +78,13 @@ export const RightLiveDock = memo(function RightLiveDock({
                     style={{ width: "100%", borderRadius: 8, display: "block", background: "#000" }}
                   />
                 ) : (
-                  <div className="studio-cam-offline">offline</div>
+                  <div className="studio-cam-offline">{t("dock.offline")}</div>
                 )}
               </div>
             ))}
             <button className="chip" style={{ width: "100%" }} onClick={onOpenCameras}>
-              Open camera settings →
+              <span>{t("dock.openCamSettings")}</span>
+              <Icon name="arrow_forward" size={15} />
             </button>
           </div>
         ) : (

@@ -106,7 +106,7 @@ export function AnthroPanel({
       </div>
       {banner && (
         <div className="ok">
-          measured ✓ — values updated below{" "}
+          measured — values updated below{" "}
           <button className="chip" onClick={() => setDismissed(true)}>×</button>
         </div>
       )}
