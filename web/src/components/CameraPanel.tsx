@@ -99,7 +99,10 @@ export function CameraPanel({
   const isPrimary = slotId === 0;
   const activeType = isPrimary ? (pickedType ?? cam?.kind ?? "opencv") : "opencv";
 
-  const [modes, setModes] = useState<CameraMode[]>([]);
+  const [modes, setModes] = useState<(CameraMode & { verified?: boolean; fps_actual?: number })[]>([]);
+  const [modesNonce, setModesNonce] = useState(0);
+  const [probeState, setProbeState] = useState<{ running: boolean; progress_pct: number; message: string; error: string | null } | null>(null);
+
   useEffect(() => {
     if (!currentSlot || activeType === "scrcpy") {
       setModes([]);
@@ -108,10 +111,50 @@ export function CameraPanel({
     const dev = devices.find((d) => d.index === currentSlot.index);
     let cancelled = false;
     api.cameraModes(currentSlot.index, dev?.name, currentSlot.dshow)
-      .then((r) => { if (!cancelled) setModes(r.modes ?? []); })
+      .then((r) => { if (!cancelled) setModes((r.modes ?? []) as (CameraMode & { verified?: boolean; fps_actual?: number })[]); })
       .catch(() => { if (!cancelled) setModes([]); });
     return () => { cancelled = true; };
-  }, [currentSlot?.index, currentSlot?.dshow, activeType, devices]);
+  }, [currentSlot?.index, currentSlot?.dshow, activeType, devices, modesNonce]);
+
+  useEffect(() => {
+    if (!probeState?.running) return;
+    let alive = true;
+    const id = window.setInterval(() => {
+      fetch("/api/camera/probe/status")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((st) => {
+          if (!alive || !st) return;
+          setProbeState(st);
+          if (!st.running) {
+            if (st.error) toast(st.error, "error");
+            else toast(`${t("cam.probeDone")} (${st.modes_found ?? 0})`, "ok");
+            setModesNonce((n) => n + 1);
+          }
+        })
+        .catch(() => {});
+    }, 500);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [probeState?.running, t]);
+
+  const startProbe = () => {
+    if (!currentSlot) return;
+    fetch("/api/camera/probe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        slot: slotId,
+        index: currentSlot.index,
+        dshow: currentSlot.dshow,
+        force: true,
+      }),
+    })
+      .then((r) => r.json())
+      .then((st) => setProbeState(st))
+      .catch((e) => toast(String(e), "error"));
+  };
 
   const deviceLabel = (idx: number) => {
     const found = devices.find((d) => d.index === idx);
@@ -587,7 +630,22 @@ export function CameraPanel({
             )}
             {activeType !== "scrcpy" && modes.length > 0 && (
               <div className="md3-field" style={{ gridColumn: "span 2" }}>
-                <span className="md3-label">mode</span>
+                <span className="md3-label" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                  <span>mode</span>
+                  <button
+                    type="button"
+                    className="chip"
+                    style={{ padding: "2px 8px", fontSize: 11 }}
+                    disabled={Boolean(probeState?.running)}
+                    onClick={startProbe}
+                    title={t("cam.probeHint")}
+                  >
+                    <Icon name={probeState?.running ? "progress_activity" : "refresh"} size={13} />
+                    {probeState?.running
+                      ? `${t("cam.probing")} ${Math.round(probeState.progress_pct)}%`
+                      : t("cam.probeBtn")}
+                  </button>
+                </span>
                 <select
                   value={
                     currentSlot.size
@@ -609,11 +667,16 @@ export function CameraPanel({
                     {currentSlot.size ? `${currentSlot.size[0]}×${currentSlot.size[1]}` : "select mode…"}
                   </option>
                   {modes.map((m) => (
-                    <option key={`${m.width}x${m.height}@${m.fps}`} value={`${m.width}x${m.height}@${m.fps}`}>
-                      {m.label}{m.fourccs?.length ? ` · ${m.fourccs.join("/")}` : ""}
+                    <option key={`${m.width}x${m.height}@${m.fps}-${m.fourccs?.join(",") ?? ""}`} value={`${m.width}x${m.height}@${m.fps}`}>
+                      {m.label}{m.fourccs?.length ? ` · ${m.fourccs.join("/")}` : ""}{m.verified ? ` (${t("cam.verified")})` : ""}
                     </option>
                   ))}
                 </select>
+                {probeState?.running && (
+                  <div className="hint" style={{ fontSize: 11, marginTop: 2 }}>
+                    {probeState.message}
+                  </div>
+                )}
               </div>
             )}
             {activeType !== "scrcpy" && (
