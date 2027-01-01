@@ -234,6 +234,15 @@ async def config_detector(request: Request):
         return JSONResponse(
             {"error": "detector must be rtmw3d|multihmr|instanthmr|nlf"},
             status_code=400)
+    if detector == "nlf":
+        from mlbodytracking.pose.nlf import NLFDetector
+        nlf_chk = NLFDetector()
+        if not nlf_chk.is_available():
+            return JSONResponse(
+                {"error": f"NLF model not found at '{nlf_chk.model_path}'. "
+                          "Export a TorchScript checkpoint from https://github.com/isarandi/nlf "
+                          "or set NLF_MODEL_PATH."},
+                status_code=400)
 
     if det_precision not in ("fp16", "fp32"):
         return JSONResponse({"error": "det_precision must be fp16 or fp32"}, status_code=400)

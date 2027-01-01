@@ -54,6 +54,7 @@ class NLFDetector:
         self.overlay = apply_overlay(None, overlay)
         self._model: Any = None
         self._load_lock = threading.Lock()
+        self._missing_logged = False
         self.provider = f"nlf ({self.engine}, {self.device})"
 
     @property
@@ -97,12 +98,28 @@ class NLFDetector:
         draw: bool = False,
         slot: int = 0,
     ) -> tuple[np.ndarray | None, dict[str, Any], Observation]:
+        h, w = frame_bgr.shape[:2]
+        if not self.is_available():
+            if not self._missing_logged:
+                self._missing_logged = True
+                log.warning(
+                    "NLF model not found at '%s' — download/export a TorchScript checkpoint "
+                    "from https://github.com/isarandi/nlf or set NLF_MODEL_PATH.",
+                    self.model_path,
+                )
+            return (frame_bgr.copy() if draw else None), {
+                "infer_ms": 0.0,
+                "detected": False,
+                "persons": 0,
+                "mean_score": None,
+                "body_score": None,
+                "note": f"NLF model missing: {self.model_path}",
+            }, Observation(frame_w=w, frame_h=h)
         t0 = time.perf_counter()
         self._ensure_loaded()
         # Placeholder hook: once a real NLF TorchScript model is placed at
         # self.model_path, wire forward() -> COCO-WholeBody (133, 3) meters.
         infer_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-        h, w = frame_bgr.shape[:2]
         stats = {
             "infer_ms": infer_ms,
             "detected": False,
