@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Status } from "../api";
+import { useI18n } from "../i18n";
 import { toast } from "../toast";
 import { Panel } from "./Panel";
 import { Icon } from "./Icon";
@@ -7,8 +8,15 @@ import { Icon } from "./Icon";
 type VrMode = "dashboard" | "left_hand" | "right_hand" | "hmd" | "world";
 
 interface VrPreset {
-  id: string;
-  label: string;
+  id:
+    | "custom_1"
+    | "dashboard"
+    | "left_wrist_outer"
+    | "left_wrist_inner"
+    | "right_wrist_outer"
+    | "right_wrist_inner"
+    | "hmd_hud"
+    | "world_floor";
   mode: VrMode;
   width_m: number;
   pos_x: number;
@@ -23,7 +31,6 @@ interface VrPreset {
 
 const DEFAULT_CUSTOM_1: VrPreset = {
   id: "custom_1",
-  label: "⭐ Custom 1 (Левое запястье)",
   mode: "left_hand",
   width_m: 0.19,
   pos_x: -0.06,
@@ -39,7 +46,7 @@ const DEFAULT_CUSTOM_1: VrPreset = {
 function loadCustom1(): VrPreset {
   try {
     const raw = localStorage.getItem("vr_menu_custom_1");
-    if (raw) return { ...DEFAULT_CUSTOM_1, ...JSON.parse(raw), id: "custom_1", label: DEFAULT_CUSTOM_1.label };
+    if (raw) return { ...DEFAULT_CUSTOM_1, ...JSON.parse(raw), id: "custom_1" };
   } catch {}
   return DEFAULT_CUSTOM_1;
 }
@@ -47,7 +54,6 @@ function loadCustom1(): VrPreset {
 const VR_PRESETS: VrPreset[] = [
   {
     id: "dashboard",
-    label: "SteamVR Dashboard (вкладка)",
     mode: "dashboard",
     width_m: 1.6,
     pos_x: 0.0,
@@ -60,7 +66,6 @@ const VR_PRESETS: VrPreset[] = [
   },
   {
     id: "left_wrist_outer",
-    label: "Левое запястье (снаружи / как часы)",
     mode: "left_hand",
     width_m: 0.28,
     pos_x: 0.0,
@@ -73,7 +78,6 @@ const VR_PRESETS: VrPreset[] = [
   },
   {
     id: "left_wrist_inner",
-    label: "Левое запястье (внутри / ладонь к себе)",
     mode: "left_hand",
     width_m: 0.28,
     pos_x: 0.05,
@@ -86,7 +90,6 @@ const VR_PRESETS: VrPreset[] = [
   },
   {
     id: "right_wrist_outer",
-    label: "Правое запястье (снаружи / как часы)",
     mode: "right_hand",
     width_m: 0.28,
     pos_x: 0.0,
@@ -99,7 +102,6 @@ const VR_PRESETS: VrPreset[] = [
   },
   {
     id: "right_wrist_inner",
-    label: "Правое запястье (внутри / ладонь к себе)",
     mode: "right_hand",
     width_m: 0.28,
     pos_x: -0.05,
@@ -112,7 +114,6 @@ const VR_PRESETS: VrPreset[] = [
   },
   {
     id: "hmd_hud",
-    label: "Перед глазами (HUD за головой)",
     mode: "hmd",
     width_m: 0.65,
     pos_x: 0.0,
@@ -125,7 +126,6 @@ const VR_PRESETS: VrPreset[] = [
   },
   {
     id: "world_floor",
-    label: "В 3D-пространстве (снизу / под рукой)",
     mode: "world",
     width_m: 0.8,
     pos_x: -0.65,
@@ -185,6 +185,7 @@ export function VrMenuPanel({
   vrOverlay?: Status["vr_overlay"];
   defaultOpen?: boolean;
 }) {
+  const { t } = useI18n();
   const [presetId, setPresetId] = useState<string>("custom_1");
   const [custom1, setCustom1] = useState<VrPreset>(loadCustom1);
   const allPresets = [custom1, ...VR_PRESETS];
@@ -287,7 +288,7 @@ export function VrMenuPanel({
         gaze_fade_deg: p.gaze_fade_deg,
         ...(p.alpha !== undefined ? { alpha: p.alpha } : {}),
       })
-      .then(() => toast(`Пресет VR: ${p.label}`, "ok"))
+      .then(() => toast(`${t("vr.preset")}: ${t(`vr.preset.${p.id}`)}`, "ok"))
       .catch((e) => toast(String(e), "error"))
       .finally(() => setBusy(false));
   };
@@ -296,18 +297,18 @@ export function VrMenuPanel({
   const posMax = mode === "world" ? 2.5 : 0.4;
 
   return (
-    <Panel title="VR Menu Plugin (SteamVR Overlay)" collapsible defaultOpen={defaultOpen}>
+    <Panel title={t("vr.title")} collapsible defaultOpen={defaultOpen}>
       <div className="row" style={{ flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
         <button
           className={`chip${enabled ? " active" : ""}`}
           disabled={busy}
           onClick={() => pushConfig({ enabled: !enabled }, false)}
         >
-          {enabled ? <><Icon name="vrpano" size={15} /> Выключить VR Menu</> : <><Icon name="vrpano" size={15} /> Включить VR Menu</>}
+          {enabled ? <><Icon name="vrpano" size={15} /> {t("vr.disable")}</> : <><Icon name="vrpano" size={15} /> {t("vr.enable")}</>}
         </button>
         <span className="chip">{badge}</span>
         <span className="muted" style={{ fontSize: 12 }}>
-          Нативный D3D11 + pyopenvr оверлей (телеметрия, Freeze Pose, Align to HMD, Scale/Yaw, FPS, OneEuro).
+          {t("vr.desc")}
         </span>
       </div>
 
@@ -318,8 +319,8 @@ export function VrMenuPanel({
       )}
 
       <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "flex-end", marginBottom: 12 }}>
-        <label className="md3-field" style={{ flex: "1 1 280px" }}>
-          <span className="md3-label">Расположение в VR (пресет)</span>
+        <label className="md3-field" style={{ flex: "1 1 260px" }}>
+          <span className="md3-label">{t("vr.preset")}</span>
           <select
             value={presetId}
             disabled={busy}
@@ -330,20 +331,37 @@ export function VrMenuPanel({
           >
             {allPresets.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.label}
+                {t(`vr.preset.${p.id}`)}
               </option>
             ))}
+          </select>
+        </label>
+        <label className="md3-field" style={{ flex: "0 1 190px" }}>
+          <span className="md3-label">{t("vr.attachTo")}</span>
+          <select
+            value={mode}
+            disabled={busy}
+            onChange={(e) => {
+              const nextMode = e.target.value as VrMode;
+              setMode(nextMode);
+              pushConfig({ mode: nextMode });
+            }}
+          >
+            <option value="dashboard">{t("vr.mode.dashboard")}</option>
+            <option value="left_hand">{t("vr.mode.left_hand")}</option>
+            <option value="right_hand">{t("vr.mode.right_hand")}</option>
+            <option value="hmd">{t("vr.mode.hmd")}</option>
+            <option value="world">{t("vr.mode.world")}</option>
           </select>
         </label>
         <button
           className="chip"
           style={{ height: 36 }}
           disabled={busy}
-          title="Сохранить текущие ползунки в пресет Custom 1"
+          title={t("vr.saveCustom1.hint")}
           onClick={() => {
             const updated: VrPreset = {
               id: "custom_1",
-              label: DEFAULT_CUSTOM_1.label,
               mode,
               width_m: widthM,
               pos_x: posX,
@@ -358,10 +376,10 @@ export function VrMenuPanel({
             setCustom1(updated);
             setPresetId("custom_1");
             try { localStorage.setItem("vr_menu_custom_1", JSON.stringify(updated)); } catch {}
-            toast("Сохранено в ⭐ Custom 1", "ok");
+            toast(t("vr.savedCustom1"), "ok");
           }}
         >
-          <Icon name="save" size={14} /> В Custom 1
+          <Icon name="save" size={14} /> {t("vr.saveCustom1")}
         </button>
         <button
           className="chip"
@@ -372,14 +390,14 @@ export function VrMenuPanel({
             applyPreset(cur);
           }}
         >
-          ↺ Сброс
+          <Icon name="restart_alt" size={15} /> {t("vr.reset")}
         </button>
       </div>
 
       <div className="md3-grid">
         <SliderRow
-          label="Ширина панели (м)"
-          valueText={`${widthM.toFixed(2)} м`}
+          label={t("vr.width")}
+          valueText={`${widthM.toFixed(2)} m`}
           min={0.15}
           max={2.5}
           step={0.01}
@@ -388,7 +406,7 @@ export function VrMenuPanel({
           onCommit={(v) => pushConfig({ width_m: v })}
         />
         <SliderRow
-          label="Прозрачность"
+          label={t("vr.opacity")}
           valueText={`${Math.round(alpha * 100)}%`}
           min={0.1}
           max={1.0}
@@ -398,8 +416,8 @@ export function VrMenuPanel({
           onCommit={(v) => pushConfig({ alpha: v })}
         />
         <SliderRow
-          label="Угол взгляда (fpsVR)"
-          valueText={gazeDeg <= 0 ? "Выкл" : `${Math.round(gazeDeg)}°`}
+          label={t("vr.gazeFade")}
+          valueText={gazeDeg <= 0 ? t("vr.off") : `${Math.round(gazeDeg)}°`}
           min={0}
           max={120}
           step={5}
@@ -408,7 +426,7 @@ export function VrMenuPanel({
           onCommit={(v) => pushConfig({ gaze_fade_deg: v })}
         />
         <SliderRow
-          label="Обновление (FPS)"
+          label={t("vr.fps")}
           valueText={`${fps}`}
           min={2}
           max={30}
@@ -422,12 +440,12 @@ export function VrMenuPanel({
       {mode !== "dashboard" && (
         <>
           <div className="muted" style={{ fontSize: 12, marginTop: 12, marginBottom: 4 }}>
-            Позиция относительно контроллера / пространства (в метрах):
+            {t("vr.posTitle")}
           </div>
           <div className="md3-grid">
             <SliderRow
-              label="Влево/Вправо (X)"
-              valueText={`${posX.toFixed(2)} м`}
+              label={t("vr.posX")}
+              valueText={`${posX.toFixed(2)} m`}
               min={posMin}
               max={posMax}
               step={0.01}
@@ -436,8 +454,8 @@ export function VrMenuPanel({
               onCommit={(v) => pushConfig({ pos_x: v })}
             />
             <SliderRow
-              label="Вверх/Вниз (Y)"
-              valueText={`${posY.toFixed(2)} м`}
+              label={t("vr.posY")}
+              valueText={`${posY.toFixed(2)} m`}
               min={posMin}
               max={posMax}
               step={0.01}
@@ -446,8 +464,8 @@ export function VrMenuPanel({
               onCommit={(v) => pushConfig({ pos_y: v })}
             />
             <SliderRow
-              label="Ближе/Дальше (Z)"
-              valueText={`${posZ.toFixed(2)} м`}
+              label={t("vr.posZ")}
+              valueText={`${posZ.toFixed(2)} m`}
               min={posMin}
               max={posMax}
               step={0.01}
@@ -458,11 +476,11 @@ export function VrMenuPanel({
           </div>
 
           <div className="muted" style={{ fontSize: 12, marginTop: 12, marginBottom: 4 }}>
-            Поворот панели (в градусах):
+            {t("vr.rotTitle")}
           </div>
           <div className="md3-grid">
             <SliderRow
-              label="Наклон (RX)"
+              label={t("vr.rotX")}
               valueText={`${Math.round(pitch)}°`}
               min={-180}
               max={180}
@@ -472,7 +490,7 @@ export function VrMenuPanel({
               onCommit={(v) => pushConfig({ rot_pitch: v })}
             />
             <SliderRow
-              label="Поворот (RY)"
+              label={t("vr.rotY")}
               valueText={`${Math.round(yaw)}°`}
               min={-180}
               max={180}
@@ -482,7 +500,7 @@ export function VrMenuPanel({
               onCommit={(v) => pushConfig({ rot_yaw: v })}
             />
             <SliderRow
-              label="Крен (RZ)"
+              label={t("vr.rotZ")}
               valueText={`${Math.round(roll)}°`}
               min={-180}
               max={180}
