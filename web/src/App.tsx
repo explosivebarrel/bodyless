@@ -11,6 +11,7 @@ import { FilteringPanel } from "./components/FilteringPanel";
 import { ModelPanel } from "./components/ModelPanel";
 import { VrMenuPanel } from "./components/VrMenuPanel";
 import { OverlayModal } from "./components/OverlayModal";
+import { ChangelogModal } from "./components/ChangelogModal";
 import { StudioSidebar, type StudioRoute } from "./components/StudioSidebar";
 import { RightLiveDock } from "./components/RightLiveDock";
 import { Toasts } from "./components/Toasts";
@@ -97,6 +98,7 @@ export default function App() {
 
   const [telRecords, setTelRecords] = useState<TelemetryRecord[]>([]);
   const [showOverlayCfg, setShowOverlayCfg] = useState(false);
+  const [showChangelog, setShowChangelog] = useState(false);
 
   const lastSeq = useRef(0);
   const pendingTel = useRef<TelemetryRecord[]>([]);
@@ -183,6 +185,7 @@ export default function App() {
         onNavigate={navigate}
         collapsed={leftCollapsed}
         onToggleCollapse={toggleLeft}
+        onOpenChangelog={() => setShowChangelog(true)}
         up={up}
         status={status}
       />
@@ -418,6 +421,9 @@ export default function App() {
           onClose={() => setShowOverlayCfg(false)}
           onApplied={() => {}}
         />
+      )}
+      {showChangelog && (
+        <ChangelogModal onClose={() => setShowChangelog(false)} />
       )}
     </div>
   );

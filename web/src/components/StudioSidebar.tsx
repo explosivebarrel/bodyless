@@ -33,6 +33,7 @@ export const StudioSidebar = memo(function StudioSidebar({
   onNavigate,
   collapsed,
   onToggleCollapse,
+  onOpenChangelog,
   up,
   status,
 }: {
@@ -40,6 +41,7 @@ export const StudioSidebar = memo(function StudioSidebar({
   onNavigate: (r: StudioRoute) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
+  onOpenChangelog: () => void;
   up: boolean;
   status: Status | null;
 }) {
@@ -55,7 +57,15 @@ export const StudioSidebar = memo(function StudioSidebar({
         {!collapsed && (
           <>
             <span className="brand">BodyLess</span>
-            <span className="version-badge">{t("appVersion")}</span>
+            <button
+              type="button"
+              className="version-badge"
+              style={{ cursor: "pointer" }}
+              onClick={onOpenChangelog}
+              title={t("changelog.open")}
+            >
+              {t("appVersion")}
+            </button>
             <span
               className={up ? "dot ok" : "dot bad"}
               title={up ? t("quick.serverOnline") : t("quick.serverOffline")}

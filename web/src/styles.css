@@ -1214,6 +1214,7 @@ canvas { max-width: 100%; }
   user-select: none;
   flex-shrink: 0;
   vertical-align: middle;
+  overflow: hidden;
 }
 
 .version-badge {

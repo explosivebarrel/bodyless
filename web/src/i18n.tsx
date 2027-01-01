@@ -128,6 +128,14 @@ const en = {
   "calib.charucoCorners": "ChArUco corners",
   "calib.scanning": "scanning…",
   "calib.waveHint": "show ChArUco board — wave/tilt across frame",
+
+  // Changelog
+  "changelog.title": "Changelog",
+  "changelog.open": "Open changelog",
+  "changelog.scheme": "Versioning scheme VH.M.L: H — major milestones, M — moderate features & fixes, L — hotfixes & polish.",
+  "changelog.added": "Added",
+  "changelog.perf": "Performance",
+  "changelog.fixed": "Fixed",
 };
 
 type DictKey = keyof typeof en;
@@ -238,6 +246,14 @@ const ru: Record<DictKey, string> = {
   "calib.charucoCorners": "углов ChArUco",
   "calib.scanning": "поиск…",
   "calib.waveHint": "покажите доску ChArUco — двигайте и наклоняйте по всему кадру",
+
+  // Changelog
+  "changelog.title": "История изменений",
+  "changelog.open": "Открыть историю изменений",
+  "changelog.scheme": "Схема версий VH.M.L: H — крупные изменения, M — средние фичи и фиксы, L — хотфиксы и мелкие правки.",
+  "changelog.added": "Добавлено",
+  "changelog.perf": "Производительность",
+  "changelog.fixed": "Исправлено",
 };
 
 const DICTS: Record<Lang, Record<DictKey, string>> = { en, ru };
